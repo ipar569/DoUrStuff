@@ -1,5 +1,37 @@
 # Phase 3 verification
 
+## Current handoff — development callback delivery, 30 November 2026
+
+Baseline: PR 34 merged at `8effb9fa337792e1173b7c08a2e8bbf4da2352b7`.
+The Windows cold probe completed a live GitHub PKCE exchange against
+`http://127.0.0.1:54321` using the synthetic account and
+`app.dourstuff.probe://auth/callback`. The earlier local authorize redirect
+and simulated provider denial also passed.
+
+| Gate | Observed result |
+| --- | --- |
+| Windows cold browser exchange | The registered cold receiver recorded exactly one decoded `attempt` equal to the journal's pending generation, `coordinator=committed`, `replay=ignored`, and local sign-out. A separate read-only SQLite query found the fixture in `guest` with null generation, owner and secret. |
+| Windows cold and warm shell routing | An isolated debug copy of the native runner received two distinct synthetic shell activations and a third direct invocation. The complete URI, including lowercase `%2f` and uppercase `%2B`, matched each time in PID 26352. Only one Dart entry was recorded. The direct forwarding process (PID 3844) exited 0. Its native forwarding branch returns before Flutter initialization. |
+| Windows warm provider denial | A fresh primary (PID 28080) prepared a protected verifier. The Windows shell delivered the local Auth service's complete simulated denial redirect to that PID. Exactly one `attempt` matched and the coordinator returned `reauthenticate`. |
+| Android cold and warm routing | Installed the separate debug package on disposable Android 11/API 30 x86_64 userdata (build `RSR1.240422.006/12134477`). With no process after force-stop, Android resolved the unqualified browsable VIEW intent. A second implicit intent reached the same PID 4500. Both raw strings matched their fresh fixtures and exactly one Dart engine entry was recorded. |
+
+The [reproduction procedure and probe source](native-callback-routing.md)
+cover the exact builds, registration, manifest, forwarding and receiver
+checks. The Windows tests used an unpackaged per-user registration. The
+Android run exercised OS routing with synthetic callback strings. These
+receivers and `app_links` were confined to a disposable checkout. The
+shipping app still starts as a guest.
+
+`flutter test --no-pub --concurrency=1 --reporter expanded test/domain_test.dart test/local_database_test.dart test/sign_in_coordinator_test.dart`
+passed all 27 tests. The Android and Windows debug probe builds passed.
+
+Next, carry the verified receivers into a maintained development target.
+Exercise delivery during Windows primary startup and failed forwarding,
+then run a live synthetic browser exchange on Android with the configured
+loopback Auth service. Packaged Windows and physical-device acceptance,
+account activation, profile projection, workers and two-device sync remain
+open.
+
 ## Current handoff — native callback routing, 27 November 2026
 
 Tested the guest build and native runners at PR 33 merge
