@@ -54,13 +54,29 @@ in that directory. Use `app.dourstuff.probe://auth/callback?attempt=<fresh-uuid>
 The comparison includes the original case of the escapes. The event file
 records only PIDs, counts through appended events, and outcomes.
 
-- **Windows.** Temporarily bind the current user's development protocol open
-  command to `"<absolute probe executable>" "%1"`. Record and restore the
-  previous probe command. Use the Windows shell to open the first URI with
+- **Windows.** Check the effective `HKEY_CLASSES_ROOT\app.dourstuff.probe`
+  registration and its per-user counterpart under
+  `HKEY_CURRENT_USER\Software\Classes`. If both are absent, create the
+  per-user scheme key with a default string of `URL:DoUrStuff local callback probe`,
+  an empty `REG_SZ` named `URL Protocol`, and the default string of
+  `shell\open\command` set to `"<absolute probe executable>" "%1"`.
+  For an existing per-user probe, save its open command and replace it only
+  after confirming its exact executable and argument template. Stop on a
+  partial registration, a different owner or an overriding user association.
+  On cleanup, compare the installed values before restoring the saved
+  command. If the scheme was absent, remove only the values and empty keys
+  created by this run. Use the Windows shell to open the first URI with
   the app stopped, then open the second URI with the first receiver running.
   Start the same executable directly with a third URI and wait for that
   process to exit. Require exit 0, one `engine` event, a single original PID
   and one `route exact=true` event per invocation.
+- **Windows failure controls.** In a separate test instance namespace, hold
+  the named mutex without starting a receiving window. A callback launch
+  should exit 1 with no Dart entry. Release the mutex. Start the provider
+  fixture described below and forward a synthetic callback with
+  `attempt=%FF&error=access_denied`. Require `exact=false result=ignored`.
+  Follow it with a denial for the original pending attempt and require
+  `exact=true result=reauthenticate` in the same engine.
 - **Android.** After force-stop, verify that `pidof app.dourstuff.callbackprobe`
   is empty. Send `am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '<uri>'`
   in the device shell, with the URI quoted there to preserve the ampersand.
@@ -89,6 +105,18 @@ import 'package:dourstuff/data/auth/native_credential_protection.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
+
+bool matchesAttempt(String raw, String? pending) {
+  if (pending == null || raw.length > 8192) return false;
+  try {
+    final values = Uri.tryParse(raw)?.queryParametersAll['attempt'];
+    return values != null && values.length == 1 && values.single == pending;
+  } on FormatException {
+    return false;
+  } on ArgumentError {
+    return false;
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -135,9 +163,7 @@ Future<void> main() async {
     if (auth == null) {
       mark('route exact=${raw == file('expected').readAsStringSync()}');
     } else {
-      final attempts = Uri.parse(raw).queryParametersAll['attempt'];
-      final exact =
-          attempts?.length == 1 && attempts!.single == auth.pendingGeneration;
+      final exact = matchesAttempt(raw, auth.pendingGeneration);
       final result = await auth.callback(raw);
       mark('provider exact=$exact result=${result.name}');
       if (result == SignInResult.committed) {

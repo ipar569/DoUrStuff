@@ -13,6 +13,7 @@ and simulated provider denial also passed.
 | Windows cold browser exchange | The registered cold receiver recorded exactly one decoded `attempt` equal to the journal's pending generation, `coordinator=committed`, `replay=ignored`, and local sign-out. A separate read-only SQLite query found the fixture in `guest` with null generation, owner and secret. |
 | Windows cold and warm shell routing | An isolated debug copy of the native runner received two distinct synthetic shell activations and a third direct invocation. The complete URI, including lowercase `%2f` and uppercase `%2B`, matched each time in PID 26352. Only one Dart entry was recorded. The direct forwarding process (PID 3844) exited 0. Its native forwarding branch returns before Flutter initialization. |
 | Windows warm provider denial | A fresh primary (PID 28080) prepared a protected verifier. The Windows shell delivered the local Auth service's complete simulated denial redirect to that PID. Exactly one `attempt` matched and the coordinator returned `reauthenticate`. |
+| Windows failure controls | With the instance mutex held and no receiving window, the secondary exited 1 without entering Dart. A running primary ignored a callback with invalid UTF-8 in its query encoding, then accepted the next correlated synthetic denial in the same engine. |
 | Android cold and warm routing | Installed the separate debug package on disposable Android 11/API 30 x86_64 userdata (build `RSR1.240422.006/12134477`). With no process after force-stop, Android resolved the unqualified browsable VIEW intent. A second implicit intent reached the same PID 4500. Both raw strings matched their fresh fixtures and exactly one Dart engine entry was recorded. |
 
 The [reproduction procedure and probe source](native-callback-routing.md)
@@ -20,13 +21,14 @@ cover the exact builds, registration, manifest, forwarding and receiver
 checks. The Windows tests used an unpackaged per-user registration. The
 Android run exercised OS routing with synthetic callback strings. These
 receivers and `app_links` were confined to a disposable checkout. The
-shipping app still starts as a guest.
+shipping app still starts as a guest. The successful browser exchange was
+cold. A successful warm browser exchange requires a separate observation.
 
 `flutter test --no-pub --concurrency=1 --reporter expanded test/domain_test.dart test/local_database_test.dart test/sign_in_coordinator_test.dart`
 passed all 27 tests. The Android and Windows debug probe builds passed.
 
 Next, carry the verified receivers into a maintained development target.
-Exercise delivery during Windows primary startup and failed forwarding,
+Exercise delivery during Windows primary startup and recovery from a failed forward,
 then run a live synthetic browser exchange on Android with the configured
 loopback Auth service. Packaged Windows and physical-device acceptance,
 account activation, profile projection, workers and two-device sync remain
