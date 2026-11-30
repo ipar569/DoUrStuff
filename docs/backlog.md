@@ -437,6 +437,15 @@ identity to verify the exact returned `attempt`, then complete native routing
 and single-instance forwarding. Installed-native and account activation gates
 remain open. See the [callback handoff](verification/phase-3.md#current-handoff--native-callback-routing-27-november-2026).
 
+30 November development receivers. The Windows cold browser exchange
+committed with one exact attempt and ignored replay. A disposable Windows
+receiver forwarded warm callbacks to its original engine and handled the
+local Auth denial. The installed API 30 probe received cold and warm Android
+intents with their original URI spelling. Next, integrate the development
+receivers, exercise Windows startup and forwarding failures, and verify
+the Android browser exchange. Account activation remains pending.
+See the [development callback handoff](verification/phase-3.md#current-handoff--development-callback-delivery-30-november-2026).
+
 ## Phase 4: recurrence, calendar and reminders
 
 Bounded deterministic generation/history; immutable future segments and offline
