@@ -446,6 +446,13 @@ receivers, exercise Windows startup and forwarding failures, and verify
 the Android browser exchange. Account activation remains pending.
 See the [development callback handoff](verification/phase-3.md#current-handoff--development-callback-delivery-30-november-2026).
 
+3 December. The separate development target now builds on Windows and Android.
+Windows startup delivery, recovery after a failed forward, and warm delivery
+passed. The Android receiver opened Chrome with a protected pending verifier.
+Complete the synthetic browser exchanges on warm Windows and Android and
+verify replay and sign-out in each journal before proceeding to activation.
+See the [current handoff](verification/phase-3.md#current-handoff--maintained-development-receivers-3-december-2026).
+
 ## Phase 4: recurrence, calendar and reminders
 
 Bounded deterministic generation/history; immutable future segments and offline
