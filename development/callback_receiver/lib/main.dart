@@ -99,6 +99,10 @@ Future<void> main() async {
     busy.value = false;
     report('Ready');
     await for (final raw in AppLinks().stringLinkStream) {
+      final expected = File.fromUri(dir.uri.resolve('expected-route'));
+      if (expected.existsSync()) {
+        report('Synthetic route exact=${raw == expected.readAsStringSync()}');
+      }
       final pending = auth.pendingGeneration;
       final result = await auth.callback(raw);
       if (result != SignInResult.committed) {

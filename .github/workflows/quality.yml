@@ -24,6 +24,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter pub get --enforce-lockfile
         working-directory: development/callback_receiver
+      - run: flutter analyze --no-pub
+        working-directory: development/callback_receiver
       - run: dart run build_runner build
       - run: git diff --exit-code -- lib/data/local/database.g.dart
       - run: dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib

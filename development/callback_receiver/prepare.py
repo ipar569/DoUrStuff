@@ -22,7 +22,7 @@ def main():
     for entry in filter(None, paths):
         (dest / entry).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / entry, dest / entry)
-    for entry in ("pubspec.yaml", "pubspec.lock"):
+    for entry in ("pubspec.yaml", "pubspec.lock", "analysis_options.yaml"):
         shutil.copyfile(source / entry, dest / entry)
     shutil.copytree(source / "lib", dest / "lib")
     shutil.copyfile(source / "main.cpp", dest / "windows/runner/main.cpp")
