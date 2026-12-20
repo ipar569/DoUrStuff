@@ -1702,6 +1702,8 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
   /// Zone key for the latest operation ID of every entity in the journal,
   /// held by a restore for the length of its transaction. Only code running
   /// inside that restore sees it, and it is discarded with the transaction.
+  /// It stays correct only while the restore never continues after a failed
+  /// or rolled-back command and never schedules work that outlives it.
   static final _journalHeads = Object();
   static Map<String, String>? get _heads =>
       Zone.current[_journalHeads] as Map<String, String>?;
