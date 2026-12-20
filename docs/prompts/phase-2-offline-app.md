@@ -8,10 +8,10 @@ before editing; preserve useful work and unrelated changes.
 
 The architecture is approved: Flutter with Drift/SQLite, Android and Windows
 first, optional Supabase later, no account required for core features. Do not
-restore the old web application or repeat stack selection. At the 9 October
-review, core Phase 2 features are implemented and host checks pass, while Android
-installed offline/restart acceptance remains open. Read the latest dated evidence
-and resume remaining fixes/acceptance rather than rebuilding the feature list.
+restore the old web application or repeat stack selection. Core Phase 2 features
+are implemented. Android emulator offline/restart checks passed on 12 October
+2026. Read the latest dated evidence and resume remaining fixes and physical
+device acceptance.
 Preserve the title/due-date capture flow, collapsed More details editor and
 collapsible search refinements unless new requirements justify changing them.
 Reserved tables and domain interfaces do not imply complete later-phase features.
@@ -44,7 +44,7 @@ Deliver these usable features:
 All UI reads and writes go through local SQLite. Every domain mutation must
 atomically persist its journal operation, sequence, history and notification
 reconciliation intent. Keep guest/profile isolation and the existing account
-command guard until phase 3 adds real shadow-aware account operations. Do not
+command guard during offline work. Do not
 invent fake sync states or provider adapters. Shared saved views must be ready
 for future sync; device layout settings remain local. Keep provider code out of
 the domain. Add state-management dependencies only where they solve actual
@@ -67,7 +67,8 @@ Keep phase 1 platform gates visible while completing independent phase 2 work.
 Do not implement cloud sync, recurrence, calendar or notifications in this phase;
 their accepted boundaries must remain compatible. Update README, backlog and
 docs/verification/phase-2.md with exact checks, results, remaining acceptance
-gates and next actions. Do not push, deploy or publish unless separately
-authorized. Finish with what changed, how it was verified and any limitations.
+gates and next actions. Follow AGENTS.md for source PRs and merges. Deployment
+and publication require separate authorization. Finish with what changed,
+how it was verified and any limitations.
 Keep a dated next-session handoff in docs/verification/phase-2.md with remaining
 acceptance, exact device/setup prerequisites and the next executable action.

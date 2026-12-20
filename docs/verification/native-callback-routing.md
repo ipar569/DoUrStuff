@@ -32,6 +32,13 @@ complete GitHub sign-in in the synthetic account's browser, and allow the
 browser to open the receiver. Each press prepares a fresh protected verifier.
 A cold callback uses the pending verifier already in the journal.
 
+For a repeat run, record the starting event count and PID before pressing
+the button. Leave the receiver open until you check the result. A new press
+creates a new pending attempt even after a successful sign-out. On Windows,
+close the test window before restoring the original scheme registration.
+If a fresh attempt was left pending, let its ten-minute deadline pass and
+reopen the same fixture to exercise expiry. Check the journal again.
+
 Read the fixture's `events` file. A successful warm exchange has one
 `Receiver started`, then `Committed exact=true replay=ignored` and
 `Local sign-out=true` in the original PID. Verify the final journal state

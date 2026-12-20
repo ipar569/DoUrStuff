@@ -1,5 +1,5 @@
 Continue DoUrStuff by closing its current platform and CI verification gaps,
-prioritizing the Phase 2 Android acceptance gate before Phase 3 implementation.
+prioritizing retained physical Android and packaged Windows checks.
 Work in the repository opened in this session; do not assume an absolute path
 from a previous machine. Read root AGENTS.md, README.md, docs/backlog.md, all
 relevant docs/verification reports, docs/runbooks/setup.md,
@@ -8,11 +8,10 @@ docs/runbooks/releases.md and docs/runbooks/two-device-testing.md. Apply
 
 The Flutter/Drift Android-and-Windows architecture is already approved. This is
 a fresh native application; do not restore the previous web app. Preserve
-existing work and unrelated local changes. The 9 October Phase 2 report records
-55 passing tests, three preview renders and local Android/Windows builds.
-Windows offline editing and normal restart persistence are user-confirmed;
-Android fresh-install/offline/process-restart acceptance remains open. Windows
-C++ tools were installed in the recorded follow-up. Reassess current evidence
+existing work and unrelated local changes. Windows offline editing and normal
+restart persistence are user-confirmed. The user accepted Android emulator
+offline/restart evidence on 12 October 2026 for local Phase 3 work. Physical
+Android acceptance remains open. Reassess current evidence
 instead of repeating a resolved toolchain blocker or assuming a build is current.
 Read docs/proposals/2026-10-09-phase-3-plan.md for the next phase's entry gate.
 Resume unfinished checks from the latest report without rerunning unchanged
@@ -47,8 +46,8 @@ Do the work, not just a plan:
 
 Update the verification reports, README platform status and backlog with exact
 commands, results, environment versions and remaining gates. Preserve historical
-results; date new evidence. Do not tag, push, publish a release, deploy a backend
-or distribute through a store unless separately authorized. End with a concise
+results; date new evidence. Follow AGENTS.md for source PRs and merges. Do not
+tag, publish, deploy or distribute unless separately authorized. End with a concise
 report of verified behavior and unresolved external prerequisites.
 Leave a dated next-session handoff in the relevant verification report, with
 exact remaining gate, device/build details, missing prerequisite and next action.

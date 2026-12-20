@@ -1,5 +1,52 @@
 # Phase 3 verification
 
+## Current handoff — Phase 3.2 browser checks, 20 December 2026
+
+[PR 36](https://github.com/ipar569/DoUrStuff/pull/36) merged at
+`b1daae88d88c566d04d8bc4b5b83cd0abbb02fcf` after independent review of
+`4140dd3bde48fcb4adc0616627e5c0de703d3b87` and successful Quality,
+Android and Windows jobs. Used the retained debug builds from that work
+with the [maintained receiver procedure](native-callback-routing.md#maintained-development-receiver).
+The shipping app still opens as a guest.
+
+- After Docker Desktop started, `python tool/local_backend.py --start`
+  verified the nine pinned services and loopback bindings. Local Auth
+  reported GitHub enabled. Used the synthetic account and local public key.
+- Windows NT 10.0.26300, unpackaged x64 debug executable SHA-256
+  `d25002fb98ae45eeec946ae4419060d55cd95c1a0cfbabc2525f28a038ff6378`.
+  The first startup check ran before the event file appeared. Once ready,
+  PID 27328 received the warm browser callback in its original process.
+  One commit matched the pending generation, replay was ignored and local
+  sign-out succeeded. The read-only slot query returned `guest,1,1,1`.
+  A second attempt began after the original per-user URI handler was
+  restored. That handler ignored the unmatched callback and stayed in guest
+  state. After the ten-minute deadline, reopening the maintained receiver
+  cleared the extra attempt. Both journals returned `guest,1,1,1`.
+- Android 11 API 30 x86_64, build `RSR1.240422.006/12134477`, APK SHA-256
+  `1cdf5136c2a2fff51d71f87cde0dda0c0aa0036c95704a9f08d8b4f0736f88a5`.
+  The old emulator was locked after restart. Preserved its userdata and
+  used a fresh disposable AVD. After an interrupted boot and offline ADB
+  attempts, `adb -s emulator-5590 install <debug-apk>` and
+  `adb -s emulator-5590 reverse --no-rebind tcp:54321 tcp:54321` passed.
+  With a secure lock enrolled, PID 6025 prepared a protected verifier and
+  opened Chrome 83.0.4103.106, which required first-run setup. A fresh
+  attempt then opened a browser tab. After two empty netcat responses,
+  keeping stdin open for the response confirmed HTTP 200 from local Auth
+  settings on the emulator. Android resolved the implicit browsable
+  callback to the test package. Live Android return is pending.
+- `flutter test --no-pub --concurrency=1 --reporter expanded test/domain_test.dart test/local_database_test.dart test/sign_in_coordinator_test.dart`
+  passed all 27 tests after retrying with SDK network and cache access.
+  No backend migrations or new PostgreSQL regression runs in this session.
+
+Next, verify the Android browser callback, replay, sign-out and cleared
+journal with the synthetic account. For Phase 3.2 profile lifecycle work,
+keep the guest entry point unchanged. Exercise restart, cancellation and
+stale callbacks in the development target. Bind profile opening to a currently authenticated owner
+and backend, invalidate stale sessions and store generations on switch, and
+verify that sign-out preserves pending edits. Retained session metadata alone
+cannot authorize reopening a profile. Physical Android, packaged Windows,
+account activation, workers and two-device sync remain open.
+
 ## Current handoff — maintained development receivers, 3 December 2026
 
 Based on PR 35 merge `6441e0e679d8eb000f83f603eb86578290b1ce83`.
