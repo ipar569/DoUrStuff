@@ -69,9 +69,10 @@ Keep least-privilege permissions, SHA-pinned Actions and production secrets out
 of PR workflows. Store upload/publication remains separate from downloadable
 build artifacts. Do not invent credentials or claim signing without verification.
 
-Implementation and local verification are authorized. Do not push, create release
-tags, publish GitHub/store releases, spend money or deploy production migrations
-unless the user separately authorizes that action. Prepare concrete reviewable
+Implementation and local verification are authorized. Task branches, PRs and
+merges follow AGENTS.md. Do not create or push release tags, publish GitHub/store
+releases, spend money or deploy production migrations unless the user separately
+authorizes that action; check that a merge does not trigger any of these. Prepare concrete reviewable
 artifacts and notes before requesting any missing publication authorization.
 If credentials, signing certificates, store accounts or devices are absent,
 complete independent work and document exact blocked operations/setup steps.

@@ -15,7 +15,9 @@ Do not restore the earlier web app or rewrite Git history.
 3. Continue the earliest unfinished increment in scope. The user accepted
    [emulator evidence](docs/verification/phase-2.md) for local Phase 3 work.
    Keep physical, packaged and two-device acceptance separate. Prepend new
-   evidence to the report and retain previous results.
+   evidence to the report as the only "Current handoff", rename the previous one
+   to "Handoff" (updating links), and retain previous results. Keep the plan's
+   milestone status table and the backlog's **Now** block in step.
 
 ## Structure and boundaries
 
@@ -29,6 +31,7 @@ Do not restore the earlier web app or rewrite Git history.
   [receiver procedure](docs/verification/native-callback-routing.md) for native checks.
 - `.agents/skills`: migration, sync, release and completion workflows. Read the
   relevant `SKILL.md` directly when automatic skill discovery is unavailable.
+  `CLAUDE.md` imports this file for Claude Code; keep shared rules here.
 
 ## Commands
 
@@ -79,7 +82,8 @@ approval. No production secrets in PR workflows; pin Actions to commit SHAs.
 ## Task completion workflow
 
 For each completed repository-change task, use
-[finish-task](.agents/skills/finish-task/SKILL.md): create a `codex/` branch,
+[finish-task](.agents/skills/finish-task/SKILL.md): create a task branch
+prefixed with the agent's name (`codex/` or `claude/`),
 commit only that task's changes, push it, open a PR to `main`, obtain an independent
 review subagent's code review, address findings, wait for applicable checks, then
 merge and verify the merge. Reuse the same branch/PR when resuming a task. Read-only

@@ -21,36 +21,21 @@ and notification-dirty rows are not working integrations.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device
-testing. Milestone 3.0 now has [strict account wire contracts and policy fixtures](docs/architecture/account-protocol-v2.md);
-[verification](docs/verification/phase-3.md) records results and remaining work.
-Accounts and sync have not been enabled.
-Local Phase 3.1 server work now includes tested device registration, cursor reads,
-ownership isolation, atomic core task creation and title/priority/status/description/estimate/due edits,
-including conflict retention, retry receipts and durable status history. Creation
-currently requires title, priority, status/completion and existence, with optional
-description, estimate and an atomic none/date/timed due value. Task deletion
-retains content, original deletion identity and late edits for recovery. Exact
-deletion restore is supported within 30 days while content remains retained;
-milestone creation now validates an immutable same-account parent, with exact
-parent dependencies and held recovery. A private server visibility check combines
-parent and child existence without rewriting child state. Milestone title and
-completion edits now merge independently, with durable deletion and retained late
-edits. Task milestone ordering now preserves concurrent reorder conflicts,
-appends independent additions by ID and filters deletions without rewriting the
-accepted list. Server tag creation, renaming and deletion now retain distinct
-UUID collision candidates and immutable deletion identities. Task/tag memberships
-now retain exact parent UUIDs, independent add/remove revisions and causal bases;
-either parent tombstone suppresses visibility. Saved-view names and complete query
-specifications now merge independently; deletion clears only the still-selected
-default at the same revision. Default selections have exact bases and optional
-view-create dependencies. Versioned history downloads and fixed-revision server
-snapshots are implemented. Bounded local operator retention now expires 180-day
-logs/detailed receipts while retaining compact operation identities, watermarks,
-history and recovery candidates. Automatic maintenance scheduling, deleted-content
-purging, explicit resolution and native account integration remain pending.
-Tag-name normalization is now frozen to native Dart 3.13.5 and verified against
-PostgreSQL across every representable Unicode scalar. Native account writes
-remain disabled.
+testing. **Phase 3 is in progress at milestone 3.2 (account storage and identity);
+accounts and sync are not enabled in the app.**
+
+- 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
+  and 26 local Supabase migrations covering every v2 command, receipts,
+  snapshots, history transport, bounded retention and explicit recovery, with
+  real PostgreSQL ownership tests. Representation-parity and backend CI gates
+  remain open.
+- 3.2, in progress: SQLite v3 account storage with retained guest data, account
+  commands, incremental pulls, native credential protection, a GitHub PKCE
+  sign-in coordinator and development callback receivers. All of this is dormant
+  behind the guest app.
+- Not built yet: sync transport/worker, account UI, guest adoption, two-device
+  acceptance. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+  [backlog](docs/backlog.md) and [verification](docs/verification/phase-3.md).
 
 | Platform | Status |
 | --- | --- |

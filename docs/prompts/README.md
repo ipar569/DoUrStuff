@@ -45,7 +45,7 @@ Read docs/prompts/phase-4-recurrence-reminders.md and follow it as my task instr
 Start or resume Phase 5:
 
 ```text
-Read docs/prompts/phase-5-hardening-releases.md and follow it as my task instructions. Resume portability, hardening and release preparation from current code and evidence. Prepare reviewable artifacts; do not push, publish or deploy production changes.
+Read docs/prompts/phase-5-hardening-releases.md and follow it as my task instructions. Resume portability, hardening and release preparation from current code and evidence. Prepare reviewable artifacts. Follow AGENTS.md for task PRs; do not tag, publish or deploy production changes.
 ```
 
 Reuse the same launch message after an interruption. Each prompt requires a

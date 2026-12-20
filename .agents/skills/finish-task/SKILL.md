@@ -19,8 +19,8 @@ leave that action pending separate authorization without disabling protections.
 - Establish the task's scope from the request and initial Git status. Preserve
   unrelated edits and deletions. A completed, usable milestone can be delivered
   while later project milestones remain open; describe that boundary accurately.
-- Create a descriptive `codex/<task>` branch before committing, preferably when
-  implementation starts. Reuse the branch/PR when continuing the same task;
+- Create a descriptive `<agent>/<task>` branch (`codex/` or `claude/`) before
+  committing, preferably when implementation starts. Reuse the branch/PR when continuing the same task;
   start a new branch from current `origin/main` for a distinct task. Fetch first.
 - If the checkout contains unrelated work, use an isolated worktree and transfer
   only this task's changes. Never reset, clean, discard, blindly stash, force-push
@@ -38,8 +38,8 @@ leave that action pending separate authorization without disabling protections.
 1. Commit only the reviewed task files and push the task branch to the verified
    repository remote. Never push directly to `main`. Create a PR targeting `main`,
    or update this task's existing PR; follow `.github/PULL_REQUEST_TEMPLATE.md`.
-   Explain the final behavior, validation and remaining limits. Attach the PR to
-   this chat with `attach_pull_request` when available.
+   Explain the final behavior, validation and remaining limits. If the agent host
+   offers a PR-binding tool (for example `attach_pull_request` or `bind_pr`), use it.
 2. Request an independent review subagent for the actual PR diff and current head
    commit, with access to relevant code/tests/instructions. It reviews only; it
    must not commit, push, merge or modify files. Ask for concrete bugs, regressions,
