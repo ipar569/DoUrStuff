@@ -5,6 +5,45 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## D1 and L1 follow-ups — 21 December 2026
+
+Branch `claude/replan-followups` from `origin/main` after the PR 43 merge.
+Tests and one measurement tool only; no application code changed.
+
+- `test/home_summary_test.dart`: navigation open counts per built-in view
+  (sidebar and drawer, zero hidden, updated after completion) and the header
+  summary of open and closed tasks per view.
+- `test/backup_restore_edges_test.dart`: an invalid saved view is not
+  exported and not replaced by a restore; backup tags that share a
+  normalized name become one tag; a restore started from a stale preview
+  adds only what is still missing and reports the real counts.
+- `tool/measure_restore.dart`: restore of a synthetic backup into a
+  file-backed database with the app's settings (WAL, `synchronous=FULL`).
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 339 passed (332 before; 7 new). The home tests use the real clock and can fail if a run crosses local midnight |
+| `flutter test --no-pub tool/measure_restore.dart` | See below |
+
+Restore speed on the development PC (Windows 11, debug-mode test runner, one
+run each; each task has 2 tags and 3 steps, about 7 journal rows per task):
+
+| Tasks | File | Decode | Preview | Restore | Journal rows |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 576 KiB | 78 ms | 10 ms | 2.3 s | 3,520 |
+| 2,000 | 2,298 KiB | 117 ms | 4 ms | 51.6 s | 14,020 |
+| 5,000 | — | — | — | Not finished after 9 minutes; stopped | — |
+
+Finding: restore time grows at least quadratically with the size (4 times
+the tasks took 22 times as long). The likely cause, not yet profiled, is that each
+journalled command looks up the entity's previous operation in `outbox` by
+`entity_id`, which has no index. Decode and preview stay fast. A fix needs an
+index (schema v4 with a migration) or one batched lookup per restore, and is
+recorded in the backlog; it is not done here. The dialog shows no progress
+during a restore. Not measured: Android, a release build, or real user data.
+
 ## L2 recurrence — 21 December 2026
 
 Branch `claude/recurrence` from `origin/main` at
