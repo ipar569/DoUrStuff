@@ -166,6 +166,8 @@ void main() {
       (r) => r['data']['tasks'][0]['id'] = '../escape',
       (r) => r['data']['tasks'][0]['estimate_minutes'] = 0,
       (r) => r['data']['views'][0]['query']['tags'] = ['bad id!'],
+      (r) => r['data']['tasks'][0]['id'] = 'task-1',
+      (r) => r['export_id'] = 'bad id!',
       (r) => r['data']['views'][0]['query']['version'] = 2,
       (r) => r['data']['default_view_id'] = 'missing',
       (r) => r['data']['tags'][0]['name'] = '',
@@ -277,7 +279,6 @@ void main() {
     await t.tap(find.text('Back up data'));
     await t.pumpAndSettle();
     expect(find.textContaining('not encrypted'), findsOneWidget);
-    expect(find.textContaining('not available'), findsOneWidget);
     await t.tap(find.text('Save backup file'));
     await t.pumpAndSettle();
     expect(
@@ -315,5 +316,300 @@ void main() {
     expect(BackupCodec.decode(copied!).tasks.single.title, 'Keep me');
     await t.pumpWidget(const SizedBox());
     await t.pumpAndSettle();
+  });
+
+  group('restore', () {
+    Future<(AppDatabase, LocalTaskRepository)> fresh() async {
+      final other = AppDatabase(NativeDatabase.memory());
+      await other.initializeProfile('guest');
+      addTearDown(other.close);
+      return (other, LocalTaskRepository(other));
+    }
+
+    Future<int> rows(AppDatabase d, String table) async =>
+        (await d.customSelect('SELECT COUNT(*) AS n FROM $table').getSingle())
+            .read<int>('n');
+
+    test('adds everything to an empty workspace with original IDs', () async {
+      final json = await seededBackup();
+      final source = await repo.watchWorkspace().first;
+      final (otherDb, other) = await fresh();
+      final doc = BackupCodec.decode(json);
+
+      final preview = await other.previewBackup(doc);
+      expect(preview.tasks.added, 2);
+      expect(preview.tags.added, 2);
+      expect(preview.views.added, 1);
+      expect(await rows(otherDb, 'tasks'), 0, reason: 'preview writes nothing');
+      expect(await rows(otherDb, 'outbox'), 0);
+
+      final done = await other.importBackup(doc);
+      expect(done.added, 5);
+      final restored = await other.watchWorkspace().first;
+      // The same content exports to the same checksum, except the default
+      // view, which a restore deliberately leaves alone.
+      expect(restored.defaultViewId, isNull);
+      String sum(Workspace w) => jsonDecode(
+        BackupCodec.encode(
+          Workspace(w.tasks, w.tags, w.views, null),
+          exportId: 'x',
+          exportedAt: DateTime.utc(2026),
+        ),
+      )['data'].toString();
+      String strip(String data) =>
+          data.replaceAll(RegExp(r'updated_at: [^,}]+'), '');
+      expect(strip(sum(restored)), strip(sum(source)));
+      // Every write is journalled with history, like an ordinary command.
+      final operations = await rows(otherDb, 'outbox');
+      // 2 tags, 2 tasks, 2 memberships, 2 steps, 1 step order, 1 view.
+      expect(operations, 10);
+      expect(await rows(otherDb, 'history'), operations);
+
+      // Restoring the same backup again changes nothing.
+      final again = await other.importBackup(doc);
+      expect(again.added, 0);
+      expect(again.tasks.same, 2);
+      expect(again.tags.same, 2);
+      expect(again.views.same, 1);
+      expect(await rows(otherDb, 'outbox'), operations);
+    });
+
+    test('keeps edited and deleted items and merges tags by name', () async {
+      final json = await seededBackup();
+      final doc = BackupCodec.decode(json);
+      final before = await repo.watchWorkspace().first;
+      // Same device: edit one task, delete the other, delete a tag.
+      final edited = before.tasks.firstWhere((t) => t.title == 'Plan meals');
+      await repo.saveTask(
+        TaskDraft.from(edited)..title = 'Plan meals (edited)',
+        base: edited,
+      );
+      final removed = before.tasks.firstWhere((t) => t.id != edited.id);
+      await repo.deleteTasks([removed.id]);
+      await repo.deleteTag(before.tags.firstWhere((t) => t.name == 'Work').id);
+
+      final plan = await repo.importBackup(doc);
+      expect(plan.added, 0);
+      expect(plan.tasks.different, 1);
+      expect(plan.tasks.deleted, 1);
+      expect(plan.tags.same, 1);
+      expect(plan.tags.deleted, 1);
+      final after = await repo.watchWorkspace().first;
+      expect(after.tasks.single.title, 'Plan meals (edited)');
+      expect(after.tags.map((t) => t.name), ['Home']);
+
+      // Another device that already has a "home" tag under a different ID.
+      final (_, other) = await fresh();
+      final localHome = await other.saveTag('HOME');
+      final merged = await other.importBackup(doc);
+      expect(merged.tags.added, 1);
+      expect(merged.tags.same, 1);
+      final ws = await other.watchWorkspace().first;
+      expect(ws.tags.where((t) => t.id == localHome), hasLength(1));
+      expect(ws.tags, hasLength(2));
+      final meals = ws.tasks.firstWhere((t) => t.title == 'Plan meals');
+      expect(meals.tags.map((t) => t.id), contains(localHome));
+      expect(ws.views.single.query.tags, {localHome});
+    });
+
+    test('a failure part-way through leaves nothing behind', () async {
+      final doc = BackupCodec.decode(await seededBackup());
+      final (otherDb, other) = await fresh();
+      await otherDb.customStatement(
+        "CREATE TRIGGER fail BEFORE INSERT ON milestones BEGIN SELECT RAISE(ABORT,'injected'); END",
+      );
+      await expectLater(other.importBackup(doc), throwsA(anything));
+      for (final table in [
+        'tasks',
+        'tags',
+        'saved_views',
+        'outbox',
+        'history',
+      ]) {
+        expect(await rows(otherDb, table), 0, reason: table);
+      }
+    });
+
+    test(
+      'preview writes nothing; collisions and views are classified',
+      () async {
+        final doc = BackupCodec.decode(await seededBackup());
+        Future<String> snapshot() async => [
+          for (final table in [
+            'tasks',
+            'tags',
+            'task_tags',
+            'milestones',
+            'saved_views',
+            'shared_preferences',
+            'outbox',
+            'history',
+            'tombstones',
+          ])
+            '$table=${await rows(db, table)}',
+        ].join(',');
+
+        // Change and delete saved views on the source device itself.
+        final view = (await repo.watchWorkspace().first).views.single;
+        await repo.saveView('Renamed', view.query, id: view.id);
+        final populated = await snapshot();
+        final changed = await repo.previewBackup(doc);
+        expect(changed.views.different, 1);
+        expect(await snapshot(), populated);
+        await repo.deleteView(view.id);
+        expect((await repo.importBackup(doc)).views.deleted, 1);
+        expect((await repo.watchWorkspace().first).views, isEmpty);
+
+        // A step ID already used by another task blocks only that task.
+        final (otherDb, other) = await fresh();
+        final stepId = doc.tasks
+            .firstWhere((t) => t.milestones.isNotEmpty)
+            .milestones
+            .first
+            .id;
+        final local = await other.saveTask(
+          TaskDraft(
+            title: 'Local',
+            milestones: const [Milestone(title: 'S')],
+          ),
+        );
+        await otherDb.customStatement('UPDATE milestones SET id=? WHERE id=?', [
+          stepId,
+          local.milestones.single.id,
+        ]);
+        final plan = await other.importBackup(doc);
+        expect(plan.tasks.added, 1);
+        expect(plan.tasks.different, 1);
+        final titles = (await other.watchWorkspace().first).tasks.map(
+          (t) => t.title,
+        );
+        expect(titles, containsAll(['Local', 'Call the dentist']));
+        expect(titles, isNot(contains('Plan meals')));
+      },
+    );
+
+    test('completed steps and journal payloads survive a restore', () async {
+      final task = await repo.saveTask(
+        TaskDraft(
+          title: 'With step',
+          milestones: const [Milestone(title: 'S')],
+        ),
+      );
+      await repo.saveTask(
+        TaskDraft.from(task)
+          ..milestones = [
+            Milestone(
+              id: task.milestones.single.id,
+              title: 'S',
+              completedAt: DateTime.utc(2026),
+            ),
+          ],
+        base: task,
+      );
+      final source = (await repo.watchWorkspace().first).tasks.single;
+      final doc = BackupCodec.decode(
+        BackupCodec.encode(
+          await repo.watchWorkspace().first,
+          exportId: 'e',
+          exportedAt: DateTime.utc(2026),
+        ),
+      );
+      final (otherDb, other) = await fresh();
+      await other.importBackup(doc);
+      final restored = (await other.watchWorkspace().first).tasks.single;
+      expect(
+        restored.milestones.single.completedAt!.isAtSameMomentAs(
+          source.milestones.single.completedAt!,
+        ),
+        isTrue,
+      );
+      expect(restored.createdAt.isAtSameMomentAs(source.createdAt), isTrue);
+      final commands = [
+        for (final r
+            in await otherDb
+                .customSelect('SELECT kind FROM history ORDER BY rowid')
+                .get())
+          r.read<String>('kind'),
+      ];
+      expect(commands, [
+        'task.create',
+        'milestone.create',
+        'task.milestone_order',
+      ]);
+    });
+
+    testWidgets('dialog previews pasted text, restores and rejects bad text', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(1100, 1000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const taskId = '11111111-2222-4333-8444-555555555555';
+      final json = BackupCodec.encode(
+        Workspace(
+          [
+            Task(
+              id: taskId,
+              title: 'From backup',
+              status: TaskStatus.todo,
+              priority: TaskPriority.none,
+              createdAt: DateTime.utc(2026, 1, 1),
+              updatedAt: DateTime.utc(2026, 1, 1),
+            ),
+          ],
+          const [],
+          const [],
+          null,
+        ),
+        exportId: 'e',
+        exportedAt: DateTime.utc(2026, 12, 1),
+      );
+      String? clipboard = 'not a backup';
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async =>
+            call.method == 'Clipboard.getData' ? {'text': clipboard} : null,
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await t.pumpWidget(
+        DoUrStuffApp(repository: repo, backupReader: () async => json),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Back up data'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Paste backup text'));
+      await t.pumpAndSettle();
+      expect(find.text('This is not a DoUrStuff backup file.'), findsOneWidget);
+      expect(await repo.watchTasks().first, isEmpty);
+
+      await t.tap(find.text('Choose backup file'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Will be added: 1 task, 0 tags, 0 saved views'),
+        findsOneWidget,
+      );
+      expect(await repo.watchTasks().first, isEmpty);
+      await t.tap(find.text('Add 1 item'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Restored 1 task, 0 tags and 0 saved views.'),
+        findsOneWidget,
+      );
+      expect((await repo.watchTasks().first).single.id, taskId);
+
+      clipboard = json;
+      await t.tap(find.text('Paste backup text'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Nothing to restore'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Add 1 item'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+    });
   });
 }

@@ -9,16 +9,26 @@ export 'theme.dart';
 import '../domain/task.dart';
 
 class DoUrStuffApp extends StatelessWidget {
-  const DoUrStuffApp({super.key, required this.repository, this.backupWriter});
+  const DoUrStuffApp({
+    super.key,
+    required this.repository,
+    this.backupWriter,
+    this.backupReader,
+  });
   final TaskRepository repository;
   final BackupWriter? backupWriter;
+  final BackupReader? backupReader;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'DoUrStuff',
     debugShowCheckedModeBanner: false,
     theme: buildDarkTheme(),
-    home: TaskHome(repository: repository, backupWriter: backupWriter),
+    home: TaskHome(
+      repository: repository,
+      backupWriter: backupWriter,
+      backupReader: backupReader,
+    ),
   );
 }
 

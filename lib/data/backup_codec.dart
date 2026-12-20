@@ -34,6 +34,49 @@ final class BackupDocument {
   final String? defaultViewId;
 }
 
+/// How many items of one kind a restore would add or leave alone.
+final class ImportCount {
+  const ImportCount({
+    this.added = 0,
+    this.same = 0,
+    this.different = 0,
+    this.deleted = 0,
+  });
+
+  /// Not on this device: restored with its original ID.
+  final int added;
+
+  /// Already here with the same content (or, for tags, the same name).
+  final int same;
+
+  /// Here with different content: the current version is kept.
+  final int different;
+
+  /// Deleted on this device: stays deleted.
+  final int deleted;
+}
+
+/// The outcome of merging a backup into the current workspace. A restore only
+/// ever adds missing items; it never overwrites, deletes or revives anything.
+final class ImportPlan {
+  const ImportPlan({
+    required this.tasks,
+    required this.tags,
+    required this.views,
+  });
+  final ImportCount tasks, tags, views;
+  int get added => tasks.added + tags.added + views.added;
+}
+
+/// Implemented by repositories that can merge a validated backup.
+abstract interface class BackupImporter {
+  /// Computes the plan without changing anything.
+  Future<ImportPlan> previewBackup(BackupDocument backup);
+
+  /// Applies the merge in one transaction and returns what was done.
+  Future<ImportPlan> importBackup(BackupDocument backup);
+}
+
 /// Portable backup format v1. See docs/architecture/backup-format-v1.md.
 ///
 /// Credentials, device identity, history and sync state are never exported.
@@ -45,7 +88,12 @@ abstract final class BackupCodec {
   /// Larger files are rejected before parsing.
   static const maxCharacters = 64 * 1024 * 1024;
 
-  static final _id = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+  /// Entity IDs use the lowercase UUID shape the app generates and the
+  /// account protocol requires, so a restore cannot introduce other shapes.
+  static final _id = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  );
+  static final _exportId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   static String encode(
     Workspace workspace, {
@@ -250,7 +298,7 @@ abstract final class BackupCodec {
       throw const FormatException();
     }
     return BackupDocument(
-      exportId: _newId(top['export_id'], const []),
+      exportId: _exportIdOf(top['export_id']),
       exportedAt: _time(top['exported_at'])!,
       tags: tags.values.toList(),
       tasks: tasks.values.toList(),
@@ -275,6 +323,12 @@ abstract final class BackupCodec {
     final id = value as String;
     if (!_id.hasMatch(id) || seen.contains(id)) throw const FormatException();
     if (remember) (seen as Set<String>).add(id);
+    return id;
+  }
+
+  static String _exportIdOf(Object? value) {
+    final id = value as String;
+    if (!_exportId.hasMatch(id)) throw const FormatException();
     return id;
   }
 

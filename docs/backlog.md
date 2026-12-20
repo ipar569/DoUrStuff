@@ -15,14 +15,13 @@ goes in [re-plan verification](verification/replan.md).
 | Track item | State |
 | --- | --- |
 | D1 design refresh | Done (PR 40). Open: tests for navigation counts and the header summary |
-| L1 backup | **In progress.** Export delivered: validated format v1, save to file, copy text. Restore/import with preview not started |
+| L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks |
 | L2 recurrence, L3 reminders, L4 calendar, L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
 | S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** L1 restore (file selection, preview of new/identical/different items,
-atomic merge with preserved IDs), then L2 recurrence.
+**Next:** L2 recurrence.
 
 ## Phase 1: foundation
 

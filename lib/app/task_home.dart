@@ -13,9 +13,15 @@ import 'task_tile.dart';
 import 'theme.dart';
 
 class TaskHome extends StatefulWidget {
-  const TaskHome({super.key, required this.repository, this.backupWriter});
+  const TaskHome({
+    super.key,
+    required this.repository,
+    this.backupWriter,
+    this.backupReader,
+  });
   final TaskRepository repository;
   final BackupWriter? backupWriter;
+  final BackupReader? backupReader;
   @override
   State<TaskHome> createState() => _TaskHomeState();
 }
@@ -464,6 +470,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
               builder: (_) => BackupDialog(
                 repository: widget.repository,
                 writer: widget.backupWriter,
+                reader: widget.backupReader,
               ),
             );
           },

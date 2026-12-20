@@ -8,10 +8,11 @@ import '../../domain/sync.dart';
 import '../../domain/query.dart';
 import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart' as domain;
+import '../backup_codec.dart';
 import '../time_policy.dart';
 import 'database.dart';
 
-class LocalTaskRepository implements domain.TaskRepository {
+class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
   LocalTaskRepository(this.database, {this.clock = const SystemClock()});
   final AppDatabase database;
   final Clock clock;
@@ -565,6 +566,259 @@ class LocalTaskRepository implements domain.TaskRepository {
     }, _now);
     database.markTablesUpdated({database.sharedPreferences});
   });
+  @override
+  Future<ImportPlan> previewBackup(BackupDocument backup) =>
+      database.transaction(() => _mergeBackup(backup, apply: false));
+
+  @override
+  Future<ImportPlan> importBackup(BackupDocument backup) =>
+      database.transaction(() => _mergeBackup(backup, apply: true));
+
+  /// IDs in [table] mapped to whether the row is deleted. Table names are
+  /// internal constants, never user input.
+  Future<Map<String, bool>> _rowStates(String table) async => {
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT id, deleted_at IS NOT NULL AS gone FROM $table',
+            )
+            .get())
+      r.read<String>('id'): r.read<bool>('gone'),
+  };
+
+  /// Additive merge: items whose ID is unknown here are created with their
+  /// original IDs through ordinary journalled commands. Anything already
+  /// present, different or deleted on this device is left exactly as it is.
+  Future<ImportPlan> _mergeBackup(
+    BackupDocument backup, {
+    required bool apply,
+  }) async {
+    final workspace = await _readWorkspace();
+    final now = _now;
+
+    // Tags. A missing tag whose name already exists maps onto that tag,
+    // because names are unique; that is the only name-based matching.
+    final tagRows = await _rowStates('tags');
+    final liveTags = {for (final t in workspace.tags) t.id: t};
+    final byName = {
+      for (final t in workspace.tags)
+        normalizedTagName(cleanTagName(t.name)): t.id,
+    };
+    final tagMap = <String, String?>{};
+    var tagsAdded = 0, tagsSame = 0, tagsDifferent = 0, tagsDeleted = 0;
+    for (final tag in backup.tags) {
+      final clean = cleanTagName(tag.name);
+      final normalized = normalizedTagName(clean);
+      if (tagRows[tag.id] == true) {
+        tagsDeleted++;
+        tagMap[tag.id] = null;
+      } else if (liveTags[tag.id] case final current?) {
+        current.name == clean ? tagsSame++ : tagsDifferent++;
+        tagMap[tag.id] = tag.id;
+      } else if (byName[normalized] case final existing?) {
+        tagsSame++;
+        tagMap[tag.id] = existing;
+      } else {
+        tagsAdded++;
+        tagMap[tag.id] = tag.id;
+        byName[normalized] = tag.id;
+        if (apply) {
+          await database.customStatement(
+            'INSERT INTO tags(id,name,normalized_name) VALUES (?,?,?)',
+            [tag.id, clean, normalized],
+          );
+          await _record(tag.id, 'tag.create', {
+            'name': clean,
+            'normalized_name': normalized,
+          }, now);
+        }
+      }
+    }
+    final tagNames = {
+      ...{for (final t in workspace.tags) t.id: t},
+      for (final t in backup.tags)
+        if (tagMap[t.id] == t.id && !liveTags.containsKey(t.id))
+          t.id: domain.Tag(t.id, cleanTagName(t.name)),
+    };
+
+    // Tasks.
+    final taskRows = await _rowStates('tasks');
+    final stepRows = await _rowStates('milestones');
+    final liveTasks = {for (final t in workspace.tasks) t.id: t};
+    var tasksAdded = 0, tasksSame = 0, tasksDifferent = 0, tasksDeleted = 0;
+    for (final source in backup.tasks) {
+      final tagIds = <String>{for (final t in source.tags) ?tagMap[t.id]};
+      final completed = source.status == domain.TaskStatus.completed
+          ? source.completedAt ?? _instant(now)
+          : null;
+      final task = domain.Task(
+        id: source.id,
+        title: source.title.trim(),
+        description: source.description,
+        status: source.status,
+        priority: source.priority,
+        due: source.due,
+        estimateMinutes: source.estimateMinutes,
+        createdAt: source.createdAt,
+        updatedAt: _instant(now),
+        completedAt: completed,
+        tags: [for (final id in tagIds) tagNames[id]!],
+        milestones: [
+          for (final s in source.milestones)
+            domain.Milestone(
+              id: s.id,
+              title: s.title.trim(),
+              completedAt: s.completedAt,
+            ),
+        ],
+      );
+      if (taskRows[task.id] == true) {
+        tasksDeleted++;
+        continue;
+      }
+      if (liveTasks[task.id] case final current?) {
+        _fingerprint(current) == _fingerprint(task)
+            ? tasksSame++
+            : tasksDifferent++;
+        continue;
+      }
+      // A step ID that already belongs to something else cannot be reused.
+      if (task.milestones.any((s) => stepRows.containsKey(s.id))) {
+        tasksDifferent++;
+        continue;
+      }
+      tasksAdded++;
+      if (!apply) continue;
+      for (final s in task.milestones) {
+        stepRows[s.id!] = false;
+      }
+      await database.customStatement(
+        'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [
+          task.id,
+          task.title,
+          task.description,
+          task.status.wire,
+          task.priority.index,
+          task.due.kind,
+          task.due.date?.toString(),
+          task.due.instant?.millisecondsSinceEpoch,
+          task.due.zone,
+          task.due.wallTime,
+          task.estimateMinutes,
+          task.createdAt.millisecondsSinceEpoch,
+          now,
+          completed?.millisecondsSinceEpoch,
+        ],
+      );
+      await _record(task.id, 'task.create', {
+        // Like saveTask, a create carries only fields that differ from empty.
+        for (final e in _fields(task).entries)
+          if (e.value != null) e.key: e.value,
+        'created_at': task.createdAt.millisecondsSinceEpoch,
+        'updated_at': now,
+      }, now);
+      for (final tagId in tagIds) {
+        await database.customStatement(
+          'INSERT INTO task_tags(task_id,tag_id,removed) VALUES (?,?,0)',
+          [task.id, tagId],
+        );
+        await _record('membership:${task.id}:$tagId', 'task.tag', {
+          'task_id': task.id,
+          'tag_id': tagId,
+          'removed': false,
+        }, now);
+      }
+      for (final (i, step) in task.milestones.indexed) {
+        await database.customStatement(
+          'INSERT INTO milestones(id,task_id,title,position,completed_at) VALUES (?,?,?,?,?)',
+          [
+            step.id,
+            task.id,
+            step.title,
+            i,
+            step.completedAt?.millisecondsSinceEpoch,
+          ],
+        );
+        await _record(step.id!, 'milestone.create', {
+          'task_id': task.id,
+          'title': step.title,
+          'completed_at': step.completedAt?.millisecondsSinceEpoch,
+        }, now);
+      }
+      if (task.milestones.isNotEmpty) {
+        await _record(task.id, 'task.milestone_order', {
+          'ordered_ids': [for (final s in task.milestones) s.id],
+        }, now);
+      }
+    }
+
+    // Saved views. Tag filters follow the tag mapping; a filter on a tag
+    // that is unavailable here is kept as it was, as the app already allows.
+    final viewRows = await _rowStates('saved_views');
+    final liveViews = {for (final v in workspace.views) v.id: v};
+    var viewsAdded = 0, viewsSame = 0, viewsDifferent = 0, viewsDeleted = 0;
+    for (final source in backup.views) {
+      final query = source.query.copy()
+        ..tags = {for (final id in source.query.tags) tagMap[id] ?? id};
+      final name = _name(source.name);
+      if (viewRows[source.id] == true) {
+        viewsDeleted++;
+      } else if (viewRows.containsKey(source.id)) {
+        final current = liveViews[source.id];
+        current != null &&
+                current.name == name &&
+                current.query.encode() == query.encode()
+            ? viewsSame++
+            : viewsDifferent++;
+      } else {
+        viewsAdded++;
+        if (apply) {
+          await database.customStatement(
+            'INSERT INTO saved_views(id,name,spec_version,spec_json) VALUES (?,?,1,?)',
+            [source.id, name, query.encode()],
+          );
+          await _record(source.id, 'view.create', {
+            'name': name,
+            'spec_version': 1,
+            'spec': query.toJson(),
+          }, now);
+        }
+      }
+    }
+
+    if (apply) {
+      database.markTablesUpdated({
+        database.tasks,
+        database.tags,
+        database.taskTags,
+        database.milestones,
+        database.savedViews,
+      });
+    }
+    return ImportPlan(
+      tasks: ImportCount(
+        added: tasksAdded,
+        same: tasksSame,
+        different: tasksDifferent,
+        deleted: tasksDeleted,
+      ),
+      tags: ImportCount(
+        added: tagsAdded,
+        same: tagsSame,
+        different: tagsDifferent,
+        deleted: tagsDeleted,
+      ),
+      views: ImportCount(
+        added: viewsAdded,
+        same: viewsSame,
+        different: viewsDifferent,
+        deleted: viewsDeleted,
+      ),
+    );
+  }
+
   Future<String> _record(
     String entityId,
     String command,

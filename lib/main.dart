@@ -26,6 +26,7 @@ Future<void> main() async {
       DoUrStuffApp(
         repository: LocalTaskRepository(database),
         backupWriter: writeBackupFile,
+        backupReader: pickBackupFile,
       ),
     );
   } catch (_) {
