@@ -1,6 +1,9 @@
 // Measures restore of a large synthetic backup into a file-backed SQLite
 // database opened with the app's own settings (WAL, synchronous FULL).
 // A measurement, not a gate. Run: flutter test tool/measure_restore.dart
+// It writes only synthetic data to a new `dourstuff-measure*` directory under
+// the system temp directory and deletes it afterwards. A run that is killed
+// leaves that directory behind: delete it by hand.
 import 'dart:io';
 
 import 'package:drift/native.dart';

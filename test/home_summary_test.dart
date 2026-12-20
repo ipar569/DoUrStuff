@@ -25,12 +25,16 @@ void main() {
     );
   }
 
-  /// Four open tasks (undated, today, tomorrow, yesterday) and one completed.
+  /// Five open tasks (undated, today, tomorrow, two overdue) and one
+  /// completed. Dates come from the real clock, as the app has no injectable
+  /// one: a run that crosses local midnight between seeding and asserting can
+  /// fail.
   Future<void> seed() async {
     await repo.saveTask(TaskDraft(title: 'Undated'));
     await repo.saveTask(TaskDraft(title: 'Due today', due: day(0)));
     await repo.saveTask(TaskDraft(title: 'Due tomorrow', due: day(1)));
     await repo.saveTask(TaskDraft(title: 'Due yesterday', due: day(-1)));
+    await repo.saveTask(TaskDraft(title: 'Due last week', due: day(-7)));
     await repo.saveTask(
       TaskDraft(title: 'Done', due: day(0), status: TaskStatus.completed),
     );
@@ -78,16 +82,20 @@ void main() {
   ) async {
     await seed();
     await pumpWide(t);
-    expect(count('All Tasks', 4), findsOneWidget);
+    expect(count('All Tasks', 5), findsOneWidget);
     expect(count('Today', 1), findsOneWidget);
     expect(count('Upcoming', 1), findsOneWidget);
-    expect(count('Overdue', 1), findsOneWidget);
+    expect(count('Overdue', 2), findsOneWidget);
 
     // Completing the overdue task updates every affected count.
     await t.tap(find.bySemanticsLabel('Complete Due yesterday'));
     await t.pumpAndSettle();
-    expect(count('All Tasks', 3), findsOneWidget);
+    expect(count('All Tasks', 4), findsOneWidget);
     expect(count('Today', 1), findsOneWidget);
+    expect(count('Overdue', 1), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Complete Due last week'));
+    await t.pumpAndSettle();
+    expect(row('Overdue'), findsOneWidget);
     expect(anyCount('Overdue'), findsNothing);
     await dispose(t);
   });
@@ -105,8 +113,8 @@ void main() {
     expect(row('Today'), findsNothing);
     await t.tap(find.byTooltip('Open navigation menu'));
     await t.pumpAndSettle();
-    expect(count('All Tasks', 4), findsOneWidget);
-    expect(count('Overdue', 1), findsOneWidget);
+    expect(count('All Tasks', 5), findsOneWidget);
+    expect(count('Overdue', 2), findsOneWidget);
     await dispose(t);
   });
 
@@ -118,19 +126,21 @@ void main() {
     final today = MaterialLocalizations.of(
       t.element(find.byType(Scaffold).first),
     ).formatFullDate(DateTime.now());
-    expect(find.text('$today · 4 open · 1 closed'), findsOneWidget);
+    expect(find.text('$today · 5 open · 1 closed'), findsOneWidget);
 
     await t.tap(row('Today'));
     await t.pumpAndSettle();
     expect(summary(1, 0), findsOneWidget);
     await t.tap(row('Overdue'));
     await t.pumpAndSettle();
-    expect(summary(1, 0), findsOneWidget);
+    expect(summary(2, 0), findsOneWidget);
+    expect(find.text('Due last week'), findsOneWidget);
+    expect(find.text('Due today'), findsNothing);
     await t.tap(row('All Tasks'));
     await t.pumpAndSettle();
     await t.tap(find.bySemanticsLabel('Complete Undated'));
     await t.pumpAndSettle();
-    expect(summary(3, 2), findsOneWidget);
+    expect(summary(4, 2), findsOneWidget);
     await dispose(t);
   });
 
@@ -140,6 +150,7 @@ void main() {
     await pumpWide(t);
     expect(summary(0, 0), findsOneWidget);
     for (final view in ['All Tasks', 'Today', 'Upcoming', 'Overdue']) {
+      expect(row(view), findsOneWidget);
       expect(anyCount(view), findsNothing);
     }
     await dispose(t);

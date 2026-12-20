@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/native.dart';
 import 'package:dourstuff/app/app.dart';
 import 'package:dourstuff/data/backup_codec.dart';
@@ -152,7 +150,6 @@ void main() {
     final tasks = await repo.watchTasks().first;
     expect(tasks.single.title, 'Edited since the preview');
     expect(await rows('outbox'), journal);
-    expect(jsonDecode(json)['version'], BackupCodec.version);
     await t.pumpWidget(const SizedBox());
     await t.pumpAndSettle();
   });

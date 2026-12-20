@@ -24,7 +24,7 @@ Tests and one measurement tool only; no application code changed.
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 339 passed (332 before; 7 new) |
+| `flutter test --no-pub` | 339 passed (332 before; 7 new). The home tests use the real clock and can fail if a run crosses local midnight |
 | `flutter test --no-pub tool/measure_restore.dart` | See below |
 
 Restore speed on the development PC (Windows 11, debug-mode test runner, one
@@ -36,8 +36,8 @@ run each; each task has 2 tags and 3 steps, about 7 journal rows per task):
 | 2,000 | 2,298 KiB | 117 ms | 4 ms | 51.6 s | 14,020 |
 | 5,000 | — | — | — | Not finished after 9 minutes; stopped | — |
 
-Finding: restore time grows roughly with the square of the size (4 times the
-tasks took 22 times as long). The likely cause, not yet profiled, is that each
+Finding: restore time grows at least quadratically with the size (4 times
+the tasks took 22 times as long). The likely cause, not yet profiled, is that each
 journalled command looks up the entity's previous operation in `outbox` by
 `entity_id`, which has no index. Decode and preview stay fast. A fix needs an
 index (schema v4 with a migration) or one batched lookup per restore, and is
