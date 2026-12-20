@@ -22,12 +22,12 @@ class BackupDialog extends StatefulWidget {
 class _BackupDialogState extends State<BackupDialog> {
   bool busy = false;
   String? result, savedPath;
-  bool failed = false;
+  String? failure;
 
   Future<void> export({required bool toFile}) async {
     setState(() {
       busy = true;
-      failed = false;
+      failure = null;
       result = savedPath = null;
     });
     try {
@@ -56,8 +56,23 @@ class _BackupDialogState extends State<BackupDialog> {
           setState(() => result = 'Backup text copied with $summary.');
         }
       }
+    } on BackupFormatException {
+      // The self-check failed; retrying cannot help.
+      if (mounted) {
+        setState(
+          () => failure =
+              'The backup could not be created because some saved data did '
+              'not pass its check. Your data is unchanged.',
+        );
+      }
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (mounted) {
+        setState(
+          () => failure =
+              'The backup could not be saved. Your data is unchanged. Check '
+              'free space and try again.',
+        );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -104,16 +119,14 @@ class _BackupDialogState extends State<BackupDialog> {
                   ),
                 ],
               ),
-              if (result != null || failed) ...[
+              if (result != null || failure != null) ...[
                 const SizedBox(height: 16),
                 Semantics(
                   liveRegion: true,
                   child: Text(
-                    failed
-                        ? 'The backup could not be created. Your data is unchanged. Try again.'
-                        : result!,
+                    failure ?? result!,
                     style: TextStyle(
-                      color: failed
+                      color: failure != null
                           ? context.tokens.danger
                           : context.tokens.success,
                     ),

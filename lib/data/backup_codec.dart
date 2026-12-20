@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../domain/query.dart';
+import '../domain/tag_normalization.dart';
 import '../domain/task.dart';
 import 'time_policy.dart';
 
@@ -162,7 +163,11 @@ abstract final class BackupCodec {
     final tags = <String, Tag>{};
     for (final raw in data['tags'] as List) {
       final j = _object(raw, const {'id', 'name'});
-      final tag = Tag(_newId(j['id'], tags.keys), _name(j['name'], 80));
+      final name = j['name'] as String;
+      // Same frozen trimming rule the repository applies when saving a tag.
+      final clean = cleanTagName(name);
+      if (clean.isEmpty || clean.length > 80) throw const FormatException();
+      final tag = Tag(_newId(j['id'], tags.keys), name);
       tags[tag.id] = tag;
     }
 
@@ -223,7 +228,9 @@ abstract final class BackupCodec {
     for (final raw in data['views'] as List) {
       final j = _object(raw, const {'id', 'name', 'query'});
       final query = TaskQuery.fromJson(j['query']);
-      if (!query.tags.every(tags.containsKey)) throw const FormatException();
+      // A view may still name a tag that was deleted later; the app keeps
+      // such views, so the backup keeps them too. IDs must be well formed.
+      if (!query.tags.every(_id.hasMatch)) throw const FormatException();
       final view = SavedView(
         _newId(j['id'], views.keys),
         _name(j['name'], 80),

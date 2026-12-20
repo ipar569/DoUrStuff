@@ -39,13 +39,18 @@ state. The file is plaintext; the app says so before exporting.
 Decoding changes nothing. It rejects files over 64 million characters, unknown
 or missing keys, wrong types, unknown enum values, IDs outside
 `[A-Za-z0-9_-]{1,64}`, duplicate IDs, non-UTC timestamps, due values that fail
-the offline time rules, tag or view references that do not resolve, count
+the offline time rules, task tag references or a default view that do not resolve, count
 mismatches and checksum mismatches. Title, description, estimate and step
 limits are the editor's limits. Error messages never include task content.
+
+A saved view may name a tag that was deleted later. The app keeps such views,
+so export keeps them and decoding accepts them; restore must decide how to
+treat the missing tag. Tag names use the repository's frozen trimming rule.
 
 ## Deferred to the restore increment
 
 Source lineage and the persistent import mapping, preview of collisions,
-normalized tag-name collision handling, staging and atomic installation,
+normalized tag-name collision handling, checking `completed_at` against
+status, guarding against pathologically nested input, staging and atomic installation,
 recurrence and reminder data (not stored yet). Adding fields will bump
 `version`.

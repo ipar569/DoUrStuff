@@ -29,4 +29,5 @@ sync change; export reads the existing workspace stream.
 Not implemented: restore/import. Not verified: any installed device; the real
 Downloads location on Windows; on Android the file lands in an app-specific
 folder that is hard to reach, so copy text is the practical path there until a
-share or file-picker integration is added. Native builds are left to PR CI.
+share or file-picker integration is added. Copying a large workspace through
+the Android clipboard is unverified and may fail above roughly 1 MB. Native builds are left to PR CI.

@@ -4,8 +4,8 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 /// Writes [json] as a new backup file in [directory] and returns its path.
-/// An existing file is never overwritten, and a partly written file is never
-/// left under the final name.
+/// The final name is reserved with an exclusive create, so an existing file is
+/// not replaced, and the content is written under a temporary name first.
 Future<String> writeBackupTo(
   Directory directory,
   String json,
@@ -20,13 +20,23 @@ Future<String> writeBackupTo(
     final target = File(
       path.join(directory.path, 'dourstuff-backup-$stamp$suffix.json'),
     );
-    if (await target.exists()) continue;
+    try {
+      await target.create(exclusive: true);
+    } on FileSystemException {
+      if (await target.exists()) continue;
+      rethrow;
+    }
     final partial = File('${target.path}.partial');
     try {
       await partial.writeAsString(json, flush: true);
       await partial.rename(target.path);
     } catch (_) {
-      if (await partial.exists()) await partial.delete();
+      // Best-effort cleanup must not hide the original failure.
+      for (final leftover in [partial, target]) {
+        try {
+          if (await leftover.exists()) await leftover.delete();
+        } catch (_) {}
+      }
       rethrow;
     }
     return target.path;

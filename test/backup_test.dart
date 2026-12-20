@@ -165,13 +165,66 @@ void main() {
       (r) => r['data']['tasks'][1]['id'] = r['data']['tasks'][0]['id'],
       (r) => r['data']['tasks'][0]['id'] = '../escape',
       (r) => r['data']['tasks'][0]['estimate_minutes'] = 0,
-      (r) => r['data']['views'][0]['query']['tags'] = ['missing'],
+      (r) => r['data']['views'][0]['query']['tags'] = ['bad id!'],
       (r) => r['data']['views'][0]['query']['version'] = 2,
       (r) => r['data']['default_view_id'] = 'missing',
       (r) => r['data']['tags'][0]['name'] = '',
     ]) {
       rejects(altered(json, change, resign: true), 'damaged or was edited');
     }
+  });
+
+  test(
+    'exports a view whose tag was deleted, and data at its limits',
+    () async {
+      final tag = await repo.saveTag('T' * 80);
+      final gone = await repo.saveTag('Gone');
+      await repo.saveView('Uses a deleted tag', TaskQuery(tags: {gone, tag}));
+      await repo.deleteTag(gone);
+      final task = await repo.saveTask(
+        TaskDraft(
+          title: 'x' * 500,
+          description: 'd' * 100000,
+          estimateMinutes: 5256000,
+          tagIds: [tag],
+          milestones: const [Milestone(title: 'Step')],
+        ),
+      );
+      final draft = TaskDraft.from(task);
+      draft.milestones = [
+        Milestone(
+          id: task.milestones.single.id,
+          title: 'Step',
+          completedAt: DateTime.utc(2026, 12, 1, 8),
+        ),
+      ];
+      await repo.saveTask(draft, base: task);
+      final workspace = await repo.watchWorkspace().first;
+      final doc = BackupCodec.decode(
+        BackupCodec.encode(
+          workspace,
+          exportId: 'e',
+          exportedAt: DateTime.utc(2026),
+        ),
+      );
+      expect(doc.views.single.query.tags, {gone, tag});
+      expect(doc.tags.single.name, 'T' * 80);
+      expect(doc.tasks.single.description, hasLength(100000));
+      expect(doc.tasks.single.milestones.single.completedAt, isNotNull);
+    },
+  );
+
+  test('rejects oversized input before parsing', () {
+    expect(
+      () => BackupCodec.decode(' ' * (BackupCodec.maxCharacters + 1)),
+      throwsA(
+        isA<BackupFormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('too large'),
+        ),
+      ),
+    );
   });
 
   test('backup files are never overwritten', () async {
@@ -185,6 +238,19 @@ void main() {
     expect(File(first).readAsStringSync(), 'one');
     expect(File(second).readAsStringSync(), 'two');
     expect(dir.listSync(), hasLength(2));
+    // A directory squatting on the temporary name makes the write fail; the
+    // reserved final name must not be left behind.
+    final later = DateTime(2026, 12, 20, 9, 5, 8);
+    await Directory('${dir.path}/dourstuff-backup-20261220-090508.json.partial')
+        .create();
+    await expectLater(
+      writeBackupTo(dir, 'three', later),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(
+      File('${dir.path}/dourstuff-backup-20261220-090508.json').existsSync(),
+      isFalse,
+    );
   });
 
   testWidgets('export dialog saves a readable backup and reports failure', (
@@ -224,7 +290,7 @@ void main() {
     fail = true;
     await t.tap(find.text('Save backup file'));
     await t.pumpAndSettle();
-    expect(find.textContaining('could not be created'), findsOneWidget);
+    expect(find.textContaining('could not be saved'), findsOneWidget);
     expect(find.text(r'C:\Backups\dourstuff-backup.json'), findsNothing);
 
     String? copied;
