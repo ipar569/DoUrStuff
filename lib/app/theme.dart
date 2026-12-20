@@ -91,7 +91,7 @@ ThemeData buildDarkTheme() {
         surfaceContainer: const Color(0xff1a1f29),
         surfaceContainerHigh: const Color(0xff202632),
         surfaceContainerHighest: const Color(0xff272e3b),
-        outline: const Color(0xff5b6474),
+        outline: const Color(0xff727c8e),
         outlineVariant: const Color(0xff2a313d),
         error: tokens.danger,
         onError: const Color(0xff3b0a10),
@@ -141,8 +141,8 @@ ThemeData buildDarkTheme() {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: scheme.surfaceContainer,
-      border: field(scheme.outlineVariant),
-      enabledBorder: field(scheme.outlineVariant),
+      border: field(scheme.outline),
+      enabledBorder: field(scheme.outline),
       focusedBorder: field(scheme.primary, 2),
       errorBorder: field(scheme.error),
       focusedErrorBorder: field(scheme.error, 2),
@@ -153,7 +153,7 @@ ThemeData buildDarkTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: control,
-        side: BorderSide(color: scheme.outlineVariant),
+        side: BorderSide(color: scheme.outline),
         foregroundColor: scheme.onSurface,
       ),
     ),
@@ -165,10 +165,6 @@ ThemeData buildDarkTheme() {
       selectedColor: scheme.onSecondaryContainer,
       selectedTileColor: scheme.secondaryContainer,
       iconColor: tokens.muted,
-    ),
-    checkboxTheme: CheckboxThemeData(
-      shape: const CircleBorder(),
-      side: BorderSide(color: scheme.outline, width: 2),
     ),
     drawerTheme: DrawerThemeData(backgroundColor: tokens.sidebar),
     dialogTheme: DialogThemeData(

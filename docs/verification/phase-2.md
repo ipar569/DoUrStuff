@@ -482,6 +482,8 @@ Branch `claude/replan-design-refresh` from `origin/main` at
 - Navigation shows open-task counts per built-in view. The heading shows the
   date with open and closed counts. Content width is capped on wide windows.
 - Editor and filter screens inherit the theme only; their layout is unchanged.
+- Review follow-up: facts wrap instead of truncating, control borders use the
+  stronger outline colour, and round checkboxes are scoped to task rows.
 
 | Check | Result |
 | --- | --- |

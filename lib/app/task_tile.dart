@@ -16,7 +16,8 @@ const _weekdays = [
 
 /// A short due label relative to [now], such as "Today" or "Fri 14:30".
 /// Day differences use calendar arithmetic, so DST changes cannot shift them.
-String friendlyDue(Due due, DateTime now, MaterialLocalizations l10n) {
+String friendlyDue(Due due, DateTime at, MaterialLocalizations l10n) {
+  final now = at.toLocal();
   final local = due.instant?.toLocal();
   final date = due.date ?? (local == null ? null : CivilDate.of(local));
   if (date == null) return 'No due date';
@@ -91,9 +92,15 @@ class TaskTile extends StatelessWidget {
                 value: selecting ? selected : done,
                 activeColor: selecting ? scheme.primary : tokens.success,
                 checkColor: scheme.surface,
-                side: selecting
-                    ? null
-                    : BorderSide(color: priorityColor, width: 2),
+                shape: const CircleBorder(),
+                side: WidgetStateBorderSide.resolveWith(
+                  (states) =>
+                      selecting ||
+                          states.contains(WidgetState.disabled) ||
+                          states.contains(WidgetState.selected)
+                      ? null
+                      : BorderSide(color: priorityColor, width: 2),
+                ),
                 onChanged: busy ? null : (v) => onChecked(v ?? false),
               ),
             ),
@@ -242,7 +249,6 @@ class _Meta extends StatelessWidget {
         Flexible(
           child: Text(
             label,
-            overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelMedium
                 ?.copyWith(color: color),
           ),
@@ -258,7 +264,7 @@ class _Meta extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background ?? color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
