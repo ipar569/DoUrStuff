@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+
+import 'backup_codec.dart';
 
 /// Writes [json] as a new backup file in [directory] and returns its path.
 /// The final name is reserved with an exclusive create, so an existing file is
@@ -51,3 +56,26 @@ Future<String> writeBackupFile(String json) async => writeBackupTo(
   json,
   DateTime.now(),
 );
+
+/// Lets the user pick a backup file and returns its text, or null when they
+/// cancel. Oversized files are refused before they are read into memory.
+Future<String?> pickBackupFile() async {
+  final file = await openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'DoUrStuff backup',
+        extensions: ['json'],
+        mimeTypes: ['application/json'],
+      ),
+    ],
+  );
+  if (file == null) return null;
+  if (await file.length() > BackupCodec.maxCharacters) {
+    throw const BackupFormatException('This backup file is too large.');
+  }
+  try {
+    return utf8.decode(await file.readAsBytes());
+  } on FormatException {
+    throw const BackupFormatException('This is not a DoUrStuff backup file.');
+  }
+}
