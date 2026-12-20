@@ -466,3 +466,34 @@ work. It does not close physical Android acceptance, Windows fresh-install/
 abrupt-kill, native accessibility/scaling/keyboard, travel/clock changes,
 secure storage, notifications, signed packaging or real disk-full/power-loss
 gates. No account sync, hosted CI or notification behavior was tested here.
+
+## Design refresh (re-plan track D1) — 20 December 2026
+
+Scope: presentation only. No schema, command, repository or sync change.
+Branch `claude/replan-design-refresh` from `origin/main` at
+`8b20ee4e4dd3d2da6a453bfa74bb0ca7c3dc8e4a`, in an isolated worktree.
+
+- `lib/app/theme.dart` now holds the dark theme, shared radii and an
+  `AppTokens` theme extension for priority, success, danger and muted colours.
+- `lib/app/task_tile.dart` replaces the inline task row. Rows show a round
+  priority-coloured checkbox, relative due labels (exact value in a tooltip),
+  and compact labelled facts for status, priority, estimate, steps and tags.
+  The "To do" line and "none priority" text were removed as noise.
+- Navigation shows open-task counts per built-in view. The heading shows the
+  date with open and closed counts. Content width is capped on wide windows.
+- Editor and filter screens inherit the theme only; their layout is unchanged.
+- Review follow-up: facts wrap instead of truncating, control borders use the
+  stronger outline colour, and round checkboxes are scoped to task rows.
+
+| Check | Result |
+| --- | --- |
+| `flutter pub get --enforce-lockfile` | Passed |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | All tests passed, including the 200 percent text-scale checks and new due-label tests |
+| `flutter test --no-pub tool/render_preview.dart` | 3 renders regenerated in `docs/screenshots` |
+
+Not run locally: Android and Windows builds (left to the PR's native CI jobs).
+Not verified: any installed device, screen reader behaviour or real fonts; the
+renders use synthetic data and the test font, so bold text is synthesized.
+

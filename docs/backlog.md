@@ -3,6 +3,14 @@
 Use the [fresh-session prompts](prompts/README.md) to continue each phase in a
 new session. Always check current verification evidence before its next gate.
 
+## Proposed re-plan (20 December 2026)
+
+A [re-plan proposal](proposals/2026-12-20-replan.md) reorders the remaining
+work into parallel design, local-feature, sync and release tracks and lists
+gates to relax. It is **not accepted yet**; the phase order below stays
+authoritative. Only its design refresh (D1) has been delivered, as presentation
+work on the Phase 2 app; see [Phase 2 verification](verification/phase-2.md).
+
 ## Phase 1: foundation
 
 Source delivered: Flutter guest shell, capture/complete/reopen, schema v1,
