@@ -15,15 +15,14 @@ goes in [re-plan verification](verification/replan.md).
 | Track item | State |
 | --- | --- |
 | D1 design refresh | Done (PR 40); navigation count and header summary tests added 21 December |
-| L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks. Restore edge tests added 21 December. **Large restores are slow**: 2,000 tasks took 51.6 s and 5,000 did not finish in 9 minutes on the development PC ([measurement](verification/replan.md)); needs an `outbox.entity_id` index (schema v4) or a batched lookup, plus progress display |
+| L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks. Restore edge tests added 21 December. Large restores made fast 21 December without a schema change: 5,000 tasks restore in 6.7 s on the development PC, 2,000 in 2.4 s, down from 51.6 s ([measurement](verification/replan.md)). Open: progress display during restore; an `outbox(entity_id, sequence)` index (schema v4) if ordinary commands slow down as the journal grows |
 | L2 recurrence | Done locally (PR 43): daily/weekly/monthly/custom rules, complete-and-advance, skip, edit this or this-and-future, backup format v2. See [recurrence v1](architecture/recurrence-v1.md). Open: look-ahead list of future occurrences, delete-series choice, undo for skip, installed-device checks; sync of recurrence is S4 |
 | L3 reminders, L4 calendar, L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
 | S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S1 (finish Phase 3.2, draft PR 38), then L3 reminders. Small open
-item: make large restores fast (see L1).
+**Next:** S1 (finish Phase 3.2, draft PR 38), then L3 reminders.
 
 ## Phase 1: foundation
 

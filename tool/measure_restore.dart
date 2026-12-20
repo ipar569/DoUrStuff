@@ -16,9 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
 void main() {
-  // 5,000 tasks did not finish in 9 minutes on the development PC; see
-  // docs/verification/replan.md before raising these sizes.
-  for (final size in [500, 2000]) {
+  for (final size in [500, 2000, 5000]) {
     test('restore $size tasks', () async {
       const uuid = Uuid();
       final at = DateTime.utc(2026, 12, 1);
@@ -73,6 +71,10 @@ void main() {
       watch.reset();
       await repo.previewBackup(doc);
       final again = watch.elapsedMilliseconds;
+      // One ordinary command afterwards, which still searches the journal.
+      watch.reset();
+      await repo.saveTask(TaskDraft(title: 'Synthetic after restore'));
+      final add = watch.elapsedMilliseconds;
       final journal = await db
           .customSelect('SELECT COUNT(*) AS n FROM outbox')
           .getSingle();
@@ -81,7 +83,7 @@ void main() {
       print(
         'MEASURE tasks=$size file=${(text.length / 1024).round()}KiB '
         'decode=${decode}ms preview=${preview}ms restore=${restore}ms '
-        'preview_after=${again}ms journal_rows=${journal.read<int>('n')}',
+        'preview_after=${again}ms add_task_after=${add}ms journal_rows=${journal.read<int>('n')}',
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
