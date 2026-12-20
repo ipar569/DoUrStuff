@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+
+/// Shared corner radii.
+abstract final class AppRadius {
+  static const double sm = 8, md = 12, lg = 16;
+}
+
+/// Shared semantic colours that Material's [ColorScheme] has no slot for.
+/// Widgets read these through `context.tokens` instead of hard-coding values.
+@immutable
+class AppTokens extends ThemeExtension<AppTokens> {
+  const AppTokens({
+    required this.priorityHigh,
+    required this.priorityMedium,
+    required this.priorityLow,
+    required this.success,
+    required this.danger,
+    required this.muted,
+    required this.sidebar,
+  });
+
+  final Color priorityHigh, priorityMedium, priorityLow;
+  final Color success, danger, muted, sidebar;
+
+  static const dark = AppTokens(
+    priorityHigh: Color(0xffff8a93),
+    priorityMedium: Color(0xffffc978),
+    priorityLow: Color(0xff7cc8ff),
+    success: Color(0xff74d9ae),
+    danger: Color(0xffff8a93),
+    muted: Color(0xffa3abba),
+    sidebar: Color(0xff12151c),
+  );
+
+  @override
+  AppTokens copyWith({
+    Color? priorityHigh,
+    Color? priorityMedium,
+    Color? priorityLow,
+    Color? success,
+    Color? danger,
+    Color? muted,
+    Color? sidebar,
+  }) => AppTokens(
+    priorityHigh: priorityHigh ?? this.priorityHigh,
+    priorityMedium: priorityMedium ?? this.priorityMedium,
+    priorityLow: priorityLow ?? this.priorityLow,
+    success: success ?? this.success,
+    danger: danger ?? this.danger,
+    muted: muted ?? this.muted,
+    sidebar: sidebar ?? this.sidebar,
+  );
+
+  @override
+  AppTokens lerp(AppTokens? other, double t) => other == null
+      ? this
+      : AppTokens(
+          priorityHigh: Color.lerp(priorityHigh, other.priorityHigh, t)!,
+          priorityMedium: Color.lerp(priorityMedium, other.priorityMedium, t)!,
+          priorityLow: Color.lerp(priorityLow, other.priorityLow, t)!,
+          success: Color.lerp(success, other.success, t)!,
+          danger: Color.lerp(danger, other.danger, t)!,
+          muted: Color.lerp(muted, other.muted, t)!,
+          sidebar: Color.lerp(sidebar, other.sidebar, t)!,
+        );
+}
+
+extension AppTokensContext on BuildContext {
+  AppTokens get tokens =>
+      Theme.of(this).extension<AppTokens>() ?? AppTokens.dark;
+}
+
+ThemeData buildDarkTheme() {
+  const tokens = AppTokens.dark;
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: const Color(0xff8f9bff),
+        brightness: Brightness.dark,
+      ).copyWith(
+        primary: const Color(0xffa9b4ff),
+        onPrimary: const Color(0xff10163a),
+        primaryContainer: const Color(0xff2b3260),
+        onPrimaryContainer: const Color(0xffe0e4ff),
+        secondaryContainer: const Color(0xff262c4d),
+        onSecondaryContainer: const Color(0xffdfe3ff),
+        surface: const Color(0xff0f1218),
+        onSurface: const Color(0xffe8ebf2),
+        onSurfaceVariant: tokens.muted,
+        surfaceContainerLowest: const Color(0xff0c0e13),
+        surfaceContainerLow: const Color(0xff151922),
+        surfaceContainer: const Color(0xff1a1f29),
+        surfaceContainerHigh: const Color(0xff202632),
+        surfaceContainerHighest: const Color(0xff272e3b),
+        outline: const Color(0xff5b6474),
+        outlineVariant: const Color(0xff2a313d),
+        error: tokens.danger,
+        onError: const Color(0xff3b0a10),
+      );
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+  );
+  final control = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppRadius.md),
+  );
+  OutlineInputBorder field(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderSide: BorderSide(color: color, width: width),
+      );
+  return base.copyWith(
+    extensions: const [tokens],
+    scaffoldBackgroundColor: scheme.surface,
+    textTheme: base.textTheme.copyWith(
+      headlineMedium: base.textTheme.headlineMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+      ),
+      titleLarge: base.textTheme.titleLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+      ),
+      titleMedium: base.textTheme.titleMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+    ),
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 24),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: scheme.surfaceContainer,
+      border: field(scheme.outlineVariant),
+      enabledBorder: field(scheme.outlineVariant),
+      focusedBorder: field(scheme.primary, 2),
+      errorBorder: field(scheme.error),
+      focusedErrorBorder: field(scheme.error, 2),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(shape: control),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: control,
+        side: BorderSide(color: scheme.outlineVariant),
+        foregroundColor: scheme.onSurface,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(shape: control),
+    ),
+    listTileTheme: ListTileThemeData(
+      shape: control,
+      selectedColor: scheme.onSecondaryContainer,
+      selectedTileColor: scheme.secondaryContainer,
+      iconColor: tokens.muted,
+    ),
+    checkboxTheme: CheckboxThemeData(
+      shape: const CircleBorder(),
+      side: BorderSide(color: scheme.outline, width: 2),
+    ),
+    drawerTheme: DrawerThemeData(backgroundColor: tokens.sidebar),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: scheme.surfaceContainerHigh,
+      shape: control,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: scheme.surfaceContainerHighest,
+      contentTextStyle: TextStyle(color: scheme.onSurface),
+      actionTextColor: scheme.primary,
+      shape: control,
+    ),
+  );
+}
