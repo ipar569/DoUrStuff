@@ -37,6 +37,13 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 7
+      - if: github.event_name == 'pull_request'
+        name: Compile the separate development callback receiver
+        run: |
+          python3 development/callback_receiver/prepare.py ci-receiver
+          cd .tools/ci-receiver
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --no-pub --target-platform android-arm64
   windows:
     runs-on: windows-latest
     timeout-minutes: 35
@@ -65,3 +72,13 @@ jobs:
         name: Exercise interrupted replacement and a separate Windows user
         shell: pwsh
         run: ./tool/test_windows_credentials.ps1
+      - if: github.event_name == 'pull_request'
+        name: Verify development receiver startup and forwarding
+        run: |
+          python development/callback_receiver/prepare.py ci-receiver
+          cd .tools/ci-receiver
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter build windows --debug --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../../development/callback_receiver/test_windows_routing.py

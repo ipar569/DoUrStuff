@@ -1,5 +1,53 @@
 # Repeat the development callback routing checks
 
+## Maintained development receiver
+
+From the repository root run `python development/callback_receiver/prepare.py receiver-test`.
+Choose an unused directory name for each staging run. The script copies the
+tracked platform runners and current credential implementation to
+`.tools/receiver-test`, applies the development receiver sources, and uses
+the root Dart package through a path dependency. In the staged directory run
+`flutter pub get --enforce-lockfile` with the pinned SDK. Build Windows with
+`flutter build windows --debug --no-pub` and Android with
+`flutter build apk --debug --no-pub --target-platform android-x64` for the
+x86_64 emulator. Android builds require JDK 21 on the verified host.
+
+The receiver uses the loopback Auth origin and the existing development
+redirect below. Put **only the local public client key** in a file named
+`public-client-key` in the fixture directory. On Windows this directory
+is `development-callback` next to the staged executable. Follow the per-user
+registration and restoration procedure below, pointing the scheme at that
+exact executable. For the separate automated startup and failed-forward
+check, run `python ../../development/callback_receiver/test_windows_routing.py`
+from a freshly built staging directory before creating its fixture. This
+check uses an unused placeholder key and needs no registration.
+
+On a disposable unlocked API 28+ Android emulator, enroll a secure screen
+lock, install the debug APK, and select the emulator explicitly for every
+ADB command. Use `adb -s SERIAL reverse tcp:54321 tcp:54321` to reach the
+host's loopback service from both Chrome and the receiver. Under
+`run-as app.dourstuff.callbackprobe` create `files/development-callback`
+and supply the key file there. Start the app, tap **Start a new sign-in**,
+complete GitHub sign-in in the synthetic account's browser, and allow the
+browser to open the receiver. Each press prepares a fresh protected verifier.
+A cold callback uses the pending verifier already in the journal.
+
+Read the fixture's `events` file. A successful warm exchange has one
+`Receiver started`, then `Committed exact=true replay=ignored` and
+`Local sign-out=true` in the original PID. Verify the final journal state
+with a read-only SQLite query that returns only the phase and null checks:
+
+```sql
+SELECT phase, generation IS NULL, owner IS NULL, secret IS NULL
+FROM auth_slot WHERE singleton=1;
+```
+
+Expect `guest,1,1,1`. Keep the raw redirect, OAuth code, launch URL and
+credentials out of diagnostics. Remove the run's reverse mapping when
+finished. The receiver uses only its dedicated sign-in journal.
+
+## Historical disposable probe
+
 Use a disposable checkout of the revision named in the [Phase 3 handoff](phase-3.md).
 The procedure uses the existing DoUrStuff native runners, the pinned Flutter SDK,
 and an alternate entry point. The Windows browser exchange uses the synthetic

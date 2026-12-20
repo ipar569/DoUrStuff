@@ -1,5 +1,32 @@
 # Phase 3 verification
 
+## Current handoff — maintained development receivers, 3 December 2026
+
+Based on PR 35 merge `6441e0e679d8eb000f83f603eb86578290b1ce83`.
+The [development receiver](../../development/callback_receiver/lib/main.dart)
+shares the native credential implementation and sign-in coordinator with the
+guest app. Its separate Flutter package and Android application ID keep the
+receiver and callback dependencies out of the guest build.
+[Build and verification procedure](native-callback-routing.md#maintained-development-receiver)
+
+| Gate | Local evidence |
+| --- | --- |
+| Windows startup and failed forward | Built the debug target. `python ../../development/callback_receiver/test_windows_routing.py` passed. With no primary window, the secondary timed out and exited 1 before Dart. A fresh primary was held before Flutter initialization until a secondary had waited for readiness. The startup and warm forwards both exited 0. PID 23240 recorded one receiver start and two distinct exact raw-string matches, including the case of percent escapes. |
+| Warm Windows browser | The retained probe log ended in a simulated denial in PID 28080. Its SQLite slot was guest with null generation, owner and secret. No successful warm callback was recorded. Renewed the local start page for a fresh synthetic-account attempt. |
+| Android browser | Built the x86_64 debug APK and installed it on fresh API 30 emulator userdata with a secure screen lock. Android resolved the implicit callback to the development package. After provisioning the local public key, the app's sign-in button opened Chrome in PID 6187's attempt. A read-only inspection found the pending generation and protected verifier with null owner. Chrome reached first-run setup. The live exchange, replay and sign-out still need observation. |
+| Flutter | Root locked dependency resolution, code generation, formatting, analysis and all 255 tests passed, including a separate run of the 27 domain, SQLite and coordinator tests. Both development debug builds passed. Android first selected JDK 11, then hit a cross-drive Kotlin incremental cache error. The successful local build used the isolated JDK 21 settings and `kotlin.incremental=false` in the staged Gradle properties. |
+
+The root package passed `flutter analyze --no-pub` in a clean copy with
+only its root dependencies resolved. The receiver passed its separate
+`flutter analyze --no-pub` and formatting checks. The normal guest
+`flutter build windows --release --no-pub` and `flutter build apk --debug --no-pub`
+also passed.
+
+Next, finish each live browser flow with the synthetic GitHub identity. Verify
+one correlated commit, ignored replay, local sign-out and a cleared SQLite
+slot per platform. Start a fresh attempt if the pending verifier expired.
+Account activation, packaged Windows and physical-device gates are pending.
+
 ## Current handoff — development callback delivery, 30 November 2026
 
 Baseline: PR 34 merged at `8effb9fa337792e1173b7c08a2e8bbf4da2352b7`.
