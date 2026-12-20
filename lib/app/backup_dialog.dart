@@ -156,8 +156,18 @@ class _BackupDialogState extends State<BackupDialog> {
                     p.views.added,
                   ),
           ),
+          if (p.series.added > 0)
+            Text(
+              'Includes ${_count(p.series.added, 'repeat rule')} for repeating tasks.',
+            ),
           for (final text in kept)
             Text(text, style: TextStyle(color: context.tokens.muted)),
+          if (p.series.different + p.series.deleted > 0)
+            Text(
+              '${_count(p.series.different + p.series.deleted, 'repeat rule')} '
+              'changed or ended here: kept as they are. Their tasks are added without repeating.',
+              style: TextStyle(color: context.tokens.muted),
+            ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

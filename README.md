@@ -15,9 +15,12 @@ capture, Ctrl+F opens filters, and Ctrl+S saves task details. Failed saves keep
 the draft. See the [offline guide](docs/architecture/phase-2-offline.md) for query,
 date/time, saved-view and undo behavior.
 
-Accounts/sync remain Phase 3; recurrence, calendar and reminders remain Phase 4;
-portable export/import and release hardening remain Phase 5. Reserved schemas
-and notification-dirty rows are not working integrations.
+Repeating tasks work locally: daily, weekly, monthly and custom rules,
+complete-and-advance, skip, and edits to one occurrence or to this and future
+ones. See [recurrence](docs/architecture/recurrence-v1.md) for exact behavior
+and limits. Accounts/sync remain Phase 3 and do not carry recurrence yet;
+calendar and reminders are not implemented; release hardening remains Phase 5.
+Reminder schemas and notification-dirty rows are not working integrations.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device

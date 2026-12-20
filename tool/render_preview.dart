@@ -62,6 +62,7 @@ void main() {
           due: Due.date(CivilDate(2026, 10, 4)),
           estimateMinutes: 30,
           tagIds: [home],
+          repeat: RecurrenceRule(frequency: RecurrenceFrequency.weekly),
           milestones: [
             const Milestone(title: 'Choose recipes'),
             const Milestone(title: 'Shopping list'),

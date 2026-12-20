@@ -1,4 +1,7 @@
 import 'query.dart';
+import 'recurrence.dart';
+
+export 'recurrence.dart';
 
 enum TaskPriority { none, low, medium, high }
 
@@ -98,6 +101,7 @@ final class Task {
     this.estimateMinutes,
     this.tags = const [],
     this.milestones = const [],
+    this.recurrence,
   });
   final String id, title, description;
   final TaskStatus status;
@@ -108,6 +112,9 @@ final class Task {
   final int? estimateMinutes;
   final List<Tag> tags;
   final List<Milestone> milestones;
+
+  /// Set while the task is an occurrence of a running repeating series.
+  final TaskRecurrence? recurrence;
   bool overdue(DateTime now, DateTime Function(DateTime) display) =>
       status.isOpen &&
       (due.date != null
@@ -129,6 +136,7 @@ class TaskDraft {
     this.estimateMinutes,
     List<String>? tagIds,
     List<Milestone>? milestones,
+    this.repeat,
   }) : tagIds = [...?tagIds],
        milestones = [...?milestones];
   factory TaskDraft.from(Task task) => TaskDraft(
@@ -140,7 +148,11 @@ class TaskDraft {
     estimateMinutes: task.estimateMinutes,
     tagIds: task.tags.map((t) => t.id).toList(),
     milestones: task.milestones,
+    repeat: task.recurrence?.rule,
   );
+
+  /// The repeat rule, or null for a task that does not repeat.
+  RecurrenceRule? repeat;
   String title, description;
   TaskStatus status;
   TaskPriority priority;
@@ -160,6 +172,9 @@ class TaskDraft {
     if (estimateMinutes != null &&
         (estimateMinutes! < 1 || estimateMinutes! > 5256000)) {
       throw ArgumentError('Estimate must be 1–5,256,000 minutes.');
+    }
+    if (repeat != null && due.kind == 'none') {
+      throw ArgumentError('A repeating task needs a due date.');
     }
     if (tagIds.toSet().length != tagIds.length) {
       throw ArgumentError('Duplicate tags.');
@@ -189,12 +204,16 @@ final class Workspace {
     this.views,
     this.defaultViewId, {
     this.invalidViews = const {},
+    this.series = const [],
   });
   final List<Task> tasks;
   final List<Tag> tags;
   final List<SavedView> views;
   final String? defaultViewId;
   final Map<String, String> invalidViews;
+
+  /// Running repeating series; ended ones are history only.
+  final List<RecurrenceSeries> series;
 }
 
 final class DeleteReceipt {
@@ -208,8 +227,20 @@ abstract interface class TaskRepository {
   Stream<List<Task>> watchTasks();
   Stream<Workspace> watchWorkspace();
   Future<void> createTask(String title);
-  Future<Task> saveTask(TaskDraft draft, {Task? base});
+
+  /// For an occurrence of a repeating series, [scope] chooses whether the
+  /// edit stays on this occurrence or also changes the series from here on.
+  Future<Task> saveTask(
+    TaskDraft draft, {
+    Task? base,
+    RecurrenceScope scope = RecurrenceScope.thisOccurrence,
+  });
+
+  /// Completing the newest occurrence of a series creates the next one.
   Future<void> setCompleted(String id, {required bool completed});
+
+  /// Cancels one open occurrence as skipped and creates the next one.
+  Future<void> skipOccurrence(String id);
   Future<DeleteReceipt> deleteTasks(Iterable<String> ids);
   Future<void> restoreTasks(DeleteReceipt receipt);
   Future<String> saveTag(String name, {String? id});

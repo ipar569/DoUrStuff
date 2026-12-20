@@ -152,7 +152,7 @@ void main() {
     rejects('not json', 'not a DoUrStuff backup');
     rejects('{"format":"other"}', 'not a DoUrStuff backup');
     rejects('[]', 'not a DoUrStuff backup');
-    rejects(altered(json, (r) => r['version'] = 2), 'newer DoUrStuff version');
+    rejects(altered(json, (r) => r['version'] = 3), 'newer DoUrStuff version');
     rejects(altered(json, (r) => r['extra'] = true));
     rejects(altered(json, (r) => r['counts']['tasks'] = 9));
     for (final change in <void Function(Map<String, dynamic>)>[

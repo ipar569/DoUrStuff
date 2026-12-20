@@ -25,6 +25,7 @@ final class BackupDocument {
     required this.tasks,
     required this.views,
     required this.defaultViewId,
+    this.series = const [],
   });
   final String exportId;
   final DateTime exportedAt;
@@ -32,6 +33,10 @@ final class BackupDocument {
   final List<Task> tasks;
   final List<SavedView> views;
   final String? defaultViewId;
+
+  /// Running repeating series (format v2). Tasks that are occurrences carry
+  /// [Task.recurrence] pointing into this list.
+  final List<RecurrenceSeries> series;
 }
 
 /// How many items of one kind a restore would add or leave alone.
@@ -63,9 +68,10 @@ final class ImportPlan {
     required this.tasks,
     required this.tags,
     required this.views,
+    this.series = const ImportCount(),
   });
-  final ImportCount tasks, tags, views;
-  int get added => tasks.added + tags.added + views.added;
+  final ImportCount tasks, tags, views, series;
+  int get added => tasks.added + tags.added + views.added + series.added;
 }
 
 /// Implemented by repositories that can merge a validated backup.
@@ -77,13 +83,14 @@ abstract interface class BackupImporter {
   Future<ImportPlan> importBackup(BackupDocument backup);
 }
 
-/// Portable backup format v1. See docs/architecture/backup-format-v1.md.
+/// Portable backup format v2. See docs/architecture/backup-format-v2.md.
+/// Version 1 files (no recurrence data) are still read.
 ///
 /// Credentials, device identity, history and sync state are never exported.
 /// Decoding validates everything and changes nothing.
 abstract final class BackupCodec {
   static const format = 'dourstuff-backup';
-  static const version = 1;
+  static const version = 2;
 
   /// Larger files are rejected before parsing.
   static const maxCharacters = 64 * 1024 * 1024;
@@ -121,6 +128,16 @@ abstract final class BackupCodec {
             'due': task.due.toJson(),
             'estimate_minutes': task.estimateMinutes,
             'tag_ids': [for (final tag in task.tags) tag.id],
+            'occurrence': task.recurrence == null
+                ? null
+                : {
+                    'series_id': task.recurrence!.seriesId,
+                    'segment_id': task.recurrence!.segmentId,
+                    'ordinal': task.recurrence!.ordinal,
+                    'original_slot': task.recurrence!.originalSlot,
+                    'overrides': task.recurrence!.overrides,
+                    'skip_reason': task.recurrence!.skipReason,
+                  },
             'milestones': [
               for (final step in task.milestones)
                 {
@@ -138,6 +155,23 @@ abstract final class BackupCodec {
           {'id': view.id, 'name': view.name, 'query': view.query.toJson()},
       ],
       'default_view_id': workspace.defaultViewId,
+      'series': [
+        for (final series in workspace.series)
+          {
+            'id': series.id,
+            'template': series.template.toJson(),
+            'segments': [
+              for (final segment in series.segments)
+                {
+                  'id': segment.id,
+                  'schedule': segment.schedule.toJson(),
+                  'engine_version': segment.engineVersion,
+                  'tzdata_version': segment.tzdataVersion,
+                  'cutoff_ordinal': segment.cutoffOrdinal,
+                },
+            ],
+          },
+      ],
     };
     return const JsonEncoder.withIndent('  ').convert({
       'format': format,
@@ -148,6 +182,7 @@ abstract final class BackupCodec {
         'tags': workspace.tags.length,
         'tasks': workspace.tasks.length,
         'views': workspace.views.length,
+        'series': workspace.series.length,
       },
       'checksum': checksum(data),
       'data': data,
@@ -196,11 +231,13 @@ abstract final class BackupCodec {
       'checksum',
       'data',
     });
-    final data = _object(top['data'], const {
+    final v2 = fileVersion >= 2;
+    final data = _object(top['data'], {
       'tags',
       'tasks',
       'views',
       'default_view_id',
+      if (v2) 'series',
     });
     if (top['checksum'] != checksum(data)) {
       throw const BackupFormatException(
@@ -219,10 +256,81 @@ abstract final class BackupCodec {
       tags[tag.id] = tag;
     }
 
+    // Repeating series (v2). Template tags may name a tag deleted later.
+    final series = <String, RecurrenceSeries>{};
+    final segmentSeries = <String, String>{};
+    final segmentsById = <String, RecurrenceSegment>{};
+    for (final raw in v2 ? data['series'] as List : const []) {
+      final j = _object(raw, const {'id', 'template', 'segments'});
+      final id = _newId(j['id'], series.keys);
+      final template = RecurrenceTemplate.fromJson(j['template']);
+      if (!template.tagIds.every(_id.hasMatch) ||
+          template.tagIds.toSet().length != template.tagIds.length) {
+        throw const FormatException();
+      }
+      TaskDraft(
+        title: template.title,
+        description: template.description,
+        estimateMinutes: template.estimateMinutes,
+        milestones: [for (final m in template.milestones) Milestone(title: m)],
+      ).validate();
+      final segments = <RecurrenceSegment>[];
+      for (final rawSegment in j['segments'] as List) {
+        final g = _object(rawSegment, const {
+          'id',
+          'schedule',
+          'engine_version',
+          'tzdata_version',
+          'cutoff_ordinal',
+        });
+        final schedule = RecurrenceSchedule.fromJson(g['schedule']);
+        final first = schedule.slot(0);
+        final engine = g['engine_version'] as int;
+        final tzdata = g['tzdata_version'] as String;
+        final cutoff = g['cutoff_ordinal'] as int?;
+        if (first == null ||
+            engine < 1 ||
+            engine > recurrenceEngineVersion ||
+            tzdata.isEmpty ||
+            tzdata.length > 64 ||
+            (cutoff != null && (cutoff < 0 || cutoff > _maxOrdinal))) {
+          throw const FormatException();
+        }
+        if (schedule.time != null) {
+          // Rejects an unknown zone.
+          TimePolicy.resolve('$first', schedule.time!, schedule.zone!);
+        }
+        final segment = RecurrenceSegment(
+          id: _newId(g['id'], segmentSeries.keys),
+          schedule: schedule,
+          engineVersion: engine,
+          tzdataVersion: tzdata,
+          cutoffOrdinal: cutoff,
+        );
+        segmentSeries[segment.id] = id;
+        segmentsById[segment.id] = segment;
+        segments.add(segment);
+      }
+      // Only the newest segment may still be generating.
+      if (segments.isEmpty ||
+          segments
+              .take(segments.length - 1)
+              .any((g) => g.cutoffOrdinal == null)) {
+        throw const FormatException();
+      }
+      series[id] = RecurrenceSeries(
+        id: id,
+        template: template,
+        segments: List.unmodifiable(segments),
+      );
+    }
+
     final tasks = <String, Task>{};
     final stepIds = <String>{};
+    final slots = <String>{};
     for (final raw in data['tasks'] as List) {
-      final j = _object(raw, const {
+      final j = _object(raw, {
+        if (v2) 'occurrence',
         'id',
         'title',
         'description',
@@ -248,7 +356,43 @@ abstract final class BackupCodec {
             );
           }(),
       ];
+      TaskRecurrence? recurrence;
+      if (j['occurrence'] != null) {
+        final o = _object(j['occurrence'], const {
+          'series_id',
+          'segment_id',
+          'ordinal',
+          'original_slot',
+          'overrides',
+          'skip_reason',
+        });
+        final segment = segmentsById[o['segment_id'] as String]!;
+        final ordinal = o['ordinal'] as int;
+        final slot = o['original_slot'] as String;
+        final skip = o['skip_reason'] as String?;
+        if (segmentSeries[segment.id] != o['series_id'] ||
+            ordinal < 0 ||
+            ordinal > _maxOrdinal ||
+            (segment.cutoffOrdinal != null &&
+                ordinal >= segment.cutoffOrdinal!) ||
+            !slots.add('${segment.id}:$ordinal') ||
+            slot.length != (segment.schedule.time == null ? 10 : 16) ||
+            (skip != null && skip != 'skipped' && skip != 'cancelled')) {
+          throw const FormatException();
+        }
+        CivilDate.parse(slot.substring(0, 10));
+        recurrence = TaskRecurrence(
+          seriesId: o['series_id'] as String,
+          segmentId: segment.id,
+          ordinal: ordinal,
+          schedule: segment.schedule,
+          originalSlot: slot,
+          overrides: (o['overrides'] as Map).cast<String, Object?>(),
+          skipReason: skip,
+        );
+      }
       final task = Task(
+        recurrence: recurrence,
         id: _newId(j['id'], tasks.keys),
         title: j['title'] as String,
         description: j['description'] as String,
@@ -291,8 +435,14 @@ abstract final class BackupCodec {
     if (defaultViewId != null && !views.containsKey(defaultViewId)) {
       throw const FormatException();
     }
-    final counts = _object(top['counts'], const {'tags', 'tasks', 'views'});
-    if (counts['tags'] != tags.length ||
+    final counts = _object(top['counts'], {
+      'tags',
+      'tasks',
+      'views',
+      if (v2) 'series',
+    });
+    if ((v2 && counts['series'] != series.length) ||
+        counts['tags'] != tags.length ||
         counts['tasks'] != tasks.length ||
         counts['views'] != views.length) {
       throw const FormatException();
@@ -304,8 +454,11 @@ abstract final class BackupCodec {
       tasks: tasks.values.toList(),
       views: views.values.toList(),
       defaultViewId: defaultViewId,
+      series: series.values.toList(),
     );
   }
+
+  static const _maxOrdinal = 1000000;
 
   static Map<String, Object?> _object(Object? value, Set<String> keys) {
     final map = (value as Map).cast<String, Object?>();
