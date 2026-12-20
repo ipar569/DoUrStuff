@@ -1,9 +1,21 @@
 # Working on DoUrStuff
 
-DoUrStuff is a fresh Flutter Android/Windows app. The accepted design is in
-`docs/proposals/2026-10-03-offline-first-architecture.md`; implementation status
-is in `docs/verification/phase-2.md` (with retained Phase 1 platform gates). Earlier web application code is not a
-compatibility target. Do not restore it or rewrite Git history.
+DoUrStuff is a Flutter Android/Windows app. Follow the
+[accepted design](docs/proposals/2026-10-03-offline-first-architecture.md).
+Do not restore the earlier web app or rewrite Git history.
+
+## Resuming work
+
+1. Check the working tree, fetch the remote and inspect the current branch's PR,
+   including reviews and checks. Verify whether it already merged before editing.
+2. Start with the newest dated handoff at the **top** of the
+   [Phase 3 report](docs/verification/phase-3.md). Cross-check the
+   [delivery plan](docs/proposals/2026-10-09-phase-3-plan.md), [backlog](docs/backlog.md)
+   and current code. Older handoffs and launch prompts can describe resolved blockers.
+3. Continue the earliest unfinished increment in scope. The user accepted
+   [emulator evidence](docs/verification/phase-2.md) for local Phase 3 work.
+   Keep physical, packaged and two-device acceptance separate. Prepend new
+   evidence to the report and retain previous results.
 
 ## Structure and boundaries
 
@@ -13,7 +25,10 @@ compatibility target. Do not restore it or rewrite Git history.
 - `test`: real SQLite durability/invariant tests, domain and widget tests.
 - `drift_schemas`: versioned schema snapshots. Generated Dart is committed.
 - `docs`: accepted decisions, contracts, setup, operational and test evidence.
-- `.agents/skills`: migration, sync and release workflows; read the relevant skill.
+- `development/callback_receiver`: isolated local test package. Follow the
+  [receiver procedure](docs/verification/native-callback-routing.md) for native checks.
+- `.agents/skills`: migration, sync, release and completion workflows. Read the
+  relevant `SKILL.md` directly when automatic skill discovery is unavailable.
 
 ## Commands
 
@@ -24,15 +39,17 @@ path on other machines. Run from the repo root:
 ```
 flutter pub get --enforce-lockfile
 dart run build_runner build
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib
 flutter analyze
 flutter test
 flutter build apk --debug
 flutter build windows --release
 ```
 
-Use `dart run drift_dev schema dump lib/data/local/database.dart drift_schemas/drift_schema_v3.json`
-after a schema change. Verify the exact pinned tool help if its CLI changes.
+For receiver changes also run `flutter pub get --enforce-lockfile` and
+`flutter analyze --no-pub` inside `development/callback_receiver`.
+For schema changes follow [database-migrations](.agents/skills/database-migrations/SKILL.md)
+and dump to the **new** version's filename. Preserve all earlier snapshots.
 Run relevant SQLite/domain/widget checks after changes, then the quality suite.
 Native compilation is not device or notification verification. Report exact
 commands/results and unverified behavior; never invent CI/device evidence.

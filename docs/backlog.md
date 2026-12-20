@@ -48,8 +48,10 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-Milestone 3.0 local readiness passed; 3.1 in progress: [9 October delivery plan](proposals/2026-10-09-phase-3-plan.md)
-and [Phase 3 verification status](verification/phase-3.md). The user accepted the
+Resume **3.2 account storage and identity** from the latest
+[Phase 3 handoff](verification/phase-3.md) and the
+[delivery plan](proposals/2026-10-09-phase-3-plan.md).
+The entries below are chronological. The user accepted the
 emulator entry evidence on 12 October. Milestones: protocol/readiness, server
 foundation, account storage/auth, first sync slice, full replication/recovery,
 account lifecycle, then installed two-device acceptance/deployment readiness.
@@ -452,6 +454,12 @@ passed. The Android receiver opened Chrome with a protected pending verifier.
 Complete the synthetic browser exchanges on warm Windows and Android and
 verify replay and sign-out in each journal before proceeding to activation.
 See the [current handoff](verification/phase-3.md#current-handoff--maintained-development-receivers-3-december-2026).
+
+20 December. The maintained Windows receiver passed the warm browser
+exchange, replay and sign-out checks. A subsequent unmatched callback was
+ignored and the new attempt expired. Android reached Chrome on fresh API 30
+userdata. Finish the Android exchange before profile activation work.
+See the [browser checks](verification/phase-3.md#current-handoff--phase-32-browser-checks-20-december-2026).
 
 ## Phase 4: recurrence, calendar and reminders
 

@@ -16,17 +16,12 @@ Phase 3, verify that work and continue its missing behavior and acceptance check
 The architecture is approved: Flutter/Drift local authority with optional Supabase
 and GitHub OAuth/PKCE, isolated profile databases and secure token storage. Do not
 restore the legacy web app or replace the accepted consistency model with
-whole-record last-write-wins. The 9 October planning baseline has implemented
-Phase 2 features, user-confirmed Windows offline/restart persistence and an open
-Android fresh-install/offline/process-restart gate. Recheck the latest report;
-do not treat this dated baseline as current proof. Preserve the condition that
-Phase 2 finishes before Phase 3 implementation. Complete available prerequisite
-fixes/tests first. If required device evidence is unavailable, continue useful
-Phase 2 verification and Phase 3 planning, leave dependent implementation gated,
-and record the exact missing device/setup action. Keep separate retained native
-accessibility, clock-change and platform feasibility gates visible.
+whole-record last-write-wins. On 12 October 2026 the user accepted Android
+emulator offline/restart evidence for local Phase 3 work. See the Phase 2
+report. Keep physical Android, packaged Windows, native accessibility,
+clock-change and platform feasibility gates visible.
 
-Once the entry gate passes, this prompt authorizes Phase 3 implementation and
+This prompt authorizes local Phase 3 implementation and
 testing; the delivery plan's original planning-only status does not require a
 second architecture approval. Ask only material design questions or for missing
 external configuration. Keep guest mode usable and account features gated until
@@ -116,13 +111,13 @@ priorities, saved views, offline conflicts and deletion without manual refresh.
 Record exact devices/builds/timing method and results. Do not promise continuous
 background sync or mark the gate passed without this evidence.
 
-After the Phase 2 entry gate passes, if credentials, endpoints or devices are
-missing, continue independent Phase 3 implementation/testing, then state exact
-prerequisites and leave the real two-device gate open. Never fabricate integrations
-or credentials. Phase 4
-recurrence/reminders must wait for that gate. Update docs/verification/phase-3.md,
+If credentials, endpoints or devices are missing, continue independent Phase 3
+implementation and testing. State exact prerequisites and leave the real
+two-device gate open. Never fabricate integrations or credentials. Phase 4
+recurrence and reminders must wait for that gate. Update docs/verification/phase-3.md,
 README, setup/cost/backend/recovery runbooks and backlog. Run quality checks and
-available native builds. Do not push or publish unless separately authorized.
+available native builds. Follow AGENTS.md for source PRs and merges.
+Publication requires separate authorization.
 Do not execute production migrations or change real account data. Test account
 deletion only with synthetic fixtures under this implementation prompt.
 

@@ -39,7 +39,7 @@ leave that action pending separate authorization without disabling protections.
    repository remote. Never push directly to `main`. Create a PR targeting `main`,
    or update this task's existing PR; follow `.github/PULL_REQUEST_TEMPLATE.md`.
    Explain the final behavior, validation and remaining limits. Attach the PR to
-   this chat with `attach_artifact` when available.
+   this chat with `attach_pull_request` when available.
 2. Request an independent review subagent for the actual PR diff and current head
    commit, with access to relevant code/tests/instructions. It reviews only; it
    must not commit, push, merge or modify files. Ask for concrete bugs, regressions,
