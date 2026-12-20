@@ -121,7 +121,8 @@ Publication requires separate authorization.
 Do not execute production migrations or change real account data. Test account
 deletion only with synthetic fixtures under this implementation prompt.
 
-Keep a dated "Next-session handoff" in docs/verification/phase-3.md containing
+Prepend a dated "Current handoff" to docs/verification/phase-3.md (renaming the
+previous one to "Handoff" and updating links to it), containing
 the current milestone; delivered versus planned behavior; relevant files;
 exact commands/results and tested revision/working-tree caveats; remaining
 failures/unverified gates; external prerequisites without secrets; and the

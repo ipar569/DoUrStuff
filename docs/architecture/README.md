@@ -9,9 +9,11 @@ See the [Phase 3 architecture diagrams](phase-3-sync.md) for the planned
 account/sync components and the sequence of an edit travelling between devices.
 The diagram below describes the existing local foundation.
 
-Milestone 3.0 now includes an [account protocol v2 foundation](account-protocol-v2.md)
-with executable causal-chain fixtures. It is not a transport/server integration;
-the app still uses the guest v1 journal and rejects account writes.
+Phase 3 adds an [account protocol v2](account-protocol-v2.md), local server
+migrations and a dormant [account storage layer](account-local-storage-v2.md)
+(SQLite v3). The shipping app still writes guest v1 command envelopes and has
+no sync transport; account storage and sign-in are reachable only from tests,
+tools and the development callback receiver.
 
 ```mermaid
 flowchart LR
