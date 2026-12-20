@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:dourstuff/app/app.dart';
 import 'package:dourstuff/data/backup_codec.dart';
@@ -37,6 +39,81 @@ void main() {
   Future<int> rows(String table) async =>
       (await db.customSelect('SELECT COUNT(*) AS n FROM $table').getSingle())
           .read<int>('n');
+
+  test('restored commands depend on the latest earlier operations', () async {
+    // History before the restore, including an entity with two operations.
+    final tag = await repo.saveTag('Home');
+    await repo.saveTag('House', id: tag);
+    final other = await repo.saveTag('Other');
+    Task item(String id, List<Tag> tags, List<String> steps) => Task(
+      id: id,
+      title: 'Restored',
+      status: TaskStatus.todo,
+      priority: TaskPriority.none,
+      createdAt: at,
+      updatedAt: at,
+      tags: tags,
+      milestones: [for (final s in steps) Milestone(id: s, title: 'Step')],
+    );
+    const added = Tag(homeA, 'Added');
+    final doc = BackupCodec.decode(
+      encode(
+        Workspace(
+          [
+            item(taskId, [Tag(tag, 'House'), added], [homeB, viewId]),
+            item('22222222-2222-4333-8444-555555555555', [
+              Tag(other, 'Other'),
+              added,
+            ], const []),
+          ],
+          [Tag(tag, 'House'), Tag(other, 'Other'), added],
+          const [],
+          null,
+        ),
+      ),
+    );
+    final before = await rows('outbox');
+    expect((await repo.importBackup(doc)).tasks.added, 2);
+
+    // Recompute every dependency from the journal alone.
+    final journal = [
+      for (final r
+          in await db
+              .customSelect(
+                'SELECT envelope_json FROM outbox ORDER BY sequence',
+              )
+              .get())
+        jsonDecode(r.read<String>('envelope_json')) as Map<String, Object?>,
+    ];
+    expect(journal.length, greaterThan(before + 8));
+    final latest = <String, String>{};
+    for (final op in journal) {
+      final changes = op['changes']! as Map<String, Object?>;
+      expect(op['dependencies'], [
+        ?latest[op['entity_id']],
+        for (final parent in ['task_id', 'tag_id'])
+          if (changes[parent] case final String id) ?latest[id],
+      ], reason: '${op['command']} at ${op['sequence']}');
+      latest[op['entity_id']! as String] = op['operation_id']! as String;
+    }
+    // The membership on the renamed tag depends on the rename, and a command
+    // after the restore continues from the restored history.
+    final rename = journal.lastWhere((o) => o['command'] == 'tag.edit');
+    final membership = journal.firstWhere(
+      (o) => o['entity_id'] == 'membership:$taskId:$tag',
+    );
+    expect(membership['dependencies'], contains(rename['operation_id']));
+    await repo.setCompleted(taskId, completed: true);
+    final last = jsonDecode(
+      (await db
+              .customSelect(
+                'SELECT envelope_json FROM outbox ORDER BY sequence DESC LIMIT 1',
+              )
+              .getSingle())
+          .read<String>('envelope_json'),
+    ) as Map<String, Object?>;
+    expect(last['dependencies'], [latest[taskId]]);
+  });
 
   test('an invalid saved view is not exported and is not replaced', () async {
     await db.customStatement(

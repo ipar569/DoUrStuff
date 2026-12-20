@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -1310,8 +1311,26 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       database.transaction(() => _mergeBackup(backup, apply: false));
 
   @override
-  Future<ImportPlan> importBackup(BackupDocument backup) =>
-      database.transaction(() => _mergeBackup(backup, apply: true));
+  Future<ImportPlan> importBackup(
+    BackupDocument backup,
+  ) => database.transaction(() async {
+    // One pass over the journal instead of one search per command: the
+    // journal has no index on the entity, so each search for an entity
+    // that is new reads every row.
+    final heads = <String, String>{
+      for (final r
+          in await database
+              .customSelect(
+                'SELECT entity_id, operation_id FROM outbox ORDER BY sequence',
+              )
+              .get())
+        r.read<String>('entity_id'): r.read<String>('operation_id'),
+    };
+    return runZoned(
+      () => _mergeBackup(backup, apply: true),
+      zoneValues: {_journalHeads: heads},
+    );
+  });
 
   /// IDs in [table] mapped to whether the row is deleted. Table names are
   /// internal constants, never user input.
@@ -1643,13 +1662,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     }
     final sequence = profile.read<int>('next_sequence');
     final operationId = _uuid.v4();
-    final previous = await database
-        .customSelect(
-          'SELECT operation_id FROM outbox WHERE entity_id = ? '
-          'ORDER BY sequence DESC LIMIT 1',
-          variables: [Variable(entityId)],
-        )
-        .getSingleOrNull();
+    final previous = await _latestOperation(entityId);
     final operation = ChangeOperation(
       operationId: operationId,
       deviceEpoch: profile.read<String>('device_epoch'),
@@ -1658,7 +1671,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       command: command,
       changes: changes,
       dependencies: [
-        if (previous != null) previous.read<String>('operation_id'),
+        ...previous,
         for (final parent in ['task_id', 'tag_id'])
           if (changes[parent] is String)
             ...await _latestOperation(changes[parent]! as String),
@@ -1682,10 +1695,22 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       'ON CONFLICT (entity_id) DO UPDATE SET generation = generation + 1',
       [entityId],
     );
+    _heads?[entityId] = operationId;
     return operationId;
   }
 
+  /// Zone key for the latest operation ID of every entity in the journal,
+  /// held by a restore for the length of its transaction. Only code running
+  /// inside that restore sees it, and it is discarded with the transaction.
+  static final _journalHeads = Object();
+  static Map<String, String>? get _heads =>
+      Zone.current[_journalHeads] as Map<String, String>?;
+
   Future<List<String>> _latestOperation(String id) async {
+    if (_heads case final heads?) {
+      final head = heads[id];
+      return head == null ? [] : [head];
+    }
     final row = await database
         .customSelect(
           'SELECT operation_id FROM outbox WHERE entity_id=? ORDER BY sequence DESC LIMIT 1',

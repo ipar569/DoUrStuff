@@ -5,6 +5,48 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## L1 large-restore speed — 21 December 2026
+
+Branch `claude/fast-restore` from `origin/main` at `b94665b`. No schema
+change.
+
+Cause, confirmed with a temporary timer around the journal lookups (not
+committed): in the 2,000-task restore, 46.0 s of 49.4 s went on the "latest
+operation for this entity" queries in `_record` and `_latestOperation`. The
+journal has no index on `entity_id`, so each query for an entity that is new
+read every journal row.
+
+Fix: `importBackup` reads the latest operation of every entity once, at the
+start of its transaction, and keeps that map for the restore alone (a zone
+value, discarded with the transaction). Commands in the restore read and
+update the map instead of querying. Ordinary commands are unchanged and
+still query the journal. A new test in `test/backup_restore_edges_test.dart`
+recomputes every dependency in the journal after a restore into a database
+that already has history.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 340 passed (339 before; 1 new) |
+| `flutter test --no-pub tool/measure_restore.dart` | See below |
+
+Same PC, runner and data shape as the entry below; one run each:
+
+| Tasks | Restore before | Restore after | One new task afterwards | Journal rows |
+| --- | --- | --- | --- | --- |
+| 500 | 2.3 s | 0.8 s | 27 ms | 3,521 |
+| 2,000 | 51.6 s | 2.4 s | 36 ms | 14,021 |
+| 5,000 | Not finished after 9 minutes | 6.7 s | 117 ms | 35,021 |
+
+Not verified or not done: release builds and Android devices (the numbers
+are from the debug test runner on one Windows PC); backups with repeating
+series at this size; restore still shows no progress. An ordinary command
+still searches the journal, which costs more as the journal grows (117 ms to
+add one task with 35,021 rows, which includes re-reading the workspace); an
+`outbox(entity_id, sequence)` index (schema v4) would remove that and is not
+needed yet.
+
 ## D1 and L1 follow-ups — 21 December 2026
 
 Branch `claude/replan-followups` from `origin/main` after the PR 43 merge.
