@@ -8,12 +8,14 @@ import '../domain/query.dart';
 import 'task_editor.dart';
 import 'query_editor.dart';
 import 'due_date_button.dart';
+import 'backup_dialog.dart';
 import 'task_tile.dart';
 import 'theme.dart';
 
 class TaskHome extends StatefulWidget {
-  const TaskHome({super.key, required this.repository});
+  const TaskHome({super.key, required this.repository, this.backupWriter});
   final TaskRepository repository;
+  final BackupWriter? backupWriter;
   @override
   State<TaskHome> createState() => _TaskHomeState();
 }
@@ -450,6 +452,20 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           onTap: () {
             if (drawer) Navigator.pop(context);
             manageTags();
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.save_alt),
+          title: const Text('Back up data'),
+          onTap: () {
+            if (drawer) Navigator.pop(context);
+            showDialog<void>(
+              context: context,
+              builder: (_) => BackupDialog(
+                repository: widget.repository,
+                writer: widget.backupWriter,
+              ),
+            );
           },
         ),
         Padding(

@@ -12,7 +12,10 @@ Do not restore the earlier web app or rewrite Git history.
    [Phase 3 report](docs/verification/phase-3.md). Cross-check the
    [delivery plan](docs/proposals/2026-10-09-phase-3-plan.md), [backlog](docs/backlog.md)
    and current code. Older handoffs and launch prompts can describe resolved blockers.
-3. Continue the earliest unfinished increment in scope. The user accepted
+3. Work order follows the [accepted re-plan](docs/proposals/2026-12-20-replan.md)
+   and the track table at the top of the backlog; record track evidence in
+   [re-plan verification](docs/verification/replan.md). For sync work,
+   continue the earliest unfinished increment in scope. The user accepted
    [emulator evidence](docs/verification/phase-2.md) for local Phase 3 work.
    Keep physical, packaged and two-device acceptance separate. Prepend new
    evidence to the report as the only "Current handoff", rename the previous one

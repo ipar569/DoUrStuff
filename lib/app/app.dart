@@ -3,20 +3,22 @@ import 'package:flutter/material.dart';
 import 'task_home.dart';
 export 'task_home.dart';
 import 'theme.dart';
+import 'backup_dialog.dart';
 export 'theme.dart';
 
 import '../domain/task.dart';
 
 class DoUrStuffApp extends StatelessWidget {
-  const DoUrStuffApp({super.key, required this.repository});
+  const DoUrStuffApp({super.key, required this.repository, this.backupWriter});
   final TaskRepository repository;
+  final BackupWriter? backupWriter;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'DoUrStuff',
     debugShowCheckedModeBanner: false,
     theme: buildDarkTheme(),
-    home: TaskHome(repository: repository),
+    home: TaskHome(repository: repository, backupWriter: backupWriter),
   );
 }
 

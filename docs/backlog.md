@@ -3,13 +3,26 @@
 Use the [fresh-session prompts](prompts/README.md) to continue each phase in a
 new session. Always check current verification evidence before its next gate.
 
-## Proposed re-plan (20 December 2026)
+## Current order: accepted re-plan (20 December 2026)
 
-A [re-plan proposal](proposals/2026-12-20-replan.md) reorders the remaining
-work into parallel design, local-feature, sync and release tracks and lists
-gates to relax. It is **not accepted yet**; the phase order below stays
-authoritative. Only its design refresh (D1) has been delivered, as presentation
-work on the Phase 2 app; see [Phase 2 verification](verification/phase-2.md).
+The user accepted the [re-plan](proposals/2026-12-20-replan.md) on 20 December
+2026. Remaining work runs in parallel tracks, and local features no longer wait
+for the two-device sync gate. The phase sections below are retained as history
+and as the detailed scope for each feature; where they state an order or a gate
+that the re-plan removed or relaxed, the re-plan wins. Evidence for track work
+goes in [re-plan verification](verification/replan.md).
+
+| Track item | State |
+| --- | --- |
+| D1 design refresh | Done (PR 40). Open: tests for navigation counts and the header summary |
+| L1 backup | **In progress.** Export delivered: validated format v1, save to file, copy text. Restore/import with preview not started |
+| L2 recurrence, L3 reminders, L4 calendar, L5 faster capture | Not started |
+| D2 editor/filter redesign and light theme, D3 motion | Not started |
+| S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
+| S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
+
+**Next:** L1 restore (file selection, preview of new/identical/different items,
+atomic merge with preserved IDs), then L2 recurrence.
 
 ## Phase 1: foundation
 
