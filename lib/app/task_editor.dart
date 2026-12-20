@@ -150,6 +150,10 @@ class _TaskEditorState extends State<TaskEditor> {
       weekdays: custom && frequency == RecurrenceFrequency.weekly
           ? repeatDays
           : const {},
+      // Not editable here; keep a retained monthly anchor as it is.
+      monthDay: frequency == RecurrenceFrequency.monthly
+          ? _recurrence?.rule.monthDay
+          : null,
       until: repeatEnd == 'until'
           ? CivilDate.parse(repeatUntil.text.trim())
           : null,

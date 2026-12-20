@@ -474,20 +474,154 @@ void main() {
 
   test('a failed advance rolls the completion back', () async {
     final first = await repeating(daily());
-    final rec = first.recurrence!;
-    // Occupy the next task ID so the generated insert fails.
     await db.customStatement(
-      "INSERT INTO tasks(id,title,created_at,updated_at) VALUES (?, 'Blocker', 1, 1)",
-      [occurrenceId(rec.seriesId, rec.segmentId, 1)],
+      "CREATE TRIGGER fail BEFORE INSERT ON occurrence_state BEGIN SELECT RAISE(ABORT,'injected'); END",
     );
     final before = await rows('SELECT * FROM outbox');
     await expectLater(
       repo.setCompleted(first.id, completed: true),
       throwsA(anything),
     );
+    await db.customStatement('DROP TRIGGER fail');
     expect((await one(first.id)).status, TaskStatus.todo);
     expect(await rows('SELECT * FROM outbox'), before);
     expect(await rows('SELECT * FROM occurrence_state'), hasLength(1));
+  });
+
+  test(
+    'an occupied deterministic ID stops generation, not completion',
+    () async {
+      final first = await repeating(daily());
+      final rec = first.recurrence!;
+      await db.customStatement(
+        "INSERT INTO tasks(id,title,created_at,updated_at) VALUES (?, 'Blocker', 1, 1)",
+        [occurrenceId(rec.seriesId, rec.segmentId, 1)],
+      );
+      await repo.setCompleted(first.id, completed: true);
+      expect((await one(first.id)).status, TaskStatus.completed);
+      expect(await rows('SELECT * FROM occurrence_state'), hasLength(1));
+      expect(await tasks(), hasLength(2));
+    },
+  );
+
+  test(
+    'a rule-only change keeps the monthly anchor after a clamped slot',
+    () async {
+      final first = await repeating(
+        RecurrenceRule(frequency: RecurrenceFrequency.monthly),
+        due: Due.date(CivilDate(2027, 1, 31)),
+      );
+      await repo.setCompleted(first.id, completed: true);
+      final head = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
+      expect(head.due.date.toString(), '2027-02-28');
+      final edited = await repo.saveTask(
+        TaskDraft.from(head)
+          ..repeat = RecurrenceRule(
+            frequency: RecurrenceFrequency.monthly,
+            count: 6,
+          ),
+        base: head,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(edited.due.date.toString(), '2027-02-28');
+      expect(edited.recurrence!.rule.monthDay, 31);
+      await repo.setCompleted(edited.id, completed: true);
+      final next = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
+      expect(next.due.date.toString(), '2027-03-31');
+      // The editor's round trip of that rule is not seen as another change.
+      final same = await repo.saveTask(
+        TaskDraft.from(next)..title = 'Renamed',
+        base: next,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(same.recurrence!.segmentId, next.recurrence!.segmentId);
+    },
+  );
+
+  test('a rule-only change ignores a one-off moved due date', () async {
+    // Weekly on the start weekday: Monday 4 January 2027.
+    final first = await repeating(
+      RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      due: Due.date(CivilDate(2027, 1, 4)),
+    );
+    final moved = await repo.saveTask(
+      TaskDraft.from(first)..due = Due.date(CivilDate(2027, 1, 6)),
+      base: first,
+    );
+    final edited = await repo.saveTask(
+      TaskDraft.from(moved)
+        ..repeat = RecurrenceRule(
+          frequency: RecurrenceFrequency.weekly,
+          count: 4,
+        ),
+      base: moved,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    // This occurrence keeps its moved date; the series stays on Mondays.
+    expect(edited.due.date.toString(), '2027-01-06');
+    expect(edited.recurrence!.originalSlot, '2027-01-04');
+    await repo.setCompleted(edited.id, completed: true);
+    final next = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
+    expect(next.due.date.toString(), '2027-01-11');
+  });
+
+  test('extending a finished series, or adding a rule to a closed task, '
+      'creates the next occurrence', () async {
+    final only = await repeating(daily(count: 1));
+    await repo.setCompleted(only.id, completed: true);
+    expect(await tasks(), hasLength(1));
+    final done = await one(only.id);
+    await repo.saveTask(
+      TaskDraft.from(done)..repeat = daily(count: 5),
+      base: done,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    var open = (await tasks()).where((t) => t.status.isOpen);
+    expect(open.single.due.date.toString(), '2026-12-31');
+
+    final plain = await repo.saveTask(
+      TaskDraft(
+        title: 'Closed',
+        status: TaskStatus.completed,
+        due: Due.date(CivilDate(2027, 3, 1)),
+      ),
+    );
+    await repo.saveTask(TaskDraft.from(plain)..repeat = daily(), base: plain);
+    open = (await tasks()).where((t) => t.status.isOpen && t.title == 'Closed');
+    expect(open.single.due.date.toString(), '2027-03-02');
+  });
+
+  test('reopening keeps a next occurrence with a ticked step', () async {
+    final first = await repeating(
+      daily(),
+      milestones: [const Milestone(title: 'Step')],
+    );
+    await repo.setCompleted(first.id, completed: true);
+    final next = (await tasks()).singleWhere((t) => t.id != first.id);
+    await repo.saveTask(
+      TaskDraft.from(next)
+        ..milestones = [
+          Milestone(
+            id: next.milestones.single.id,
+            title: 'Step',
+            completedAt: DateTime.utc(2026, 12, 21),
+          ),
+        ],
+      base: next,
+    );
+    await repo.setCompleted(first.id, completed: false);
+    expect(await tasks(), hasLength(2));
+  });
+
+  test('a this-and-future save without changes writes no empty edit', () async {
+    final first = await repeating(daily());
+    final before = await commands();
+    await repo.saveTask(
+      TaskDraft.from(first),
+      base: first,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    expect(await commands(), before);
   });
 
   test('a deleted tag is left out of the next occurrence', () async {

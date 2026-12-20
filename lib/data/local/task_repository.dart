@@ -352,13 +352,11 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       }
       final starting = rec == null && rule != null;
       final ending = rec != null && future && rule == null;
+      final dueChanged =
+          current != null &&
+          jsonEncode(draft.due.toJson()) != jsonEncode(current.due.toJson());
       final rescheduling =
-          rec != null &&
-          future &&
-          rule != null &&
-          (ruleChanged ||
-              jsonEncode(draft.due.toJson()) !=
-                  jsonEncode(current!.due.toJson()));
+          rec != null && future && rule != null && (ruleChanged || dueChanged);
       var due = draft.due;
       domain.RecurrenceSchedule? newSchedule;
       if (starting || rescheduling) {
@@ -369,14 +367,33 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           // Slots already used keep counting toward an unchanged total.
           effective = rule.withCount(rule.count! - rec.ordinal);
         }
-        newSchedule = _scheduleFor(effective, due);
+        if (rescheduling && !dueChanged) {
+          // Only the rule changed: continue from this occurrence's own slot
+          // and keep the monthly anchor, even if its due date was moved or
+          // clamped (31 Jan → 28 Feb must return to the 31st).
+          if (effective.frequency == domain.RecurrenceFrequency.monthly &&
+              effective.monthDay == null &&
+              rec.rule.frequency == domain.RecurrenceFrequency.monthly) {
+            effective = effective.withMonthDay(
+              rec.rule.monthDay ?? rec.schedule.start.day,
+            );
+          }
+          newSchedule = domain.RecurrenceSchedule(
+            rule: effective,
+            start: domain.CivilDate.parse(rec.originalSlot.substring(0, 10)),
+            time: rec.schedule.time,
+            zone: rec.schedule.zone,
+          );
+        } else {
+          newSchedule = _scheduleFor(effective, due);
+        }
         final first = newSchedule.slot(0);
         if (first == null) {
           throw ArgumentError(
             'This repeat rule has no occurrences. Check when it ends.',
           );
         }
-        if ('$first' != '${newSchedule.start}') {
+        if ((starting || dueChanged) && '$first' != '${newSchedule.start}') {
           due = _slotDue(newSchedule, first);
         }
       }
@@ -431,34 +448,36 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           if (jsonEncode(e.value) != jsonEncode(oldFields[e.key]))
             e.key: e.value,
       };
-      await database.customStatement(
-        'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description,status=excluded.status,priority=excluded.priority,'
-        'due_kind=excluded.due_kind,due_date=excluded.due_date,due_instant=excluded.due_instant,due_zone=excluded.due_zone,due_wall_time=excluded.due_wall_time,'
-        'estimate_minutes=excluded.estimate_minutes,updated_at=excluded.updated_at,completed_at=excluded.completed_at',
-        [
-          id,
-          next.title,
-          next.description,
-          next.status.wire,
-          next.priority.index,
-          next.due.kind,
-          next.due.date?.toString(),
-          next.due.instant?.millisecondsSinceEpoch,
-          next.due.zone,
-          next.due.wallTime,
-          next.estimateMinutes,
-          next.createdAt.millisecondsSinceEpoch,
-          now,
-          completed?.millisecondsSinceEpoch,
-        ],
-      );
-      // Task dependency is recorded before dependent membership/milestone commands.
-      await _record(id, current == null ? 'task.create' : 'task.edit', {
-        ...patch,
-        if (current == null) 'created_at': now,
-        'updated_at': now,
-      }, now);
+      if (current == null || _fingerprint(current) != _fingerprint(next)) {
+        await database.customStatement(
+          'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
+          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description,status=excluded.status,priority=excluded.priority,'
+          'due_kind=excluded.due_kind,due_date=excluded.due_date,due_instant=excluded.due_instant,due_zone=excluded.due_zone,due_wall_time=excluded.due_wall_time,'
+          'estimate_minutes=excluded.estimate_minutes,updated_at=excluded.updated_at,completed_at=excluded.completed_at',
+          [
+            id,
+            next.title,
+            next.description,
+            next.status.wire,
+            next.priority.index,
+            next.due.kind,
+            next.due.date?.toString(),
+            next.due.instant?.millisecondsSinceEpoch,
+            next.due.zone,
+            next.due.wallTime,
+            next.estimateMinutes,
+            next.createdAt.millisecondsSinceEpoch,
+            now,
+            completed?.millisecondsSinceEpoch,
+          ],
+        );
+        // Task dependency is recorded before dependent membership/milestone commands.
+        await _record(id, current == null ? 'task.create' : 'task.edit', {
+          ...patch,
+          if (current == null) 'created_at': now,
+          'updated_at': now,
+        }, now);
+      }
       final oldTagIds = current?.tags.map((t) => t.id).toSet() ?? <String>{};
       for (final tagId in {...oldTagIds, ...draft.tagIds}) {
         final removed = !draft.tagIds.contains(tagId);
@@ -535,12 +554,22 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       } else if (rec != null && future) {
         if (rescheduling) {
           await _cutSegment(id, rec, newSchedule!, now);
-        } else {
+        } else if (rec.overrides.isNotEmpty) {
           // The occurrence now equals the template again.
+          final occurrence = occurrenceId(
+            rec.seriesId,
+            rec.segmentId,
+            rec.ordinal,
+          );
           await database.customStatement(
             "UPDATE occurrence_state SET overrides_json='{}' WHERE id=?",
-            [occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
+            [occurrence],
           );
+          await _record(occurrence, 'occurrence.override', {
+            'task_id': id,
+            'fields': const <String>[],
+            'cleared': true,
+          }, now);
         }
         final stored = before.series
             .where((s) => s.id == rec.seriesId)
@@ -590,6 +619,17 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         await _statusChanged(
           id,
           open: next.status.isOpen,
+          reason: next.status == domain.TaskStatus.cancelled
+              ? 'cancelled'
+              : null,
+          now: now,
+        );
+      } else if (!next.status.isOpen && (starting || rescheduling)) {
+        // A closed task that starts or extends a series still needs its
+        // next occurrence.
+        await _statusChanged(
+          id,
+          open: false,
           reason: next.status == domain.TaskStatus.cancelled
               ? 'cancelled'
               : null,
@@ -769,7 +809,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     final following = await database
         .customSelect(
           'SELECT o.id AS occurrence, o.skip_reason, o.overrides_json, '
-          't.id AS task_id, t.status, t.deleted_at '
+          't.id AS task_id, t.status, t.deleted_at, '
+          '(SELECT COUNT(*) FROM milestones m WHERE m.task_id = t.id '
+          ' AND m.completed_at IS NOT NULL) AS steps_done '
           'FROM occurrence_state o LEFT JOIN tasks t ON t.occurrence_id = o.id '
           'WHERE o.segment_id = ? AND o.ordinal = ?',
           variables: [Variable(segmentId), Variable(nextOrdinal)],
@@ -788,6 +830,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           following.readNullable<String>('task_id') != null &&
           following.readNullable<int>('deleted_at') == null &&
           following.read<String>('status') == 'todo' &&
+          following.read<int>('steps_done') == 0 &&
           following.readNullable<String>('skip_reason') == null &&
           following.read<String>('overrides_json') == '{}') {
         final nextId = following.read<String>('task_id');
@@ -857,6 +900,21 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     final slot = schedule.slot(nextOrdinal);
     if (slot == null) return; // The rule has ended.
     final occurrence = occurrenceId(seriesId, segmentId, nextOrdinal);
+    // The deterministic IDs must be free. If something else already holds
+    // one (only possible through a hand-made backup), generate nothing
+    // rather than fail the completion.
+    final stepIds = [
+      for (var i = 0; i < template.milestones.length; i++)
+        _uuid.v5(occurrence, 'milestone:$i'),
+    ];
+    final clash = await database
+        .customSelect(
+          'SELECT 1 FROM tasks WHERE id = ?1 UNION ALL '
+          'SELECT 1 FROM milestones WHERE id IN (SELECT value FROM json_each(?2)) LIMIT 1',
+          variables: [Variable(occurrence), Variable(jsonEncode(stepIds))],
+        )
+        .get();
+    if (clash.isNotEmpty) return;
     final liveTags = {
       for (final r
           in await database
@@ -884,10 +942,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         ],
         milestones: [
           for (final (i, title) in template.milestones.indexed)
-            domain.Milestone(
-              id: _uuid.v5(occurrence, 'milestone:$i'),
-              title: title,
-            ),
+            domain.Milestone(id: stepIds[i], title: title),
         ],
         recurrence: domain.TaskRecurrence(
           seriesId: seriesId,
@@ -1304,11 +1359,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
               .get())
         r.read<String>('id'): r.read<String>('series_id'),
     };
-    // Segment ID to series ID for segments an occurrence may attach to.
-    final usableSegments = <String, String>{
-      for (final s in workspace.series)
-        for (final g in s.segments) g.id: s.id,
-    };
+    // Segment ID to series ID for segments an occurrence may attach to:
+    // only series this restore adds, or ones identical here. A series that
+    // changed here may have cut a segment the backup still extends.
+    final usableSegments = <String, String>{};
     final takenSlots = {
       for (final r
           in await database
@@ -1339,10 +1393,15 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       if (seriesRows[source.id] == true) {
         seriesDeleted++;
       } else if (liveSeries[source.id] case final current?) {
-        jsonEncode(shape(current.template, current.segments)) ==
-                jsonEncode(shape(template, source.segments))
-            ? seriesSame++
-            : seriesDifferent++;
+        if (jsonEncode(shape(current.template, current.segments)) ==
+            jsonEncode(shape(template, source.segments))) {
+          seriesSame++;
+          for (final g in source.segments) {
+            usableSegments[g.id] = source.id;
+          }
+        } else {
+          seriesDifferent++;
+        }
       } else if (seriesRows.containsKey(source.id) ||
           source.segments.any((g) => segmentOwners.containsKey(g.id))) {
         seriesDifferent++;

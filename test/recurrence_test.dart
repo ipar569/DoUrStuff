@@ -104,6 +104,7 @@ void main() {
         'frequency': 'weekly',
         'interval': 1,
         'weekdays': [1, 1],
+        'month_day': null,
         'until': null,
         'count': null,
       }),

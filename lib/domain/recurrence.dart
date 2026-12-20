@@ -31,9 +31,16 @@ final class RecurrenceRule {
     required this.frequency,
     this.interval = 1,
     Set<int> weekdays = const {},
+    this.monthDay,
     this.until,
     this.count,
   }) : weekdays = Set.unmodifiable(weekdays) {
+    if (monthDay != null &&
+        (frequency != RecurrenceFrequency.monthly ||
+            monthDay! < 1 ||
+            monthDay! > 31)) {
+      throw ArgumentError('A day of month applies to monthly repeats only.');
+    }
     if (interval < 1 || interval > maxInterval) {
       throw ArgumentError('Repeat interval must be 1–$maxInterval.');
     }
@@ -58,6 +65,11 @@ final class RecurrenceRule {
   /// ISO weekdays (Monday = 1). Empty means the weekday of the start date.
   final Set<int> weekdays;
 
+  /// Monthly only: the anchor day of month (1–31) when it differs from the
+  /// start date's day, so a segment that starts on a clamped date (28 Feb)
+  /// still returns to its anchor (the 31st). Null means the start's day.
+  final int? monthDay;
+
   /// Inclusive last civil date, or null.
   final CivilDate? until;
 
@@ -68,14 +80,25 @@ final class RecurrenceRule {
     frequency: frequency,
     interval: interval,
     weekdays: weekdays,
+    monthDay: monthDay,
     until: until,
     count: value,
+  );
+
+  RecurrenceRule withMonthDay(int? value) => RecurrenceRule(
+    frequency: frequency,
+    interval: interval,
+    weekdays: weekdays,
+    monthDay: value,
+    until: until,
+    count: count,
   );
 
   Map<String, Object?> toJson() => {
     'frequency': frequency.name,
     'interval': interval,
     'weekdays': weekdays.toList()..sort(),
+    'month_day': monthDay,
     'until': until?.toString(),
     'count': count,
   };
@@ -83,7 +106,14 @@ final class RecurrenceRule {
   /// Strict: unknown keys, types or values throw.
   factory RecurrenceRule.fromJson(Object? value) {
     final j = (value as Map).cast<String, Object?>();
-    const keys = {'frequency', 'interval', 'weekdays', 'until', 'count'};
+    const keys = {
+      'frequency',
+      'interval',
+      'weekdays',
+      'month_day',
+      'until',
+      'count',
+    };
     if (j.length != keys.length || !j.keys.every(keys.contains)) {
       throw const FormatException('Invalid repeat rule.');
     }
@@ -95,6 +125,7 @@ final class RecurrenceRule {
       frequency: RecurrenceFrequency.values.byName(j['frequency'] as String),
       interval: j['interval'] as int,
       weekdays: days.toSet(),
+      monthDay: j['month_day'] as int?,
       until: j['until'] == null ? null : CivilDate.parse(j['until'] as String),
       count: j['count'] as int?,
     );
@@ -153,7 +184,7 @@ final class RecurrenceSchedule {
   /// - Daily: every [RecurrenceRule.interval] days from the start.
   /// - Weekly: the chosen weekdays, in weeks counted from the start date's
   ///   Monday-based week; the first slot is the first match on or after start.
-  /// - Monthly: the start's day of month, clamped to the month's length while
+  /// - Monthly: the anchor day (the start's day unless the rule names one), clamped to the month's length while
   ///   the anchor is retained (31 Jan → 28/29 Feb → 31 Mar).
   CivilDate? slot(int ordinal) {
     if (ordinal < 0) throw ArgumentError('Ordinal must not be negative.');
@@ -184,11 +215,8 @@ final class RecurrenceSchedule {
               start.year * 12 + start.month - 1 + ordinal * rule.interval;
           final year = months ~/ 12, month = months % 12 + 1;
           final length = DateTime.utc(year, month + 1, 0).day;
-          date = CivilDate(
-            year,
-            month,
-            start.day < length ? start.day : length,
-          );
+          final anchor = rule.monthDay ?? start.day;
+          date = CivilDate(year, month, anchor < length ? anchor : length);
       }
     } on ArgumentError {
       return null; // Beyond year 9999.

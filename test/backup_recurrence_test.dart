@@ -168,6 +168,12 @@ void main() {
     );
     expect(march.title, 'Water plants');
 
+    expect(
+      BackupCodec.decode(await export(target)).series,
+      hasLength(2),
+      reason: 'a restored workspace must export a valid backup',
+    );
+
     // A second restore of the same file adds nothing.
     final again = await target.importBackup(doc);
     expect(again.added, 0);
@@ -214,6 +220,72 @@ void main() {
             .read<String>('template_json'),
         template,
       );
+    },
+  );
+
+  test('occurrences are not linked into a series rescheduled here, and '
+      'this device can still back up', () async {
+    final first = await repo.saveTask(
+      TaskDraft(
+        title: 'Daily',
+        due: Due.date(CivilDate(2027, 1, 1)),
+        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      ),
+    );
+    final early = BackupCodec.decode(await export(repo));
+    final (_, target) = await fresh();
+    await target.importBackup(early);
+    // Here: move the series, which cuts the shared segment at ordinal 0.
+    final local = (await target.watchTasks().first).single;
+    await target.saveTask(
+      TaskDraft.from(local)..due = Due.date(CivilDate(2027, 2, 1)),
+      base: local,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    // There: two more occurrences on the original segment.
+    await repo.setCompleted(first.id, completed: true);
+    final second = (await repo.watchTasks().first).singleWhere(
+      (t) => t.recurrence!.isHead,
+    );
+    await repo.setCompleted(second.id, completed: true);
+
+    final plan = await target.importBackup(
+      BackupCodec.decode(await export(repo)),
+    );
+    expect(plan.series.different, 1);
+    expect(plan.tasks.added, 2);
+    final after = await target.watchTasks().first;
+    expect(after.where((t) => t.recurrence != null).single.id, first.id);
+    // The result is still a valid backup.
+    expect(BackupCodec.decode(await export(target)).tasks, hasLength(3));
+  });
+
+  test(
+    'an occurrence whose slot is taken here arrives as a plain task',
+    () async {
+      final first = await repo.saveTask(
+        TaskDraft(
+          title: 'Daily',
+          due: Due.date(CivilDate(2027, 1, 1)),
+          repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+        ),
+      );
+      final doc = BackupCodec.decode(await export(repo));
+      final (other, target) = await fresh();
+      await target.importBackup(doc);
+      // Free the task ID but keep the slot's state row on the target.
+      await other.customStatement(
+        "UPDATE tasks SET id='99999999-9999-4999-8999-999999999999' WHERE id=?",
+        [first.id],
+      );
+      final plan = await target.importBackup(doc);
+      expect(plan.series.same, 1);
+      expect(plan.tasks.added, 1);
+      final added = (await target.watchTasks().first).singleWhere(
+        (t) => t.id == first.id,
+      );
+      expect(added.recurrence, isNull);
+      expect(BackupCodec.decode(await export(target)).tasks, hasLength(2));
     },
   );
 

@@ -35,7 +35,7 @@ UTF-8 JSON, pretty-printed. Top-level keys, all required, no others allowed:
   `priority` 0 to 3 and step titles in `milestones`. Segment: `{id, schedule,
   engine_version, tzdata_version, cutoff_ordinal}`, in creation order, where
   `schedule` is `{rule, start, time, zone}` and `rule` is `{frequency,
-  interval, weekdays, until, count}`.
+  interval, weekdays, month_day, until, count}`.
 
 ## Included and excluded
 
@@ -79,7 +79,7 @@ preview runs the same code without writing.
 | Task with a step ID that already belongs to something else | Left out and counted as different |
 | Series with an unknown ID | Created with its segments and original IDs; template tags follow the tag mapping |
 | Series already here, ended here, or sharing a segment ID with another series | Left alone |
-| Added task that is an occurrence | Keeps its place when its series is usable here (added or already running) and that segment and ordinal are free; otherwise it is added as a plain task |
+| Added task that is an occurrence | Keeps its place only when its series was added by this restore or is identical here, and that segment and ordinal are free; otherwise it is added as a plain task. A series that changed here is never extended from a backup |
 
 Tasks are never matched by title. The default view is not changed. A task's
 membership of a tag that is deleted here is dropped. A failure rolls the whole
