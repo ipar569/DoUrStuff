@@ -34,6 +34,7 @@ final class SignInCoordinator {
   final Uri _backend;
   final Clock _clock;
   bool _closed = false;
+  SignedInOwner? _verified;
   static const _lifetime = Duration(minutes: 10);
 
   static SignInCoordinator open(
@@ -100,7 +101,28 @@ final class SignInCoordinator {
   void close() {
     if (_closed) return;
     _closed = true;
+    _verified = null;
     _db.close();
+  }
+
+  Uri get backend => _backend;
+
+  /// A journal read alone never grants permission to open a profile. Only
+  /// this coordinator's own successful exchange or refresh can do that.
+  bool authorizes(SignedInOwner lease, {bool alreadyOpen = false}) {
+    if (_closed || lease != _verified) return false;
+    final row = _db.select(
+      'SELECT phase FROM auth_slot WHERE singleton=1 AND generation=? '
+      'AND owner=? AND backend=? AND redirect=?',
+      [
+        lease.generation,
+        lease.owner,
+        _backend.toString(),
+        _redirect.toString(),
+      ],
+    ).firstOrNull;
+    final phase = row?['phase'];
+    return phase == 'active' || (alreadyOpen && phase == 'refreshing');
   }
 
   int get _now => _clock.nowUtc().millisecondsSinceEpoch;
@@ -136,6 +158,7 @@ final class SignInCoordinator {
   /// Persisted lease metadata for refresh/sign-out. A cold start must first
   /// refresh successfully before using this identity to reopen an account DB.
   SignedInOwner? get retainedSession {
+    if (_closed) return null;
     final rows = _db.select(
       "SELECT generation,owner FROM auth_slot "
       "WHERE phase='active'",
@@ -148,6 +171,7 @@ final class SignInCoordinator {
   }
 
   String? get pendingGeneration {
+    if (_closed) return null;
     _expire();
     return _db
             .select(
@@ -170,6 +194,7 @@ final class SignInCoordinator {
       "expires=?,secret=NULL",
       [generation, expectedOwner, _now + _lifetime.inMilliseconds],
     );
+    _verified = null;
     final target = _redirect.replace(queryParameters: {'attempt': generation});
     try {
       final prepared = await _provider.prepareGithub(target);
@@ -210,6 +235,7 @@ final class SignInCoordinator {
   /// by the coordinator, including on a failed or repeated sign-out.
   bool signOut(String generation) {
     _db.execute('$_clear WHERE generation=?', [generation]);
+    if (_verified?.generation == generation) _verified = null;
     return _db.updatedRows == 1;
   }
 
@@ -334,9 +360,21 @@ final class SignInCoordinator {
       );
       if (!_current(generation, claimed)) return SignInResult.ignored;
       failure = SignInResult.reauthenticate;
-      final session = exchange
-          ? await _provider.exchange(code, secret)
-          : await _provider.refresh(secret);
+      final VerifiedSession session;
+      if (exchange) {
+        session = await _provider.exchange(code, secret);
+      } else {
+        try {
+          session = await _provider.refresh(secret);
+        } catch (_) {
+          // The claim already destroyed the token. Keep the generation so
+          // an open offline profile can still be used and signed out. A
+          // claimed slot cannot authorize a reopen or another rotation.
+          return _current(generation, claimed)
+              ? SignInResult.reauthenticate
+              : SignInResult.ignored;
+        }
+      }
       if (!_current(generation, claimed)) return SignInResult.ignored;
       if (session.backend != _backend ||
           !isAccountUuid(session.owner) ||
@@ -363,7 +401,10 @@ final class SignInCoordinator {
           now + _lifetime.inMilliseconds,
         ],
       );
-      if (_db.updatedRows == 1) return SignInResult.committed;
+      if (_db.updatedRows == 1) {
+        _verified = (generation: generation, owner: session.owner);
+        return SignInResult.committed;
+      }
       _expire();
       return SignInResult.ignored;
     } catch (_) {

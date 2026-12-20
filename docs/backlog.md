@@ -461,6 +461,13 @@ ignored and the new attempt expired. Android reached Chrome on fresh API 30
 userdata. Finish the Android exchange before profile activation work.
 See the [browser checks](verification/phase-3.md#current-handoff--phase-32-browser-checks-20-december-2026).
 
+20 December follow-up. The dormant Phase 3.2 profile manager binds a fresh
+authentication result to a backend and owner, rejects stale handles, and
+retains offline edits through sign-out and account switches. The guest app
+remains unchanged. Next, exercise this lifecycle in the development target
+and verify live Android sign-in on a secure physical test device.
+See the [profile handoff](verification/phase-3.md#current-handoff--phase-32-profile-isolation-20-december-2026).
+
 ## Phase 4: recurrence, calendar and reminders
 
 Bounded deterministic generation/history; immutable future segments and offline

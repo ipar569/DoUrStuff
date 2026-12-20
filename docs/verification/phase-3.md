@@ -1,5 +1,58 @@
 # Phase 3 verification
 
+## Current handoff — Phase 3.2 profile isolation, 20 December 2026
+
+Based on [PR 37](https://github.com/ipar569/DoUrStuff/pull/37) merge
+`c203092449df4ccff63eefb0aa435d11dba051f6`. The new
+[profile lifecycle](../architecture/account-local-storage-v2.md#authenticated-profile-lifecycle)
+is exercised through host tests with real SQLite files and synthetic
+identity and credential adapters. The development receiver and shipping
+guest entry point do not activate account profiles. SQLite stays at v3.
+No wire protocol, backend migration or production changes.
+
+Eight new tests in `test/sign_in_coordinator_test.dart` cover cold refresh,
+pending edits across X/Y switches, unchanged guest bytes, tokenless offline
+work, cross-connection revocation, late disposal, missing or copied identity,
+cancelled callbacks and sign-out racing a queued open. The deliberate
+two-instance test emits Drift's debug warning about multiple instances.
+Each file connection uses its own native executor.
+
+### Local checks
+
+- Flutter 3.47.6, Dart 3.13.5. `flutter pub get --enforce-lockfile`,
+  `dart run build_runner build`,
+  `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze` passed. Lockfile and generated sources unchanged.
+- `flutter test --no-pub --concurrency=1 --reporter expanded test/sign_in_coordinator_test.dart test/account_store_test.dart test/account_commands_test.dart test/schema_test.dart test/domain_test.dart test/local_database_test.dart`
+  passed 89 tests. `flutter test --no-pub --reporter expanded` passed 263.
+- `flutter build apk --debug --no-pub` and
+  `flutter build windows --release --no-pub` passed with the existing
+  isolated JDK 21 settings. Android warned that the installed tools read
+  SDK XML through v3 and encountered v4. Neither build tests the new manager.
+- `python tool/local_backend.py --start` verified all nine pinned local
+  services and loopback bindings. For each of `foundation`, `apply` and
+  `snapshots` in order, ran
+  `python tool/test_backend_<suite>.py --supabase .tools/supabase/supabase.exe --wire-output .tools/profile38-<suite>.json`
+  and `dart run tool/check_backend_wire.dart .tools/profile38-<suite>.json`.
+  Passed 8, 11 and 14 integration groups and 10, 32 and 84 decoded replies.
+- `python tool/test_backend_local_commands.py --supabase .tools/supabase/supabase.exe --dart .tools/flutter/bin/dart.bat --scenario chain --output .tools/profile38-chain.json`
+  passed seven SQLite commands, real PostgreSQL receipts, duplicate
+  acknowledgement and four pull pages. These harnesses exercise the storage
+  and server contracts separately from the new profile manager.
+
+### Next checks
+
+No physical Android device was available through ADB. The
+[last emulator attempt](https://github.com/ipar569/DoUrStuff/pull/37#issuecomment-7882491521)
+verified expiry and an ignored denial. Windows warm exchange passed earlier.
+Use a secure physical Android test device with a working synthetic GitHub
+session for the [receiver checks](native-callback-routing.md#maintained-development-receiver).
+Verify one correlated exchange, ignored replay, sign-out and a cleared slot.
+Independently exercise restart, cancellation, stale callbacks and pending
+edit preservation in an isolated development target using the new manager.
+Keep guest activation unchanged. Packaged Windows, native account projection,
+workers, two-device acceptance and Phase 4 remain pending.
+
 ## Current handoff — Phase 3.2 browser checks, 20 December 2026
 
 [PR 36](https://github.com/ipar569/DoUrStuff/pull/36) merged at
