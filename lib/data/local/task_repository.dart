@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../domain/ports.dart';
 import '../../domain/sync.dart';
 import '../../domain/query.dart';
+import '../../domain/recurrence_identity.dart';
 import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart' as domain;
 import '../backup_codec.dart';
@@ -86,6 +87,104 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
             ),
           );
     }
+    // Running series. A segment this build cannot read (a newer engine, or
+    // damaged JSON) hides its series instead of failing every read.
+    final segments = <String, List<domain.RecurrenceSegment>>{};
+    final schedules = <String, domain.RecurrenceSchedule>{};
+    final unreadable = <String>{};
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT g.* FROM recurrence_segments g '
+              'JOIN recurrence_series r ON r.id = g.series_id '
+              'WHERE r.deleted_at IS NULL ORDER BY g.rowid',
+            )
+            .get()) {
+      final seriesId = r.read<String>('series_id');
+      try {
+        if (r.read<int>('engine_version') > domain.recurrenceEngineVersion) {
+          throw const FormatException('Newer recurrence engine');
+        }
+        final schedule = domain.RecurrenceSchedule.fromJson(
+          jsonDecode(r.read<String>('rule_json')),
+        );
+        schedules[r.read<String>('id')] = schedule;
+        segments
+            .putIfAbsent(seriesId, () => [])
+            .add(
+              domain.RecurrenceSegment(
+                id: r.read<String>('id'),
+                schedule: schedule,
+                engineVersion: r.read<int>('engine_version'),
+                tzdataVersion: r.read<String>('tzdata_version'),
+                cutoffOrdinal: r.readNullable<int>('cutoff_ordinal'),
+              ),
+            );
+      } catch (_) {
+        unreadable.add(seriesId);
+      }
+    }
+    final series = <domain.RecurrenceSeries>[];
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT * FROM recurrence_series WHERE deleted_at IS NULL ORDER BY id',
+            )
+            .get()) {
+      final id = r.read<String>('id');
+      if (unreadable.contains(id) || !segments.containsKey(id)) continue;
+      try {
+        series.add(
+          domain.RecurrenceSeries(
+            id: id,
+            template: domain.RecurrenceTemplate.fromJson(
+              jsonDecode(r.read<String>('template_json')),
+            ),
+            segments: List.unmodifiable(segments[id]!),
+          ),
+        );
+      } catch (_) {
+        unreadable.add(id);
+      }
+    }
+    final running = {for (final s in series) s.id};
+    final recurrences = <String, domain.TaskRecurrence>{};
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT o.*, g.series_id, g.cutoff_ordinal, '
+              '(SELECT MAX(x.ordinal) FROM occurrence_state x '
+              ' WHERE x.segment_id = o.segment_id '
+              " AND COALESCE(x.skip_reason, '') NOT IN ('withdrawn','superseded')) AS head "
+              'FROM occurrence_state o '
+              'JOIN recurrence_segments g ON g.id = o.segment_id',
+            )
+            .get()) {
+      final schedule = schedules[r.read<String>('segment_id')];
+      if (schedule == null || !running.contains(r.read<String>('series_id'))) {
+        continue;
+      }
+      Object? overrides;
+      try {
+        overrides = jsonDecode(r.read<String>('overrides_json'));
+      } on FormatException {
+        overrides = null;
+      }
+      recurrences[r.read<String>('id')] = domain.TaskRecurrence(
+        seriesId: r.read<String>('series_id'),
+        segmentId: r.read<String>('segment_id'),
+        ordinal: r.read<int>('ordinal'),
+        schedule: schedule,
+        originalSlot: r.read<String>('original_slot'),
+        overrides: overrides is Map
+            ? Map.unmodifiable(overrides.cast<String, Object?>())
+            : const {},
+        skipReason: r.readNullable<String>('skip_reason'),
+        isHead:
+            r.readNullable<int>('cutoff_ordinal') == null &&
+            r.read<int>('ordinal') == r.readNullable<int>('head'),
+      );
+    }
     final tasks =
         (await database
                 .customSelect(
@@ -124,6 +223,8 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
                 milestones: List.unmodifiable(
                   taskSteps[id] ?? <domain.Milestone>[],
                 ),
+                recurrence:
+                    recurrences[r.readNullable<String>('occurrence_id')],
               );
             })
             .toList();
@@ -165,6 +266,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       views,
       views.any((v) => v.id == defaultId) ? defaultId : null,
       invalidViews: invalidViews,
+      series: List.unmodifiable(series),
     );
   }
 
@@ -196,6 +298,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
   Future<domain.Task> saveTask(
     domain.TaskDraft draft, {
     domain.Task? base,
+    domain.RecurrenceScope scope = domain.RecurrenceScope.thisOccurrence,
   }) async {
     // Capture the submitted draft before entering the asynchronous transaction.
     draft = domain.TaskDraft(
@@ -207,6 +310,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       estimateMinutes: draft.estimateMinutes,
       tagIds: draft.tagIds,
       milestones: draft.milestones,
+      repeat: draft.repeat,
     );
     draft.validate();
     TimePolicy.validate(draft.due);
@@ -223,6 +327,58 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       }
       if (!draft.tagIds.every((id) => before.tags.any((t) => t.id == id))) {
         throw ArgumentError('A selected tag is no longer available.');
+      }
+      final rec = current?.recurrence;
+      if (base != null &&
+          jsonEncode(base.recurrence?.toJson()) != jsonEncode(rec?.toJson())) {
+        throw StateError(
+          'This task changed or was deleted. Reopen it before saving; your draft is kept.',
+        );
+      }
+      final future = scope == domain.RecurrenceScope.thisAndFuture;
+      final rule = draft.repeat;
+      if (future && !(rec?.isHead ?? false)) {
+        throw ArgumentError(
+          'Only the newest occurrence can change future occurrences.',
+        );
+      }
+      final ruleChanged =
+          rec != null &&
+          jsonEncode(rule?.toJson()) != jsonEncode(rec.rule.toJson());
+      if (ruleChanged && !future) {
+        throw ArgumentError(
+          'A repeat rule change applies to this and future occurrences.',
+        );
+      }
+      final starting = rec == null && rule != null;
+      final ending = rec != null && future && rule == null;
+      final rescheduling =
+          rec != null &&
+          future &&
+          rule != null &&
+          (ruleChanged ||
+              jsonEncode(draft.due.toJson()) !=
+                  jsonEncode(current!.due.toJson()));
+      var due = draft.due;
+      domain.RecurrenceSchedule? newSchedule;
+      if (starting || rescheduling) {
+        var effective = rule;
+        if (rescheduling &&
+            rule.count != null &&
+            rule.count == rec.rule.count) {
+          // Slots already used keep counting toward an unchanged total.
+          effective = rule.withCount(rule.count! - rec.ordinal);
+        }
+        newSchedule = _scheduleFor(effective, due);
+        final first = newSchedule.slot(0);
+        if (first == null) {
+          throw ArgumentError(
+            'This repeat rule has no occurrences. Check when it ends.',
+          );
+        }
+        if ('$first' != '${newSchedule.start}') {
+          due = _slotDue(newSchedule, first);
+        }
       }
       final now = _now;
       final completed = draft.status == domain.TaskStatus.completed
@@ -252,7 +408,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         description: draft.description,
         status: draft.status,
         priority: draft.priority,
-        due: draft.due,
+        due: due,
         estimateMinutes: draft.estimateMinutes,
         createdAt: current?.createdAt ?? _instant(now),
         updatedAt: _instant(now),
@@ -260,7 +416,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         tags: before.tags.where((t) => draft.tagIds.contains(t.id)).toList(),
         milestones: milestones,
       );
-      if (current != null && _fingerprint(current) == _fingerprint(next)) {
+      if (current != null &&
+          _fingerprint(current) == _fingerprint(next) &&
+          !starting &&
+          !future) {
         return current;
       }
       final fields = _fields(next);
@@ -361,13 +520,476 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           jsonEncode(current?.milestones.map((s) => s.id).toList() ?? [])) {
         await _record(id, 'task.milestone_order', {'ordered_ids': order}, now);
       }
+      final template = _templateOf(next);
+      if (starting) {
+        await _startSeries(id, template, newSchedule!, now);
+      } else if (rec != null && ending) {
+        await database.customStatement(
+          'UPDATE recurrence_series SET deleted_at=? WHERE id=?',
+          [now, rec.seriesId],
+        );
+        await _record(rec.seriesId, 'series.end', {
+          'task_id': id,
+          'deleted_at': now,
+        }, now);
+      } else if (rec != null && future) {
+        if (rescheduling) {
+          await _cutSegment(id, rec, newSchedule!, now);
+        } else {
+          // The occurrence now equals the template again.
+          await database.customStatement(
+            "UPDATE occurrence_state SET overrides_json='{}' WHERE id=?",
+            [occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
+          );
+        }
+        final stored = before.series
+            .where((s) => s.id == rec.seriesId)
+            .single
+            .template;
+        if (jsonEncode(stored.toJson()) != jsonEncode(template.toJson())) {
+          await database.customStatement(
+            'UPDATE recurrence_series SET template_json=? WHERE id=?',
+            [jsonEncode(template.toJson()), rec.seriesId],
+          );
+          await _record(rec.seriesId, 'series.edit', {
+            'template': template.toJson(),
+          }, now);
+        }
+      } else if (rec != null) {
+        final oldTemplate = _templateOf(current!);
+        final overrides = <String, Object?>{
+          for (final e in patch.entries)
+            if (e.key != 'status_group') e.key: e.value,
+          if (jsonEncode(oldTemplate.tagIds) != jsonEncode(template.tagIds))
+            'tag_ids': template.tagIds,
+          if (jsonEncode(oldTemplate.milestones) !=
+              jsonEncode(template.milestones))
+            'milestones': template.milestones,
+        };
+        if (overrides.isNotEmpty) {
+          final occurrence = occurrenceId(
+            rec.seriesId,
+            rec.segmentId,
+            rec.ordinal,
+          );
+          await database.customStatement(
+            'UPDATE occurrence_state SET overrides_json=? WHERE id=?',
+            [
+              jsonEncode({...rec.overrides, ...overrides}),
+              occurrence,
+            ],
+          );
+          await _record(occurrence, 'occurrence.override', {
+            'task_id': id,
+            'fields': overrides.keys.toList(),
+          }, now);
+        }
+      }
+      final wasOpen = current?.status.isOpen ?? true;
+      if (wasOpen != next.status.isOpen) {
+        await _statusChanged(
+          id,
+          open: next.status.isOpen,
+          reason: next.status == domain.TaskStatus.cancelled
+              ? 'cancelled'
+              : null,
+          now: now,
+        );
+      } else if (rec != null && current!.status != next.status) {
+        await _setSkipReason(
+          rec,
+          next.status == domain.TaskStatus.cancelled
+              ? rec.skipReason ?? 'cancelled'
+              : null,
+        );
+      }
       database.markTablesUpdated({
         database.tasks,
         database.taskTags,
         database.milestones,
       });
-      return next;
+      if (!starting && rec == null) return next;
+      return (await _readWorkspace()).tasks.singleWhere((t) => t.id == id);
     });
+  }
+
+  static domain.RecurrenceTemplate _templateOf(domain.Task task) =>
+      domain.RecurrenceTemplate(
+        title: task.title,
+        description: task.description,
+        priority: task.priority.index,
+        estimateMinutes: task.estimateMinutes,
+        tagIds: task.tags.map((t) => t.id).toList()..sort(),
+        milestones: [for (final s in task.milestones) s.title],
+      );
+
+  static domain.RecurrenceSchedule _scheduleFor(
+    domain.RecurrenceRule rule,
+    domain.Due due,
+  ) => domain.RecurrenceSchedule(
+    rule: rule,
+    start: due.date ?? domain.CivilDate.parse(due.wallTime!.substring(0, 10)),
+    time: due.wallTime?.substring(11),
+    zone: due.zone,
+  );
+
+  /// Date-only slots stay civil dates. Timed slots keep their wall time in
+  /// the named zone: a DST gap advances by the gap, a repeated time resolves
+  /// to the earlier instant.
+  static domain.Due _slotDue(
+    domain.RecurrenceSchedule schedule,
+    domain.CivilDate slot,
+  ) => schedule.time == null
+      ? domain.Due.date(slot)
+      : TimePolicy.resolve('$slot', schedule.time!, schedule.zone!);
+
+  Future<void> _insertSegment(
+    String seriesId,
+    String segmentId,
+    domain.RecurrenceSchedule schedule,
+  ) => database.customStatement(
+    'INSERT INTO recurrence_segments(id,series_id,rule_json,engine_version,tzdata_version) VALUES (?,?,?,?,?)',
+    [
+      segmentId,
+      seriesId,
+      jsonEncode(schedule.toJson()),
+      domain.recurrenceEngineVersion,
+      TimePolicy.tzdataVersion,
+    ],
+  );
+
+  /// Makes task [id] occurrence 0 of a new series.
+  Future<void> _startSeries(
+    String id,
+    domain.RecurrenceTemplate template,
+    domain.RecurrenceSchedule schedule,
+    int now,
+  ) async {
+    final seriesId = _uuid.v4(), segmentId = _uuid.v4();
+    final occurrence = occurrenceId(seriesId, segmentId, 0);
+    final slot = schedule.slotText(schedule.slot(0)!);
+    await database.customStatement(
+      'INSERT INTO recurrence_series(id,template_json) VALUES (?,?)',
+      [seriesId, jsonEncode(template.toJson())],
+    );
+    await _insertSegment(seriesId, segmentId, schedule);
+    await database.customStatement(
+      "INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json) VALUES (?,?,0,?,'{}')",
+      [occurrence, segmentId, slot],
+    );
+    await database.customStatement(
+      'UPDATE tasks SET occurrence_id=? WHERE id=?',
+      [occurrence, id],
+    );
+    await _record(seriesId, 'series.create', {
+      'task_id': id,
+      'template': template.toJson(),
+      'segment_id': segmentId,
+      'schedule': schedule.toJson(),
+      'occurrence_id': occurrence,
+      'original_slot': slot,
+    }, now);
+  }
+
+  /// Replaces the schedule from occurrence [rec] onward. The old segment is
+  /// cut at this ordinal and stays as history; task [id] becomes occurrence 0
+  /// of the new immutable segment.
+  Future<void> _cutSegment(
+    String id,
+    domain.TaskRecurrence rec,
+    domain.RecurrenceSchedule schedule,
+    int now,
+  ) async {
+    final segmentId = _uuid.v4();
+    final occurrence = occurrenceId(rec.seriesId, segmentId, 0);
+    final slot = schedule.slotText(schedule.slot(0)!);
+    await database.customStatement(
+      'UPDATE recurrence_segments SET cutoff_ordinal=? WHERE id=?',
+      [rec.ordinal, rec.segmentId],
+    );
+    await database.customStatement(
+      "UPDATE occurrence_state SET skip_reason='superseded' WHERE id=?",
+      [occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
+    );
+    await _insertSegment(rec.seriesId, segmentId, schedule);
+    await database.customStatement(
+      "INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json) VALUES (?,?,0,?,'{}')",
+      [occurrence, segmentId, slot],
+    );
+    await database.customStatement(
+      'UPDATE tasks SET occurrence_id=? WHERE id=?',
+      [occurrence, id],
+    );
+    await _record(rec.seriesId, 'series.reschedule', {
+      'task_id': id,
+      'previous_segment_id': rec.segmentId,
+      'cutoff_ordinal': rec.ordinal,
+      'segment_id': segmentId,
+      'schedule': schedule.toJson(),
+      'occurrence_id': occurrence,
+      'original_slot': slot,
+    }, now);
+  }
+
+  Future<void> _setSkipReason(domain.TaskRecurrence rec, String? reason) =>
+      database.customStatement(
+        'UPDATE occurrence_state SET skip_reason=? WHERE id=?',
+        [reason, occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
+      );
+
+  /// Runs in the caller's transaction after task [id] opened or closed.
+  Future<void> _statusChanged(
+    String id, {
+    required bool open,
+    required String? reason,
+    required int now,
+  }) async {
+    final row = await database
+        .customSelect(
+          'SELECT o.id AS occurrence, o.segment_id, o.ordinal, o.skip_reason, '
+          'g.series_id, g.rule_json, g.engine_version, g.cutoff_ordinal, r.template_json '
+          'FROM tasks t JOIN occurrence_state o ON o.id = t.occurrence_id '
+          'JOIN recurrence_segments g ON g.id = o.segment_id '
+          'JOIN recurrence_series r ON r.id = g.series_id '
+          'WHERE t.id = ? AND r.deleted_at IS NULL',
+          variables: [Variable(id)],
+        )
+        .getSingleOrNull();
+    if (row == null) return;
+    final segmentId = row.read<String>('segment_id');
+    final seriesId = row.read<String>('series_id');
+    final nextOrdinal = row.read<int>('ordinal') + 1;
+    if ((reason ?? row.readNullable<String>('skip_reason')) !=
+        row.readNullable<String>('skip_reason')) {
+      await database.customStatement(
+        'UPDATE occurrence_state SET skip_reason=? WHERE id=?',
+        [reason, row.read<String>('occurrence')],
+      );
+    }
+    final following = await database
+        .customSelect(
+          'SELECT o.id AS occurrence, o.skip_reason, o.overrides_json, '
+          't.id AS task_id, t.status, t.deleted_at '
+          'FROM occurrence_state o LEFT JOIN tasks t ON t.occurrence_id = o.id '
+          'WHERE o.segment_id = ? AND o.ordinal = ?',
+          variables: [Variable(segmentId), Variable(nextOrdinal)],
+        )
+        .getSingleOrNull();
+    if (open) {
+      // Reopened: the occurrence is no longer skipped, and a next occurrence
+      // nobody touched is withdrawn so undo does not leave two open rows.
+      if (row.readNullable<String>('skip_reason') != null) {
+        await database.customStatement(
+          'UPDATE occurrence_state SET skip_reason=NULL WHERE id=?',
+          [row.read<String>('occurrence')],
+        );
+      }
+      if (following != null &&
+          following.readNullable<String>('task_id') != null &&
+          following.readNullable<int>('deleted_at') == null &&
+          following.read<String>('status') == 'todo' &&
+          following.readNullable<String>('skip_reason') == null &&
+          following.read<String>('overrides_json') == '{}') {
+        final nextId = following.read<String>('task_id');
+        await database.customStatement(
+          'UPDATE tasks SET deleted_at=?, updated_at=? WHERE id=?',
+          [now, now, nextId],
+        );
+        await database.customStatement(
+          "INSERT INTO tombstones(entity_id,entity_kind,deleted_at) VALUES (?,'task',?) ON CONFLICT(entity_id) DO UPDATE SET deleted_at=excluded.deleted_at",
+          [nextId, now],
+        );
+        await database.customStatement(
+          "UPDATE occurrence_state SET skip_reason='withdrawn' WHERE id=?",
+          [following.read<String>('occurrence')],
+        );
+        await _record(nextId, 'task.delete', {
+          'deleted_at': now,
+          'reason': 'recurrence_withdrawn',
+        }, now);
+      }
+      return;
+    }
+    final cutoff = row.readNullable<int>('cutoff_ordinal');
+    if (cutoff != null && nextOrdinal >= cutoff) return;
+    if (following != null) {
+      // Never generate an occurrence twice. Bring back one that an undo
+      // withdrew; anything else (edited, completed, deleted) stays as it is.
+      final nextId = following.readNullable<String>('task_id');
+      if (following.readNullable<String>('skip_reason') == 'withdrawn' &&
+          nextId != null) {
+        await database.customStatement(
+          'UPDATE tasks SET deleted_at=NULL, updated_at=? WHERE id=?',
+          [now, nextId],
+        );
+        await database.customStatement(
+          'DELETE FROM tombstones WHERE entity_id=?',
+          [nextId],
+        );
+        await database.customStatement(
+          'UPDATE occurrence_state SET skip_reason=NULL WHERE id=?',
+          [following.read<String>('occurrence')],
+        );
+        await _record(nextId, 'task.restore', {
+          'deleted_at': null,
+          'updated_at': now,
+          'reason': 'recurrence_advance',
+        }, now);
+      }
+      return;
+    }
+    final domain.RecurrenceSchedule schedule;
+    final domain.RecurrenceTemplate template;
+    try {
+      if (row.read<int>('engine_version') > domain.recurrenceEngineVersion) {
+        return;
+      }
+      schedule = domain.RecurrenceSchedule.fromJson(
+        jsonDecode(row.read<String>('rule_json')),
+      );
+      template = domain.RecurrenceTemplate.fromJson(
+        jsonDecode(row.read<String>('template_json')),
+      );
+    } on Object {
+      // A series this build cannot read is left alone, never guessed at.
+      return;
+    }
+    final slot = schedule.slot(nextOrdinal);
+    if (slot == null) return; // The rule has ended.
+    final occurrence = occurrenceId(seriesId, segmentId, nextOrdinal);
+    final liveTags = {
+      for (final r
+          in await database
+              .customSelect(
+                'SELECT id, name FROM tags WHERE deleted_at IS NULL',
+              )
+              .get())
+        r.read<String>('id'): r.read<String>('name'),
+    };
+    await _insertNewTask(
+      domain.Task(
+        // Deterministic, so two devices generating the same slot agree.
+        id: occurrence,
+        title: template.title,
+        description: template.description,
+        status: domain.TaskStatus.todo,
+        priority: domain.TaskPriority.values[template.priority],
+        due: _slotDue(schedule, slot),
+        estimateMinutes: template.estimateMinutes,
+        createdAt: _instant(now),
+        updatedAt: _instant(now),
+        tags: [
+          for (final tagId in template.tagIds)
+            if (liveTags[tagId] case final name?) domain.Tag(tagId, name),
+        ],
+        milestones: [
+          for (final (i, title) in template.milestones.indexed)
+            domain.Milestone(
+              id: _uuid.v5(occurrence, 'milestone:$i'),
+              title: title,
+            ),
+        ],
+        recurrence: domain.TaskRecurrence(
+          seriesId: seriesId,
+          segmentId: segmentId,
+          ordinal: nextOrdinal,
+          schedule: schedule,
+          originalSlot: schedule.slotText(slot),
+        ),
+      ),
+      now,
+    );
+  }
+
+  /// Inserts a task that does not exist yet, with its steps, tag membership
+  /// and, when [task] has one, its occurrence state, through journalled
+  /// commands.
+  Future<void> _insertNewTask(domain.Task task, int now) async {
+    final rec = task.recurrence;
+    final occurrence = rec == null
+        ? null
+        : occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal);
+    if (rec != null) {
+      await database.customStatement(
+        'INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json,skip_reason) VALUES (?,?,?,?,?,?)',
+        [
+          occurrence,
+          rec.segmentId,
+          rec.ordinal,
+          rec.originalSlot,
+          jsonEncode(rec.overrides),
+          rec.skipReason,
+        ],
+      );
+    }
+    await database.customStatement(
+      'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,occurrence_id,created_at,updated_at,completed_at) '
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [
+        task.id,
+        task.title,
+        task.description,
+        task.status.wire,
+        task.priority.index,
+        task.due.kind,
+        task.due.date?.toString(),
+        task.due.instant?.millisecondsSinceEpoch,
+        task.due.zone,
+        task.due.wallTime,
+        task.estimateMinutes,
+        occurrence,
+        task.createdAt.millisecondsSinceEpoch,
+        now,
+        task.completedAt?.millisecondsSinceEpoch,
+      ],
+    );
+    await _record(task.id, 'task.create', {
+      // Like saveTask, a create carries only fields that differ from empty.
+      for (final e in _fields(task).entries)
+        if (e.value != null) e.key: e.value,
+      'created_at': task.createdAt.millisecondsSinceEpoch,
+      'updated_at': now,
+      if (rec != null)
+        'occurrence': {
+          'series_id': rec.seriesId,
+          'segment_id': rec.segmentId,
+          'ordinal': rec.ordinal,
+          'original_slot': rec.originalSlot,
+        },
+    }, now);
+    for (final tag in task.tags) {
+      await database.customStatement(
+        'INSERT INTO task_tags(task_id,tag_id,removed) VALUES (?,?,0)',
+        [task.id, tag.id],
+      );
+      await _record('membership:${task.id}:${tag.id}', 'task.tag', {
+        'task_id': task.id,
+        'tag_id': tag.id,
+        'removed': false,
+      }, now);
+    }
+    for (final (i, step) in task.milestones.indexed) {
+      await database.customStatement(
+        'INSERT INTO milestones(id,task_id,title,position,completed_at) VALUES (?,?,?,?,?)',
+        [
+          step.id,
+          task.id,
+          step.title,
+          i,
+          step.completedAt?.millisecondsSinceEpoch,
+        ],
+      );
+      await _record(step.id!, 'milestone.create', {
+        'task_id': task.id,
+        'title': step.title,
+        'completed_at': step.completedAt?.millisecondsSinceEpoch,
+      }, now);
+    }
+    if (task.milestones.isNotEmpty) {
+      await _record(task.id, 'task.milestone_order', {
+        'ordered_ids': [for (final s in task.milestones) s.id],
+      }, now);
+    }
   }
 
   @override
@@ -399,7 +1021,36 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           },
           'updated_at': now,
         }, now);
+        if (task.status.isOpen != status.isOpen) {
+          await _statusChanged(id, open: status.isOpen, reason: null, now: now);
+        } else if (task.recurrence != null) {
+          // A skipped occurrence that is completed after all is not skipped.
+          await _setSkipReason(task.recurrence!, null);
+        }
       });
+
+  @override
+  Future<void> skipOccurrence(String id) => database.transaction(() async {
+    final task = (await _readWorkspace()).tasks
+        .where((t) => t.id == id)
+        .firstOrNull;
+    if (task == null) throw StateError('Task is no longer available.');
+    if (task.recurrence == null || !task.status.isOpen) {
+      throw StateError('Only an open repeating task can be skipped.');
+    }
+    final now = _now;
+    await database.customUpdate(
+      "UPDATE tasks SET status='cancelled', completed_at=NULL, updated_at=? WHERE id=?",
+      variables: [Variable(now), Variable(id)],
+      updates: {database.tasks},
+    );
+    await _record(id, 'task.status', {
+      'status_group': {'status': 'cancelled', 'completed_at': null},
+      'updated_at': now,
+      'skip_reason': 'skipped',
+    }, now);
+    await _statusChanged(id, open: false, reason: 'skipped', now: now);
+  });
 
   @override
   Future<domain.DeleteReceipt> deleteTasks(Iterable<String> ids) =>
@@ -641,6 +1292,99 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           t.id: domain.Tag(t.id, cleanTagName(t.name)),
     };
 
+    // Repeating series. One that is unknown here is created with its
+    // segments; one already here, ended here, or sharing a segment ID with
+    // something else is left exactly as it is.
+    final seriesRows = await _rowStates('recurrence_series');
+    final liveSeries = {for (final s in workspace.series) s.id: s};
+    final segmentOwners = {
+      for (final r
+          in await database
+              .customSelect('SELECT id, series_id FROM recurrence_segments')
+              .get())
+        r.read<String>('id'): r.read<String>('series_id'),
+    };
+    // Segment ID to series ID for segments an occurrence may attach to.
+    final usableSegments = <String, String>{
+      for (final s in workspace.series)
+        for (final g in s.segments) g.id: s.id,
+    };
+    final takenSlots = {
+      for (final r
+          in await database
+              .customSelect('SELECT segment_id, ordinal FROM occurrence_state')
+              .get())
+        '${r.read<String>('segment_id')}:${r.read<int>('ordinal')}',
+    };
+    var seriesAdded = 0, seriesSame = 0, seriesDifferent = 0, seriesDeleted = 0;
+    for (final source in backup.series) {
+      final template = domain.RecurrenceTemplate(
+        title: source.template.title.trim(),
+        description: source.template.description,
+        priority: source.template.priority,
+        estimateMinutes: source.template.estimateMinutes,
+        tagIds: {for (final id in source.template.tagIds) ?tagMap[id]}.toList()
+          ..sort(),
+        milestones: [for (final m in source.template.milestones) m.trim()],
+      );
+      Object? shape(
+        domain.RecurrenceTemplate t,
+        List<domain.RecurrenceSegment> g,
+      ) => {
+        'template': t.toJson(),
+        'segments': [
+          for (final x in g) [x.id, x.schedule.toJson(), x.cutoffOrdinal],
+        ],
+      };
+      if (seriesRows[source.id] == true) {
+        seriesDeleted++;
+      } else if (liveSeries[source.id] case final current?) {
+        jsonEncode(shape(current.template, current.segments)) ==
+                jsonEncode(shape(template, source.segments))
+            ? seriesSame++
+            : seriesDifferent++;
+      } else if (seriesRows.containsKey(source.id) ||
+          source.segments.any((g) => segmentOwners.containsKey(g.id))) {
+        seriesDifferent++;
+      } else {
+        seriesAdded++;
+        for (final g in source.segments) {
+          usableSegments[g.id] = source.id;
+          segmentOwners[g.id] = source.id;
+        }
+        if (apply) {
+          await database.customStatement(
+            'INSERT INTO recurrence_series(id,template_json) VALUES (?,?)',
+            [source.id, jsonEncode(template.toJson())],
+          );
+          for (final g in source.segments) {
+            await database.customStatement(
+              'INSERT INTO recurrence_segments(id,series_id,rule_json,engine_version,tzdata_version,cutoff_ordinal) VALUES (?,?,?,?,?,?)',
+              [
+                g.id,
+                source.id,
+                jsonEncode(g.schedule.toJson()),
+                g.engineVersion,
+                g.tzdataVersion,
+                g.cutoffOrdinal,
+              ],
+            );
+          }
+          await _record(source.id, 'series.create', {
+            'template': template.toJson(),
+            'segments': [
+              for (final g in source.segments)
+                {
+                  'segment_id': g.id,
+                  'schedule': g.schedule.toJson(),
+                  'cutoff_ordinal': g.cutoffOrdinal,
+                },
+            ],
+          }, now);
+        }
+      }
+    }
+
     // Tasks.
     final taskRows = await _rowStates('tasks');
     final stepRows = await _rowStates('milestones');
@@ -688,70 +1432,36 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         continue;
       }
       tasksAdded++;
-      if (!apply) continue;
       for (final s in task.milestones) {
         stepRows[s.id!] = false;
       }
-      await database.customStatement(
-        'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [
-          task.id,
-          task.title,
-          task.description,
-          task.status.wire,
-          task.priority.index,
-          task.due.kind,
-          task.due.date?.toString(),
-          task.due.instant?.millisecondsSinceEpoch,
-          task.due.zone,
-          task.due.wallTime,
-          task.estimateMinutes,
-          task.createdAt.millisecondsSinceEpoch,
-          now,
-          completed?.millisecondsSinceEpoch,
-        ],
+      // An occurrence keeps its place in a series only when that series is
+      // usable here and the slot is free; otherwise it arrives as a plain task.
+      final rec = source.recurrence;
+      final slotKey = rec == null ? null : '${rec.segmentId}:${rec.ordinal}';
+      final linked =
+          rec != null &&
+          usableSegments[rec.segmentId] == rec.seriesId &&
+          takenSlots.add(slotKey!);
+      if (!apply) continue;
+      await _insertNewTask(
+        domain.Task(
+          id: task.id,
+          title: task.title,
+          description: task.description,
+          status: task.status,
+          priority: task.priority,
+          due: task.due,
+          estimateMinutes: task.estimateMinutes,
+          createdAt: task.createdAt,
+          updatedAt: task.updatedAt,
+          completedAt: completed,
+          tags: task.tags,
+          milestones: task.milestones,
+          recurrence: linked ? rec : null,
+        ),
+        now,
       );
-      await _record(task.id, 'task.create', {
-        // Like saveTask, a create carries only fields that differ from empty.
-        for (final e in _fields(task).entries)
-          if (e.value != null) e.key: e.value,
-        'created_at': task.createdAt.millisecondsSinceEpoch,
-        'updated_at': now,
-      }, now);
-      for (final tagId in tagIds) {
-        await database.customStatement(
-          'INSERT INTO task_tags(task_id,tag_id,removed) VALUES (?,?,0)',
-          [task.id, tagId],
-        );
-        await _record('membership:${task.id}:$tagId', 'task.tag', {
-          'task_id': task.id,
-          'tag_id': tagId,
-          'removed': false,
-        }, now);
-      }
-      for (final (i, step) in task.milestones.indexed) {
-        await database.customStatement(
-          'INSERT INTO milestones(id,task_id,title,position,completed_at) VALUES (?,?,?,?,?)',
-          [
-            step.id,
-            task.id,
-            step.title,
-            i,
-            step.completedAt?.millisecondsSinceEpoch,
-          ],
-        );
-        await _record(step.id!, 'milestone.create', {
-          'task_id': task.id,
-          'title': step.title,
-          'completed_at': step.completedAt?.millisecondsSinceEpoch,
-        }, now);
-      }
-      if (task.milestones.isNotEmpty) {
-        await _record(task.id, 'task.milestone_order', {
-          'ordered_ids': [for (final s in task.milestones) s.id],
-        }, now);
-      }
     }
 
     // Saved views. Tag filters follow the tag mapping; a filter on a tag
@@ -815,6 +1525,12 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         same: viewsSame,
         different: viewsDifferent,
         deleted: viewsDeleted,
+      ),
+      series: ImportCount(
+        added: seriesAdded,
+        same: seriesSame,
+        different: seriesDifferent,
+        deleted: seriesDeleted,
       ),
     );
   }

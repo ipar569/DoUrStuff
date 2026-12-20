@@ -882,6 +882,10 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     },
     onOpen: () => edit(task),
     onDelete: () => remove([task.id]),
+    onSkip: () => run(
+      () => widget.repository.skipOccurrence(task.id),
+      success: 'Occurrence skipped. The next one was added.',
+    ),
   );
 }
 

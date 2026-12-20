@@ -44,6 +44,15 @@ class _TaskEditorState extends State<TaskEditor> {
   final steps = <_Step>[];
   bool busy = false, later = false;
   String kind = 'none';
+  // Repeat controls. 'custom' exposes the interval, unit and weekdays.
+  String repeat = 'none', repeatEnd = 'never';
+  RecurrenceFrequency repeatUnit = RecurrenceFrequency.weekly;
+  final repeatDays = <int>{};
+  late final TextEditingController repeatInterval, repeatUntil, repeatCount;
+  TaskRecurrence? get _recurrence => widget.task?.recurrence;
+
+  /// Only a new or plain task, or the newest occurrence, can change the rule.
+  bool get _canRepeat => _recurrence == null || _recurrence!.isHead;
   String? error;
   @override
   void initState() {
@@ -70,6 +79,22 @@ class _TaskEditorState extends State<TaskEditor> {
           TimePolicy.resolve(date.text, time.text, zone.text).instant !=
           draft.due.instant;
     }
+    final rule = draft.repeat;
+    repeatInterval = TextEditingController(text: '${rule?.interval ?? 1}');
+    repeatUntil = TextEditingController(text: rule?.until?.toString() ?? '');
+    repeatCount = TextEditingController(text: rule?.count?.toString() ?? '');
+    if (rule != null) {
+      repeatUnit = rule.frequency;
+      repeatDays.addAll(rule.weekdays);
+      repeat = rule.interval == 1 && rule.weekdays.isEmpty
+          ? rule.frequency.name
+          : 'custom';
+      repeatEnd = rule.until != null
+          ? 'until'
+          : rule.count != null
+          ? 'count'
+          : 'never';
+    }
     steps.addAll(draft.milestones.map(_Step.new));
     workspace = widget.repository.watchWorkspace();
   }
@@ -83,6 +108,9 @@ class _TaskEditorState extends State<TaskEditor> {
       date,
       time,
       zone,
+      repeatInterval,
+      repeatUntil,
+      repeatCount,
       ...steps.map((s) => s.title),
     ]) {
       c.dispose();
@@ -101,6 +129,68 @@ class _TaskEditorState extends State<TaskEditor> {
     ),
     _ => const Due.none(),
   };
+  RecurrenceRule? _rule() {
+    if (!_canRepeat) return _recurrence!.rule;
+    if (repeat == 'none') return null;
+    final custom = repeat == 'custom';
+    final frequency = custom
+        ? repeatUnit
+        : RecurrenceFrequency.values.byName(repeat);
+    int number(TextEditingController c, String what) {
+      final text = c.text.trim();
+      if (!RegExp(r'^\d{1,6}$').hasMatch(text)) {
+        throw FormatException('$what must be a whole number.');
+      }
+      return int.parse(text);
+    }
+
+    return RecurrenceRule(
+      frequency: frequency,
+      interval: custom ? number(repeatInterval, 'Repeat interval') : 1,
+      weekdays: custom && frequency == RecurrenceFrequency.weekly
+          ? repeatDays
+          : const {},
+      until: repeatEnd == 'until'
+          ? CivilDate.parse(repeatUntil.text.trim())
+          : null,
+      count: repeatEnd == 'count' ? number(repeatCount, 'Repeat count') : null,
+    );
+  }
+
+  /// Whether anything other than status differs from the opened task.
+  bool _contentChanged(Task task) {
+    Object? shape(TaskDraft d) => [
+      d.title.trim(),
+      d.description,
+      d.priority.index,
+      d.estimateMinutes,
+      d.due.toJson().toString(),
+      d.tagIds.toSet().toList()..sort(),
+      [for (final m in d.milestones) m.title.trim()],
+    ];
+    return shape(TaskDraft.from(task)).toString() != shape(draft).toString();
+  }
+
+  /// Asks which occurrences an edit of a repeating task applies to.
+  Future<RecurrenceScope?> _askScope() => showDialog<RecurrenceScope>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Apply changes to'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () =>
+              Navigator.pop(context, RecurrenceScope.thisOccurrence),
+          child: const Text('This occurrence'),
+        ),
+        SimpleDialogOption(
+          onPressed: () =>
+              Navigator.pop(context, RecurrenceScope.thisAndFuture),
+          child: const Text('This and future occurrences'),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _save() async {
     if (busy) return;
     setState(() {
@@ -131,8 +221,21 @@ class _TaskEditorState extends State<TaskEditor> {
             ),
           )
           .toList();
+      draft.repeat = _rule();
       draft.validate();
-      await widget.repository.saveTask(draft, base: widget.task);
+      var scope = RecurrenceScope.thisOccurrence;
+      final rec = _recurrence;
+      if (rec != null && rec.isHead) {
+        if (draft.repeat?.toJson().toString() != rec.rule.toJson().toString()) {
+          // A rule change is by nature about the future.
+          scope = RecurrenceScope.thisAndFuture;
+        } else if (_contentChanged(widget.task!)) {
+          final chosen = await _askScope();
+          if (chosen == null) return;
+          scope = chosen;
+        }
+      }
+      await widget.repository.saveTask(draft, base: widget.task, scope: scope);
       if (mounted) Navigator.pop(context, true);
     } on ArgumentError catch (e) {
       if (mounted) setState(() => error = e.message.toString());
@@ -259,6 +362,7 @@ class _TaskEditorState extends State<TaskEditor> {
                       ],
                     ),
                     const SizedBox(height: 16),
+                    ..._repeatControls(),
                     if (kind == 'timed') ...[
                       _field(time, 'Time (24-hour)', hint: 'HH:mm'),
                       RawAutocomplete<String>(
@@ -469,6 +573,115 @@ class _TaskEditorState extends State<TaskEditor> {
     ),
   );
   final _zoneFocus = FocusNode();
+
+  List<Widget> _repeatControls() {
+    if (!_canRepeat) {
+      return [
+        Text(
+          'Repeats ${_recurrence!.rule.label}. This is an earlier occurrence, '
+          'so changes here apply to it alone.',
+        ),
+        const SizedBox(height: 16),
+      ];
+    }
+    if (kind == 'none' && repeat == 'none') return const [];
+    const days = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+    final custom = repeat == 'custom';
+    return [
+      DropdownButtonFormField<String>(
+        initialValue: repeat,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Repeat',
+          helperText:
+              'Follows the schedule, not the day you complete it. '
+              'Finishing or skipping one adds the next.',
+          helperMaxLines: 4,
+        ),
+        items: const [
+          DropdownMenuItem(value: 'none', child: Text('Does not repeat')),
+          DropdownMenuItem(value: 'daily', child: Text('Daily')),
+          DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+          DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+          DropdownMenuItem(value: 'custom', child: Text('Custom…')),
+        ],
+        onChanged: (v) => setState(() => repeat = v!),
+      ),
+      const SizedBox(height: 16),
+      if (custom) ...[
+        _field(repeatInterval, 'Repeat every (number)'),
+        DropdownButtonFormField<RecurrenceFrequency>(
+          initialValue: repeatUnit,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Repeat unit'),
+          items: const [
+            DropdownMenuItem(
+              value: RecurrenceFrequency.daily,
+              child: Text('Days'),
+            ),
+            DropdownMenuItem(
+              value: RecurrenceFrequency.weekly,
+              child: Text('Weeks'),
+            ),
+            DropdownMenuItem(
+              value: RecurrenceFrequency.monthly,
+              child: Text('Months'),
+            ),
+          ],
+          onChanged: (v) => setState(() => repeatUnit = v!),
+        ),
+        const SizedBox(height: 16),
+        if (repeatUnit == RecurrenceFrequency.weekly) ...[
+          const Text('On these days (none selected: the due date\'s weekday)'),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (var d = 1; d <= 7; d++)
+                FilterChip(
+                  label: Text(days[d - 1].substring(0, 3)),
+                  tooltip: days[d - 1],
+                  selected: repeatDays.contains(d),
+                  onSelected: (v) => setState(
+                    () => v ? repeatDays.add(d) : repeatDays.remove(d),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+      ],
+      if (repeat != 'none') ...[
+        DropdownButtonFormField<String>(
+          initialValue: repeatEnd,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Repeat ends'),
+          items: const [
+            DropdownMenuItem(value: 'never', child: Text('Never')),
+            DropdownMenuItem(value: 'until', child: Text('On a date')),
+            DropdownMenuItem(
+              value: 'count',
+              child: Text('After a number of times'),
+            ),
+          ],
+          onChanged: (v) => setState(() => repeatEnd = v!),
+        ),
+        const SizedBox(height: 16),
+        if (repeatEnd == 'until')
+          _field(repeatUntil, 'Last date', hint: 'YYYY-MM-DD'),
+        if (repeatEnd == 'count')
+          _field(repeatCount, 'Number of times (skipped ones count)'),
+      ],
+    ];
+  }
+
   Widget _step(int i) {
     final step = steps[i];
     return Padding(

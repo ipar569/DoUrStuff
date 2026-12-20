@@ -5,6 +5,10 @@ import '../domain/task.dart';
 
 /// Offline IANA resolver. Device display uses Dart local time; entry zone is explicit.
 final class TimePolicy {
+  /// Identifies the bundled zone rules; stored with recurrence segments.
+  /// Keep equal to the pinned `timezone` package version (checked by a test).
+  static const tzdataVersion = 'timezone-0.11.1';
+
   static bool _ready = false;
   static void initialize() {
     if (!_ready) {

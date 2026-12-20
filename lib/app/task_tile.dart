@@ -51,6 +51,7 @@ class TaskTile extends StatelessWidget {
     required this.onChecked,
     required this.onOpen,
     required this.onDelete,
+    this.onSkip,
   });
 
   final Task task;
@@ -58,6 +59,9 @@ class TaskTile extends StatelessWidget {
   final bool selecting, selected, busy;
   final ValueChanged<bool> onChecked;
   final VoidCallback onOpen, onDelete;
+
+  /// Offered for an open occurrence of a repeating task.
+  final VoidCallback? onSkip;
 
   @override
   Widget build(BuildContext context) {
@@ -160,6 +164,12 @@ class TaskTile extends StatelessWidget {
                                 filled: overdue,
                               ),
                             ),
+                          if (task.recurrence != null)
+                            _Meta(
+                              icon: Icons.repeat,
+                              label: 'Repeats ${task.recurrence!.rule.label}',
+                              color: tokens.muted,
+                            ),
                           if (task.priority != TaskPriority.none)
                             _Meta(
                               icon: Icons.flag_outlined,
@@ -203,10 +213,21 @@ class TaskTile extends StatelessWidget {
               onSelected: (v) {
                 if (v == 'edit') onOpen();
                 if (v == 'delete') onDelete();
+                if (v == 'skip') onSkip?.call();
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('Edit task')),
-                PopupMenuItem(value: 'delete', child: Text('Delete task')),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'edit', child: Text('Edit task')),
+                if (onSkip != null &&
+                    task.recurrence != null &&
+                    task.status.isOpen)
+                  const PopupMenuItem(
+                    value: 'skip',
+                    child: Text('Skip this occurrence'),
+                  ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Delete task'),
+                ),
               ],
             ),
           ],

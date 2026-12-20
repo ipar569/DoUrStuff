@@ -16,12 +16,14 @@ goes in [re-plan verification](verification/replan.md).
 | --- | --- |
 | D1 design refresh | Done (PR 40). Open: tests for navigation counts and the header summary |
 | L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks |
-| L2 recurrence, L3 reminders, L4 calendar, L5 faster capture | Not started |
+| L2 recurrence | Done locally (this PR): daily/weekly/monthly/custom rules, complete-and-advance, skip, edit this or this-and-future, backup format v2. See [recurrence v1](architecture/recurrence-v1.md). Open: look-ahead list of future occurrences, delete-series choice, undo for skip, installed-device checks; sync of recurrence is S4 |
+| L3 reminders, L4 calendar, L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
 | S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** L2 recurrence.
+**Next:** S1 (finish Phase 3.2, draft PR 38), then L3 reminders. Small open
+items: D1 widget tests and the L1 restore tests and large-restore measurement.
 
 ## Phase 1: foundation
 
