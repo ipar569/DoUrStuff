@@ -49,8 +49,8 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 ## Phase 3: accounts and tested two-device sync
 
 **Now:** milestone 3.2 account storage and identity. Next actions: live Android
-browser exchange on a secure physical device, the Android Keystore profile probe
-and the dormant profile lifecycle (draft PR 38). See the
+browser exchange, replay and sign-out (emulator for local work; physical device
+stays a separate gate) and the dormant profile lifecycle (draft PR 38). See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
 [delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
@@ -113,6 +113,8 @@ PR #2 delivery review adds safe native integer bounds, a separate recovery-reply
 depth budget and local HTTP proxy/redirect isolation with regression checks.
 The full Flutter suite now passes 102 tests; see the latest verification handoff
 and PR timeline for backend reruns, independent review and CI/merge status.
+The [prompt index](prompts/README.md) includes copy-and-paste launch messages for
+new sessions; each phase prompt requires a durable verification handoff to resume.
 
 18 October continues 3.1 with forward migration 004: all-or-nothing core task
 creation, immutable retries/collisions and atomic status/completion. Durable

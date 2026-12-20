@@ -3,7 +3,7 @@
 Newest first. Only the top **Current handoff** describes the present state;
 each later section is retained evidence as of its date. When adding a handoff,
 prepend it, rename the previous one to **Handoff** and update links to it.
-Evidence from 9–26 October 2026, including the original acceptance ledger,
+Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
 ## Current handoff — Phase 3.2 browser checks, 20 December 2026

@@ -87,8 +87,9 @@ proves installed Windows notification behavior.
 
 Update README, backlog, architecture if implementation requires a justified ADR,
 and docs/verification/phase-4.md with exact commands/results, observed platform
-limits and next steps. Run full quality checks and available builds. Do not push,
-deploy, tag or publish without separate authorization. Finish with a concise
+limits and next steps. Run full quality checks and available builds. Task branches, PRs
+and merges follow AGENTS.md; do not deploy, tag or publish without separate
+authorization. Finish with a concise
 delivery/verification/limitations report.
 
 Keep a dated "Next-session handoff" in docs/verification/phase-4.md with current

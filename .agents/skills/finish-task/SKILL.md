@@ -19,8 +19,8 @@ leave that action pending separate authorization without disabling protections.
 - Establish the task's scope from the request and initial Git status. Preserve
   unrelated edits and deletions. A completed, usable milestone can be delivered
   while later project milestones remain open; describe that boundary accurately.
-- Create a descriptive `<agent>/<task>` branch (`codex/` or `claude/`) before committing, preferably when
-  implementation starts. Reuse the branch/PR when continuing the same task;
+- Create a descriptive `<agent>/<task>` branch (`codex/` or `claude/`) before
+  committing, preferably when implementation starts. Reuse the branch/PR when continuing the same task;
   start a new branch from current `origin/main` for a distinct task. Fetch first.
 - If the checkout contains unrelated work, use an isolated worktree and transfer
   only this task's changes. Never reset, clean, discard, blindly stash, force-push
