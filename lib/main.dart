@@ -5,6 +5,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'app/app.dart';
+import 'data/backup_files.dart';
 import 'data/local/database.dart';
 import 'data/local/task_repository.dart';
 
@@ -21,7 +22,12 @@ Future<void> main() async {
       File(path.join(profileDirectory.path, 'tasks.sqlite')),
     );
     await database.initializeProfile('guest');
-    runApp(DoUrStuffApp(repository: LocalTaskRepository(database)));
+    runApp(
+      DoUrStuffApp(
+        repository: LocalTaskRepository(database),
+        backupWriter: writeBackupFile,
+      ),
+    );
   } catch (_) {
     await database?.close();
     runApp(const StorageFailureApp());
