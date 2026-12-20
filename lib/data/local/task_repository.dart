@@ -572,6 +572,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
             rec,
             newSchedule!,
             now,
+            // Still skipped only while it stays cancelled.
+            skipReason: next.status == domain.TaskStatus.cancelled
+                ? rec.skipReason
+                : null,
             // A one-off moved date stays recorded when only the rule changed.
             overrides: {
               if (!dueChanged &&
@@ -767,6 +771,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     domain.RecurrenceSchedule schedule,
     int now, {
     Map<String, Object?> overrides = const {},
+    String? skipReason,
   }) async {
     final segmentId = _uuid.v4();
     final occurrence = occurrenceId(rec.seriesId, segmentId, 0);
@@ -782,7 +787,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     await _insertSegment(rec.seriesId, segmentId, schedule);
     await database.customStatement(
       'INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json,skip_reason) VALUES (?,?,0,?,?,?)',
-      [occurrence, segmentId, slot, jsonEncode(overrides), rec.skipReason],
+      [occurrence, segmentId, slot, jsonEncode(overrides), skipReason],
     );
     await database.customStatement(
       'UPDATE tasks SET occurrence_id=? WHERE id=?',

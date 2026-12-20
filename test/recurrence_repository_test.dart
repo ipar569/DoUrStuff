@@ -639,6 +639,20 @@ void main() {
     );
     expect(extended.recurrence!.skipReason, 'skipped');
     expect((await tasks()).where((t) => t.status.isOpen), hasLength(1));
+
+    // Completing it in the same save that changes the rule clears the reason.
+    final other = await repeating(daily(count: 1));
+    await repo.skipOccurrence(other.id);
+    final again = await one(other.id);
+    final completed = await repo.saveTask(
+      TaskDraft.from(again)
+        ..repeat = daily(count: 3)
+        ..status = TaskStatus.completed,
+      base: again,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    expect(completed.status, TaskStatus.completed);
+    expect(completed.recurrence!.skipReason, isNull);
   });
 
   test('a rule-only change ignores a one-off moved due date', () async {
