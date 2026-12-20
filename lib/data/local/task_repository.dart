@@ -367,25 +367,37 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           // Slots already used keep counting toward an unchanged total.
           effective = rule.withCount(rule.count! - rec.ordinal);
         }
+        final monthly =
+            effective.frequency == domain.RecurrenceFrequency.monthly;
         if (rescheduling && !dueChanged) {
           // Only the rule changed: continue from this occurrence's own slot
           // and keep the monthly anchor, even if its due date was moved or
           // clamped (31 Jan → 28 Feb must return to the 31st).
-          if (effective.frequency == domain.RecurrenceFrequency.monthly &&
-              effective.monthDay == null &&
-              rec.rule.frequency == domain.RecurrenceFrequency.monthly) {
+          final start = domain.CivilDate.parse(
+            rec.originalSlot.substring(0, 10),
+          );
+          if (monthly) {
+            final anchor =
+                rec.rule.frequency == domain.RecurrenceFrequency.monthly
+                ? rec.rule.monthDay ?? rec.schedule.start.day
+                : null;
+            // Named only when it differs from the start's own day.
             effective = effective.withMonthDay(
-              rec.rule.monthDay ?? rec.schedule.start.day,
+              anchor != null && anchor > start.day ? anchor : null,
             );
           }
           newSchedule = domain.RecurrenceSchedule(
             rule: effective,
-            start: domain.CivilDate.parse(rec.originalSlot.substring(0, 10)),
+            start: start,
             time: rec.schedule.time,
             zone: rec.schedule.zone,
           );
         } else {
-          newSchedule = _scheduleFor(effective, due);
+          // A new or moved due value is the new start and the new anchor.
+          newSchedule = _scheduleFor(
+            monthly ? effective.withMonthDay(null) : effective,
+            due,
+          );
         }
         final first = newSchedule.slot(0);
         if (first == null) {
@@ -393,7 +405,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
             'This repeat rule has no occurrences. Check when it ends.',
           );
         }
-        if ((starting || dueChanged) && '$first' != '${newSchedule.start}') {
+        // An occurrence is always on a slot of its own segment: if the start
+        // is not one (weekly on other days), it moves to the first slot.
+        if ('$first' != '${newSchedule.start}') {
           due = _slotDue(newSchedule, first);
         }
       }
@@ -553,7 +567,20 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         }, now);
       } else if (rec != null && future) {
         if (rescheduling) {
-          await _cutSegment(id, rec, newSchedule!, now);
+          await _cutSegment(
+            id,
+            rec,
+            newSchedule!,
+            now,
+            // A one-off moved date stays recorded when only the rule changed.
+            overrides: {
+              if (!dueChanged &&
+                  jsonEncode(due.toJson()) ==
+                      jsonEncode(current!.due.toJson()) &&
+                  rec.overrides.containsKey('due'))
+                'due': rec.overrides['due'],
+            },
+          );
         } else if (rec.overrides.isNotEmpty) {
           // The occurrence now equals the template again.
           final occurrence = occurrenceId(
@@ -631,7 +658,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           id,
           open: false,
           reason: next.status == domain.TaskStatus.cancelled
-              ? 'cancelled'
+              ? rec?.skipReason ?? 'cancelled'
               : null,
           now: now,
         );
@@ -738,8 +765,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     String id,
     domain.TaskRecurrence rec,
     domain.RecurrenceSchedule schedule,
-    int now,
-  ) async {
+    int now, {
+    Map<String, Object?> overrides = const {},
+  }) async {
     final segmentId = _uuid.v4();
     final occurrence = occurrenceId(rec.seriesId, segmentId, 0);
     final slot = schedule.slotText(schedule.slot(0)!);
@@ -753,8 +781,8 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     );
     await _insertSegment(rec.seriesId, segmentId, schedule);
     await database.customStatement(
-      "INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json) VALUES (?,?,0,?,'{}')",
-      [occurrence, segmentId, slot],
+      'INSERT INTO occurrence_state(id,segment_id,ordinal,original_slot,overrides_json,skip_reason) VALUES (?,?,0,?,?,?)',
+      [occurrence, segmentId, slot, jsonEncode(overrides), rec.skipReason],
     );
     await database.customStatement(
       'UPDATE tasks SET occurrence_id=? WHERE id=?',

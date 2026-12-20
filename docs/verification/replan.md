@@ -28,7 +28,7 @@ stays 3), no dependency change, guest profile only. Behaviour and limits:
 | `dart run build_runner build` then `git diff -- lib/data/local/database.g.dart drift_schemas` | No change |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 329 passed (269 before) at the reviewed fix commit. New: 21 rule tests on pinned fixtures in `test/fixtures/recurrence-v1.json` (month-end clamping with retained anchor, leap years, week anchoring, count and end date, Auckland spring-forward gap and fall-back repeat, New York wall time); 25 real-SQLite command tests (identity, advance once, reopen/withdraw/restore, skip and count, overrides, template edit, segment cut with remaining count, end series, stale-editor rejection, rollback of a failed advance, journal/history/sequence in step after every test); 7 backup tests (v2 round trip, restore then advance equals the source, kept local series, v1 file, 27 rejected edits); 6 widget tests (row at 200% text, custom rule, invalid rule keeps the draft, scope question, earlier occurrence, skip from the home row) |
+| `flutter test --no-pub` | 332 passed (269 before) at the final commit. New: 21 rule tests on pinned fixtures in `test/fixtures/recurrence-v1.json` (month-end clamping with retained anchor, leap years, week anchoring, count and end date, Auckland spring-forward gap and fall-back repeat, New York wall time); 28 real-SQLite command tests (identity, advance once, reopen/withdraw/restore, skip and count, overrides, template edit, segment cut with remaining count, end series, stale-editor rejection, rollback of a failed advance, journal/history/sequence in step after every test); 7 backup tests (v2 round trip, restore then advance equals the source, kept local series, v1 file, 27 rejected edits); 6 widget tests (row at 200% text, custom rule, invalid rule keeps the draft, scope question, earlier occurrence, skip from the home row) |
 | `flutter build windows --release --no-pub` | Built `dourstuff.exe` |
 | `flutter build apk --debug --no-pub` | **Not built locally**: this machine's Java 11.0.15 is rejected by Gradle 9.3.1. Left to PR CI |
 | `flutter test --no-pub tool/render_preview.dart` | 3 renders regenerated with a weekly task (`docs/screenshots/phase-2-*.png`) |
@@ -41,7 +41,11 @@ original slot and monthly anchor (new optional `month_day`); an occupied
 deterministic ID stops generation instead of failing completion; cleared
 overrides are journalled and an unchanged save writes no empty edit; a closed
 task that starts or extends a series gets its next occurrence; a next
-occurrence with a ticked step is not withdrawn. Known and left open: a restore
+occurrence with a ticked step is not withdrawn. A second review of `006aa04` confirmed those and found that the
+retained anchor could override a later date move; fixed (a moved due value
+replaces the anchor, a rule-only change to other weekdays moves to the first
+new slot, a cut keeps a one-off due override and the skip reason), with
+three more tests. Known and left open: a restore
 can add a series whose only occurrence already exists here as a plain task,
 leaving a series that never generates.
 

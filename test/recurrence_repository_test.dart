@@ -538,6 +538,109 @@ void main() {
     },
   );
 
+  test(
+    'after a rule edit the series can still be moved to another day',
+    () async {
+      final first = await repeating(
+        RecurrenceRule(frequency: RecurrenceFrequency.monthly),
+        due: Due.date(CivilDate(2027, 1, 15)),
+      );
+      final counted = await repo.saveTask(
+        TaskDraft.from(first)
+          ..repeat = RecurrenceRule(
+            frequency: RecurrenceFrequency.monthly,
+            count: 6,
+          ),
+        base: first,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(counted.recurrence!.rule.monthDay, isNull);
+      final moved = await repo.saveTask(
+        TaskDraft.from(counted)..due = Due.date(CivilDate(2027, 1, 20)),
+        base: counted,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(moved.due.date.toString(), '2027-01-20');
+      await repo.setCompleted(moved.id, completed: true);
+      var head = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
+      expect(head.due.date.toString(), '2027-02-20');
+
+      // The same with a retained 31st anchor: moving the date replaces it.
+      final end = await repeating(
+        RecurrenceRule(frequency: RecurrenceFrequency.monthly),
+        due: Due.date(CivilDate(2027, 1, 31)),
+      );
+      await repo.setCompleted(end.id, completed: true);
+      head = (await tasks()).singleWhere(
+        (t) =>
+            t.recurrence!.isHead &&
+            t.recurrence!.seriesId == end.recurrence!.seriesId,
+      );
+      final anchored = await repo.saveTask(
+        TaskDraft.from(head)
+          ..repeat = RecurrenceRule(
+            frequency: RecurrenceFrequency.monthly,
+            interval: 2,
+          ),
+        base: head,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(anchored.recurrence!.rule.monthDay, 31);
+      final march = await repo.saveTask(
+        TaskDraft.from(anchored)
+          ..due = Due.date(CivilDate(2027, 3, 15))
+          ..repeat = RecurrenceRule(
+            frequency: RecurrenceFrequency.monthly,
+            interval: 2,
+            monthDay: 31,
+            until: CivilDate(2027, 3, 20),
+          ),
+        base: anchored,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(march.due.date.toString(), '2027-03-15');
+      expect(march.recurrence!.rule.monthDay, isNull);
+    },
+  );
+
+  test(
+    'a rule-only change to other weekdays moves to the first new slot',
+    () async {
+      // Monday 4 January 2027, changed to Wednesday and Friday.
+      final first = await repeating(
+        RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+        due: Due.date(CivilDate(2027, 1, 4)),
+      );
+      final edited = await repo.saveTask(
+        TaskDraft.from(first)
+          ..repeat = RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+            weekdays: {3, 5},
+          ),
+        base: first,
+        scope: RecurrenceScope.thisAndFuture,
+      );
+      expect(edited.due.date.toString(), '2027-01-06');
+      expect(edited.recurrence!.originalSlot, '2027-01-06');
+      await repo.setCompleted(edited.id, completed: true);
+      final next = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
+      expect(next.due.date.toString(), '2027-01-08');
+    },
+  );
+
+  test('extending a skipped occurrence keeps it skipped', () async {
+    final only = await repeating(daily(count: 1));
+    await repo.skipOccurrence(only.id);
+    final skipped = await one(only.id);
+    final extended = await repo.saveTask(
+      TaskDraft.from(skipped)..repeat = daily(count: 3),
+      base: skipped,
+      scope: RecurrenceScope.thisAndFuture,
+    );
+    expect(extended.recurrence!.skipReason, 'skipped');
+    expect((await tasks()).where((t) => t.status.isOpen), hasLength(1));
+  });
+
   test('a rule-only change ignores a one-off moved due date', () async {
     // Weekly on the start weekday: Monday 4 January 2027.
     final first = await repeating(
@@ -560,6 +663,7 @@ void main() {
     // This occurrence keeps its moved date; the series stays on Mondays.
     expect(edited.due.date.toString(), '2027-01-06');
     expect(edited.recurrence!.originalSlot, '2027-01-04');
+    expect(edited.recurrence!.overrides.keys, ['due']);
     await repo.setCompleted(edited.id, completed: true);
     final next = (await tasks()).singleWhere((t) => t.recurrence!.isHead);
     expect(next.due.date.toString(), '2027-01-11');
