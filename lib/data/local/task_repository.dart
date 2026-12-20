@@ -713,7 +713,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         ],
       );
       await _record(task.id, 'task.create', {
-        ..._fields(task),
+        // Like saveTask, a create carries only fields that differ from empty.
+        for (final e in _fields(task).entries)
+          if (e.value != null) e.key: e.value,
         'created_at': task.createdAt.millisecondsSinceEpoch,
         'updated_at': now,
       }, now);

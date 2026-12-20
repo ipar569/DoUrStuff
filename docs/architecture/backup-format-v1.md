@@ -37,8 +37,7 @@ state. The file is plaintext; the app says so before exporting.
 ## Validation
 
 Decoding changes nothing. It rejects files over 64 million characters, unknown
-or missing keys, wrong types, unknown enum values, IDs outside
-`[A-Za-z0-9_-]{1,64}`, duplicate IDs, non-UTC timestamps, due values that fail
+or missing keys, wrong types, unknown enum values, entity IDs that are not lowercase UUIDs, duplicate IDs, non-UTC timestamps, due values that fail
 the offline time rules, task tag references or a default view that do not resolve, count
 mismatches and checksum mismatches. Title, description, estimate and step
 limits are the editor's limits. Error messages never include task content.

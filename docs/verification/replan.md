@@ -18,7 +18,7 @@ Flutter plugin) for choosing a file; the Windows plugin registrant changed.
 
 | Check | Result |
 | --- | --- |
-| `flutter pub get --enforce-lockfile` | Passed after the lockfile update |
+| `flutter pub get --enforce-lockfile` | Passed at the root after the lockfile update. The first push failed the CI quality job because `development/callback_receiver/pubspec.lock` (which depends on the app by path) had not been regenerated; it was regenerated and `flutter pub get --enforce-lockfile` and `flutter analyze --no-pub` then passed there |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 269 passed; new restore tests cover empty-workspace restore with original IDs and journal rows, idempotent repeat, kept edits/deletions, tag mapping by name, rollback on injected failure, and the dialog flow |
@@ -26,7 +26,9 @@ Flutter plugin) for choosing a file; the Windows plugin registrant changed.
 
 Not verified: the native file picker on Windows or Android (tests inject the
 reader), any installed device, large backups, and the Android debug build
-locally (left to PR CI).
+locally (left to PR CI). A large restore writes several journal rows per
+task in one transaction with no progress display and no index on
+`outbox.entity_id`; its speed is unmeasured.
 
 ## L1 backup export — 20 December 2026
 

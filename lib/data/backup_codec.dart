@@ -88,7 +88,12 @@ abstract final class BackupCodec {
   /// Larger files are rejected before parsing.
   static const maxCharacters = 64 * 1024 * 1024;
 
-  static final _id = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+  /// Entity IDs use the lowercase UUID shape the app generates and the
+  /// account protocol requires, so a restore cannot introduce other shapes.
+  static final _id = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  );
+  static final _exportId = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   static String encode(
     Workspace workspace, {
@@ -293,7 +298,7 @@ abstract final class BackupCodec {
       throw const FormatException();
     }
     return BackupDocument(
-      exportId: _newId(top['export_id'], const []),
+      exportId: _exportIdOf(top['export_id']),
       exportedAt: _time(top['exported_at'])!,
       tags: tags.values.toList(),
       tasks: tasks.values.toList(),
@@ -318,6 +323,12 @@ abstract final class BackupCodec {
     final id = value as String;
     if (!_id.hasMatch(id) || seen.contains(id)) throw const FormatException();
     if (remember) (seen as Set<String>).add(id);
+    return id;
+  }
+
+  static String _exportIdOf(Object? value) {
+    final id = value as String;
+    if (!_exportId.hasMatch(id)) throw const FormatException();
     return id;
   }
 

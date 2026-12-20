@@ -166,6 +166,8 @@ void main() {
       (r) => r['data']['tasks'][0]['id'] = '../escape',
       (r) => r['data']['tasks'][0]['estimate_minutes'] = 0,
       (r) => r['data']['views'][0]['query']['tags'] = ['bad id!'],
+      (r) => r['data']['tasks'][0]['id'] = 'task-1',
+      (r) => r['export_id'] = 'bad id!',
       (r) => r['data']['views'][0]['query']['version'] = 2,
       (r) => r['data']['default_view_id'] = 'missing',
       (r) => r['data']['tags'][0]['name'] = '',
@@ -359,7 +361,8 @@ void main() {
       expect(strip(sum(restored)), strip(sum(source)));
       // Every write is journalled with history, like an ordinary command.
       final operations = await rows(otherDb, 'outbox');
-      expect(operations, greaterThanOrEqualTo(5));
+      // 2 tags, 2 tasks, 2 memberships, 2 steps, 1 step order, 1 view.
+      expect(operations, 10);
       expect(await rows(otherDb, 'history'), operations);
 
       // Restoring the same backup again changes nothing.
@@ -427,6 +430,114 @@ void main() {
       }
     });
 
+    test(
+      'preview writes nothing; collisions and views are classified',
+      () async {
+        final doc = BackupCodec.decode(await seededBackup());
+        Future<String> snapshot() async => [
+          for (final table in [
+            'tasks',
+            'tags',
+            'task_tags',
+            'milestones',
+            'saved_views',
+            'shared_preferences',
+            'outbox',
+            'history',
+            'tombstones',
+          ])
+            '$table=${await rows(db, table)}',
+        ].join(',');
+
+        // Change and delete saved views on the source device itself.
+        final view = (await repo.watchWorkspace().first).views.single;
+        await repo.saveView('Renamed', view.query, id: view.id);
+        final populated = await snapshot();
+        final changed = await repo.previewBackup(doc);
+        expect(changed.views.different, 1);
+        expect(await snapshot(), populated);
+        await repo.deleteView(view.id);
+        expect((await repo.importBackup(doc)).views.deleted, 1);
+        expect((await repo.watchWorkspace().first).views, isEmpty);
+
+        // A step ID already used by another task blocks only that task.
+        final (otherDb, other) = await fresh();
+        final stepId = doc.tasks
+            .firstWhere((t) => t.milestones.isNotEmpty)
+            .milestones
+            .first
+            .id;
+        final local = await other.saveTask(
+          TaskDraft(
+            title: 'Local',
+            milestones: const [Milestone(title: 'S')],
+          ),
+        );
+        await otherDb.customStatement('UPDATE milestones SET id=? WHERE id=?', [
+          stepId,
+          local.milestones.single.id,
+        ]);
+        final plan = await other.importBackup(doc);
+        expect(plan.tasks.added, 1);
+        expect(plan.tasks.different, 1);
+        final titles = (await other.watchWorkspace().first).tasks.map(
+          (t) => t.title,
+        );
+        expect(titles, containsAll(['Local', 'Call the dentist']));
+        expect(titles, isNot(contains('Plan meals')));
+      },
+    );
+
+    test('completed steps and journal payloads survive a restore', () async {
+      final task = await repo.saveTask(
+        TaskDraft(
+          title: 'With step',
+          milestones: const [Milestone(title: 'S')],
+        ),
+      );
+      await repo.saveTask(
+        TaskDraft.from(task)
+          ..milestones = [
+            Milestone(
+              id: task.milestones.single.id,
+              title: 'S',
+              completedAt: DateTime.utc(2026),
+            ),
+          ],
+        base: task,
+      );
+      final source = (await repo.watchWorkspace().first).tasks.single;
+      final doc = BackupCodec.decode(
+        BackupCodec.encode(
+          await repo.watchWorkspace().first,
+          exportId: 'e',
+          exportedAt: DateTime.utc(2026),
+        ),
+      );
+      final (otherDb, other) = await fresh();
+      await other.importBackup(doc);
+      final restored = (await other.watchWorkspace().first).tasks.single;
+      expect(
+        restored.milestones.single.completedAt!.isAtSameMomentAs(
+          source.milestones.single.completedAt!,
+        ),
+        isTrue,
+      );
+      expect(restored.createdAt.isAtSameMomentAs(source.createdAt), isTrue);
+      final commands = [
+        for (final r
+            in await otherDb
+                .customSelect('SELECT kind FROM history ORDER BY rowid')
+                .get())
+          r.read<String>('kind'),
+      ];
+      expect(commands, [
+        'task.create',
+        'milestone.create',
+        'task.milestone_order',
+      ]);
+    });
+
     testWidgets('dialog previews pasted text, restores and rejects bad text', (
       t,
     ) async {
@@ -434,11 +545,12 @@ void main() {
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
+      const taskId = '11111111-2222-4333-8444-555555555555';
       final json = BackupCodec.encode(
         Workspace(
           [
             Task(
-              id: 'task-1',
+              id: taskId,
               title: 'From backup',
               status: TaskStatus.todo,
               priority: TaskPriority.none,
@@ -489,7 +601,7 @@ void main() {
         find.text('Restored 1 task, 0 tags and 0 saved views.'),
         findsOneWidget,
       );
-      expect((await repo.watchTasks().first).single.id, 'task-1');
+      expect((await repo.watchTasks().first).single.id, taskId);
 
       clipboard = json;
       await t.tap(find.text('Paste backup text'));

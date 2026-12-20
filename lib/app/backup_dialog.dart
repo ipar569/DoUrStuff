@@ -41,6 +41,7 @@ class _BackupDialogState extends State<BackupDialog> {
 
   /// Reads, validates and previews a backup. Nothing is changed here.
   Future<void> load({required bool fromFile}) async {
+    if (busy) return;
     setState(() {
       busy = true;
       failure = result = savedPath = null;
@@ -52,8 +53,13 @@ class _BackupDialogState extends State<BackupDialog> {
           ? await widget.reader!()
           : (await Clipboard.getData(Clipboard.kTextPlain))?.text;
       if (text == null || text.trim().isEmpty) {
-        if (!fromFile && mounted) {
-          setState(() => failure = 'The clipboard has no backup text.');
+        // A null file result means the user cancelled the picker.
+        if (mounted && (text != null || !fromFile)) {
+          setState(
+            () => failure = fromFile
+                ? 'That file is empty.'
+                : 'The clipboard has no backup text.',
+          );
         }
         return;
       }
@@ -79,6 +85,7 @@ class _BackupDialogState extends State<BackupDialog> {
   }
 
   Future<void> restore() async {
+    if (busy) return;
     final document = pending!;
     setState(() {
       busy = true;
@@ -178,6 +185,7 @@ class _BackupDialogState extends State<BackupDialog> {
   }
 
   Future<void> export({required bool toFile}) async {
+    if (busy) return;
     setState(() {
       busy = true;
       failure = null;
