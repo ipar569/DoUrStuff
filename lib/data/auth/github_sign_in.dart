@@ -37,6 +37,9 @@ final class GithubSignIn implements SignInProvider {
     );
     try {
       return await operation(auth);
+    } on AuthRetryableFetchException {
+      // No answer, or a gateway error: the token was not refused.
+      throw const SignInUnavailable();
     } catch (_) {
       throw StateError('GitHub authentication request failed.');
     } finally {
@@ -56,8 +59,13 @@ final class GithubSignIn implements SignInProvider {
     });
   }
 
-  VerifiedSession _session(Session session) =>
-      VerifiedSession(backend, session.user.id, session.refreshToken ?? '');
+  VerifiedSession _session(Session session) => VerifiedSession(
+    backend,
+    session.user.id,
+    session.refreshToken ?? '',
+    accessToken: session.accessToken,
+    accessLifetime: Duration(seconds: session.expiresIn ?? 0),
+  );
 
   @override
   Future<VerifiedSession> exchange(String code, String verifier) => _withClient(

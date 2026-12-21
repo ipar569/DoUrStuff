@@ -9,7 +9,16 @@ import '../../domain/account_sync.dart' show isAccountUuid;
 import '../../domain/ports.dart' show Clock, SystemClock;
 import '../../domain/sign_in.dart';
 
-enum SignInResult { committed, ignored, reauthenticate, storageUnavailable }
+enum SignInResult {
+  committed,
+  ignored,
+  reauthenticate,
+  storageUnavailable,
+
+  /// A refresh got no answer from the Auth server. The stored session is
+  /// kept as it was and the refresh can be tried again.
+  unavailable,
+}
 
 typedef SignInLaunch = ({String generation, Uri browserUrl});
 typedef SignedInOwner = ({String generation, String owner});
@@ -35,6 +44,10 @@ final class SignInCoordinator {
   final Clock _clock;
   bool _closed = false;
   SignedInOwner? _verified;
+
+  /// The access token of [_verified], with the instant it stops being
+  /// handed out. Memory only.
+  ({String token, int until})? _access;
   static const _lifetime = Duration(minutes: 10);
 
   static SignInCoordinator open(
@@ -102,6 +115,7 @@ final class SignInCoordinator {
     if (_closed) return;
     _closed = true;
     _verified = null;
+    _access = null;
     _db.close();
   }
 
@@ -124,6 +138,26 @@ final class SignInCoordinator {
     final phase = row?['phase'];
     return phase == 'active' || (alreadyOpen && phase == 'refreshing');
   }
+
+  /// Handed out until this long before the server's stated expiry, so a
+  /// request sent with it arrives while it is still good.
+  static const accessMargin = Duration(minutes: 1);
+
+  /// The access token from this coordinator's own exchange or refresh for
+  /// [lease], while the lease is current and the token has time left.
+  /// Null means: refresh first. Never stored and never logged.
+  String? accessToken(SignedInOwner lease) {
+    final access = _access;
+    if (access == null ||
+        _now >= access.until ||
+        !authorizes(lease, alreadyOpen: true)) {
+      return null;
+    }
+    return access.token;
+  }
+
+  /// Forgets the access token, for one the server refused early.
+  void dropAccess() => _access = null;
 
   int get _now => _clock.nowUtc().millisecondsSinceEpoch;
   static const _clear =
@@ -195,6 +229,7 @@ final class SignInCoordinator {
       [generation, expectedOwner, _now + _lifetime.inMilliseconds],
     );
     _verified = null;
+    _access = null;
     final target = _redirect.replace(queryParameters: {'attempt': generation});
     try {
       final prepared = await _provider.prepareGithub(target);
@@ -235,7 +270,10 @@ final class SignInCoordinator {
   /// by the coordinator, including on a failed or repeated sign-out.
   bool signOut(String generation) {
     _db.execute('$_clear WHERE generation=?', [generation]);
-    if (_verified?.generation == generation) _verified = null;
+    if (_verified?.generation == generation) {
+      _verified = null;
+      _access = null;
+    }
     return _db.updatedRows == 1;
   }
 
@@ -366,7 +404,22 @@ final class SignInCoordinator {
       } else {
         try {
           session = await _provider.refresh(secret);
+        } on SignInUnavailable {
+          // Nothing was refused. Put the same sealed record back, so being
+          // offline when a token runs out does not end the session. If the
+          // server did rotate the token and only its answer was lost, the
+          // next refresh is refused and sign-in is asked for then.
+          if (_closed) return SignInResult.ignored;
+          _db.execute(
+            "UPDATE auth_slot SET phase='active',secret=? "
+            "WHERE generation=? AND phase='refreshing'",
+            [row['secret'], generation],
+          );
+          return _db.updatedRows == 1
+              ? SignInResult.unavailable
+              : SignInResult.ignored;
         } catch (_) {
+          if (_verified?.generation == generation) _access = null;
           // The claim already destroyed the token. Keep the generation so
           // an open offline profile can still be used and signed out. A
           // claimed slot cannot authorize a reopen or another rotation.
@@ -379,10 +432,14 @@ final class SignInCoordinator {
       if (session.backend != _backend ||
           !isAccountUuid(session.owner) ||
           (owner != null && session.owner != owner) ||
-          session.refreshToken.isEmpty) {
+          session.refreshToken.isEmpty ||
+          session.accessToken.isEmpty ||
+          session.accessLifetime <= Duration.zero) {
         throw StateError('Invalid authenticated session.');
       }
       failure = SignInResult.storageUnavailable;
+      final until =
+          _now + (session.accessLifetime - accessMargin).inMilliseconds;
       final sealed = await _vault.seal(
         _context('session', generation, session.owner),
         session.refreshToken,
@@ -403,6 +460,7 @@ final class SignInCoordinator {
       );
       if (_db.updatedRows == 1) {
         _verified = (generation: generation, owner: session.owner);
+        _access = (token: session.accessToken, until: until);
         return SignInResult.committed;
       }
       _expire();

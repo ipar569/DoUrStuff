@@ -204,9 +204,9 @@ The Android emulator reaches the local stack through `adb reverse`, not its
 `10.0.2.2` host alias: plain `http` stays limited to loopback.
 
 Only the [development preview](#account-read-model-and-development-preview)
-constructs the adapter in the app. Still to come in milestone 3.3: a
-short-lived access token from sign-in (the stored session keeps only the
-refresh token), the project URL and client key as build configuration, and
+constructs the adapter in the app. The access token comes from the
+[signed-in session](#sync-from-a-signed-in-session). Still to come in
+milestone 3.3: the project URL and client key as build configuration, and
 how a new installation learns the server epoch.
 
 ## Sync worker
@@ -353,6 +353,53 @@ acts as a second device and `stop` deletes the account and the session.
 Not done: sign-in does not open this path, the guest profile and the
 account profile cannot be switched at run time, and recovery states only
 show a sentence.
+
+## Sync from a signed-in session
+
+Not used by the app yet. `AccountProfiles` (`lib/data/local`) can be given
+a sync configuration: the server epoch, a function that builds the
+transport around an access-token source, and the poll interval. A profile
+opened for a verified lease then carries:
+
+- `worker`: an `AccountSyncWorker` over that profile's store. Nothing is
+  sent until `resume`.
+- `tasks`: the account read model. A saved command calls the worker's
+  `kick`.
+
+**Access token.** The Auth server's answer to an exchange or refresh holds
+a refresh token and a short-lived access token. The coordinator seals and
+stores the refresh token as before. The access token stays in memory,
+bound to the lease that the same coordinator verified, and is handed out
+until one minute before the lifetime the server stated. It is never
+sealed, written or logged, so a new process has a session but no token
+until it refreshes.
+
+**Renewal.** The transport asks for the token before every call. When
+none is left, the profile manager refreshes through the coordinator; calls
+that arrive meanwhile wait for the same refresh, because a refresh token
+works once.
+
+| Refresh outcome | Session | Worker |
+| --- | --- | --- |
+| New tokens | Stored token replaced | Continues |
+| No answer from the Auth server (`SignInUnavailable`) | Unchanged: the same sealed record is put back | `retrying`, with backoff |
+| Refused by the Auth server | Stored token gone; the open profile stays usable offline until sign-out | `signInRequired` |
+| The stored token cannot be opened, or the new one cannot be sealed | Session ended; the profile is closed, its file kept | Closed |
+
+If the server rotated the token and only its answer was lost, the next
+refresh presents a spent token and is refused, which ends in sign-in.
+
+**Refused early.** If the server refuses a token the device still holds
+as good (a wrong device clock, a session revoked elsewhere), the profile
+forgets it, renews once and resumes. A second refusal stays in
+`signInRequired` until the user acts.
+
+**Closing.** Sign-out, a new sign-in and `close` stop the worker before
+the store's generation is revoked and the file is closed. After that every
+call on `tasks` fails and the worker sends nothing.
+
+The device clock decides only when to stop handing out a token. The
+server's verdict on each request is what counts.
 
 ## Boundaries that the diagrams preserve
 

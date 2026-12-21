@@ -6,7 +6,90 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 preview on the Android emulator, 21 December 2026
+## Current handoff — Phase 3.3 sync from a signed-in session, 21 December 2026
+
+Branch `claude/account-from-sign-in` from `origin/main` at `6c0f287`. No
+schema, migration or wire change. The app is still guest-only: nothing in
+`lib/app` or `lib/main.dart` changed, and no sign-in screen exists.
+
+### What changed
+
+- A sign-in or refresh result now carries the Auth server's access token
+  and its lifetime (`VerifiedSession`). The coordinator keeps the token in
+  memory for the lease it verified, hands it out until one minute before
+  it expires, and never seals, writes or logs it. Sign-out, a new sign-in,
+  closing and a refused refresh forget it. A session without an access
+  token or lifetime is not accepted.
+- A refresh the Auth server did not answer (`SignInUnavailable`) puts the
+  same sealed record back and returns the new result `unavailable`.
+  Before, any failed refresh destroyed the stored token, so being offline
+  when a token ran out ended the session. A refused refresh still does.
+- `AccountProfiles` takes an optional sync configuration (server epoch,
+  a transport factory, poll interval). An opened `AccountProfile` then has
+  a `worker` whose requests carry that session's token, and `tasks`, the
+  read model, whose saves wake the worker. Concurrent requests share one
+  renewal. Closing the profile (sign-out, a new sign-in, `close`) closes
+  the worker first.
+- When the server refuses a token the device still believes in, the
+  profile renews once and resumes; a second refusal waits in
+  `signInRequired`.
+- The transport reports a token that could not be renewed for lack of an
+  answer as `unavailable`, so the worker retries instead of asking for
+  sign-in.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
+  117 files, 0 changed.
+- `flutter analyze --no-pub`: no issues, in the app and in
+  `development/callback_receiver`.
+- `flutter test --no-pub --timeout 120s`: 492 passed (476 before). New:
+  `test/account_profile_sync_test.dart` (14), one transport test, one
+  test of the real adapter telling a refused refresh (HTTP 400) from no
+  answer (closed port).
+- `python tool/test_backend_sign_in.py --supabase <CLI> --dart <dart.bat>`:
+  PASS. Two installations signed in to one synthetic account on the local
+  Auth server and synced through the profile manager against local
+  PostgreSQL. Seen: the first installation's task on the second; with the
+  first installation's clock two hours ahead, exactly one refresh through
+  the app's adapter, a different access token, and the next task arriving
+  on the second; after a restart, opening refused until a refresh, then
+  the tasks still there and a completion from the second installation
+  arriving; sign-out closing the worker and the task repository; signing
+  in again finding the same tasks.
+- `tool/test_backend_worker.py`, `tool/test_backend_read_model.py` and
+  `tool/test_backend_transport.py`: PASS, unchanged.
+
+### Not verified or not done
+
+- No GitHub browser exchange: the backend check signs in with a synthetic
+  password account, and an in-memory stand-in replaces DPAPI and Keystore.
+  The refresh is the app's real adapter.
+- The app does not use any of this. A sign-in screen, callback routing in
+  the main app, and the project URL and client key as build configuration
+  are not built.
+- How a new installation learns the server epoch is undecided. The server
+  refuses registration without the exact epoch and has no call that
+  reveals it; tests and the backend check read it from PostgreSQL.
+- An offline cold start still cannot open the account profile: opening
+  needs a completed refresh. What changed is that the attempt no longer
+  destroys the session.
+- A token outliving its lifetime on the real clock (one hour) was not
+  waited out; expiry was simulated by moving the installation's clock.
+- No Android or Windows build was made locally for this change.
+- The other [activation items](../backlog.md) for the profile manager.
+- Everything listed as open in the handoffs below still applies.
+
+### Next checks
+
+1. Decide how an installation learns the server epoch: build
+   configuration alongside the URL and key, or a server call.
+2. Build configuration for the project URL and client key, and a sign-in
+   entry point in the app behind a development flag, with callback
+   routing taken from the development receiver.
+3. The remaining activation items, then milestone 3.2's Android exchange.
+
+## Handoff — Phase 3.3 preview on the Android emulator, 21 December 2026
 
 Branch `claude/preview-emulator-run` from `origin/main` at `6607170`. No
 application code changed. Added: `tool/run_account_preview.py`, a launcher
