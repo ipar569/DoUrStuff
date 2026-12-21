@@ -2,34 +2,40 @@ import 'package:flutter/material.dart';
 
 import 'task_home.dart';
 export 'task_home.dart';
+import 'theme.dart';
+import 'backup_dialog.dart';
+export 'theme.dart';
 
+import '../data/local/reminder_reconciler.dart';
 import '../domain/task.dart';
 
-ThemeData buildDarkTheme() => ThemeData(
-  useMaterial3: true,
-  brightness: Brightness.dark,
-  colorScheme: ColorScheme.fromSeed(
-    seedColor: const Color(0xffb5ceff),
-    brightness: Brightness.dark,
-    surface: const Color(0xff10141c),
-  ),
-  scaffoldBackgroundColor: const Color(0xff10141c),
-  inputDecorationTheme: const InputDecorationTheme(
-    filled: true,
-    border: OutlineInputBorder(),
-  ),
-);
-
 class DoUrStuffApp extends StatelessWidget {
-  const DoUrStuffApp({super.key, required this.repository});
+  const DoUrStuffApp({
+    super.key,
+    required this.repository,
+    this.backupWriter,
+    this.backupReader,
+    this.reminders,
+    this.deviceZone = 'UTC',
+  });
   final TaskRepository repository;
+  final BackupWriter? backupWriter;
+  final BackupReader? backupReader;
+  final ReminderReconciler? reminders;
+  final String deviceZone;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'DoUrStuff',
     debugShowCheckedModeBanner: false,
     theme: buildDarkTheme(),
-    home: TaskHome(repository: repository),
+    home: TaskHome(
+      repository: repository,
+      backupWriter: backupWriter,
+      backupReader: backupReader,
+      reminders: reminders,
+      deviceZone: deviceZone,
+    ),
   );
 }
 

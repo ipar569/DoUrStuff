@@ -228,6 +228,10 @@ void main() {
       }
 
       Future<void> save() async {
+        // The "saved" message from the previous save floats over the bottom
+        // of the editor; wait for it to leave.
+        await t.pump(const Duration(seconds: 5));
+        await t.pumpAndSettle();
         await reveal(t, find.text('Save task'));
         await t.tap(find.text('Save task'));
         await t.pumpAndSettle();

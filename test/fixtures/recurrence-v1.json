@@ -1,0 +1,87 @@
+{
+  "engine_version": 1,
+  "dates": [
+    {
+      "name": "monthly on the 31st clamps to month end and keeps its anchor",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2027-01-31", "time": null, "zone": null},
+      "slots": ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31", "2027-06-30", "2027-07-31"]
+    },
+    {
+      "name": "monthly on the 31st uses 29 February in a leap year",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2028-01-31", "time": null, "zone": null},
+      "slots": ["2028-01-31", "2028-02-29", "2028-03-31"]
+    },
+    {
+      "name": "monthly on the 30th clamps only in February",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2026-11-30", "time": null, "zone": null},
+      "slots": ["2026-11-30", "2026-12-30", "2027-01-30", "2027-02-28", "2027-03-30"]
+    },
+    {
+      "name": "a segment starting on a clamped date returns to its named anchor day",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 1, "weekdays": [], "month_day": 31, "until": null, "count": null}, "start": "2027-02-28", "time": null, "zone": null},
+      "slots": ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]
+    },
+    {
+      "name": "every 12 months from 29 February returns to the 29th in leap years",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 12, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2028-02-29", "time": null, "zone": null},
+      "slots": ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]
+    },
+    {
+      "name": "every 3 days crosses a year boundary",
+      "schedule": {"rule": {"frequency": "daily", "interval": 3, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2026-12-30", "time": null, "zone": null},
+      "slots": ["2026-12-30", "2027-01-02", "2027-01-05"]
+    },
+    {
+      "name": "weekly without chosen days repeats the start weekday",
+      "schedule": {"rule": {"frequency": "weekly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2026-12-23", "time": null, "zone": null},
+      "slots": ["2026-12-23", "2026-12-30", "2027-01-06"]
+    },
+    {
+      "name": "every 2 weeks on Monday and Thursday anchors to the start week",
+      "schedule": {"rule": {"frequency": "weekly", "interval": 2, "weekdays": [1, 4], "month_day": null, "until": null, "count": null}, "start": "2026-12-23", "time": null, "zone": null},
+      "slots": ["2026-12-24", "2027-01-04", "2027-01-07", "2027-01-18", "2027-01-21"]
+    },
+    {
+      "name": "weekly on a day before the start weekday begins the next week",
+      "schedule": {"rule": {"frequency": "weekly", "interval": 1, "weekdays": [1], "month_day": null, "until": null, "count": null}, "start": "2026-12-23", "time": null, "zone": null},
+      "slots": ["2026-12-28", "2027-01-04"]
+    },
+    {
+      "name": "every 2 weeks on a day before the start weekday skips a week",
+      "schedule": {"rule": {"frequency": "weekly", "interval": 2, "weekdays": [1], "month_day": null, "until": null, "count": null}, "start": "2026-12-23", "time": null, "zone": null},
+      "slots": ["2027-01-04", "2027-01-18"]
+    },
+    {
+      "name": "a count ends the rule after that many slots",
+      "schedule": {"rule": {"frequency": "daily", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": 3}, "start": "2026-12-30", "time": null, "zone": null},
+      "slots": ["2026-12-30", "2026-12-31", "2027-01-01", null]
+    },
+    {
+      "name": "an end date is inclusive",
+      "schedule": {"rule": {"frequency": "daily", "interval": 1, "weekdays": [], "month_day": null, "until": "2027-01-01", "count": null}, "start": "2026-12-30", "time": null, "zone": null},
+      "slots": ["2026-12-30", "2026-12-31", "2027-01-01", null]
+    }
+  ],
+  "instants": [
+    {
+      "name": "Auckland spring forward: 02:30 does not exist on 27 September 2026 and advances by the gap",
+      "schedule": {"rule": {"frequency": "daily", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2026-09-26", "time": "02:30", "zone": "Pacific/Auckland"},
+      "instants": ["2026-09-25T14:30:00.000Z", "2026-09-26T14:30:00.000Z", "2026-09-27T13:30:00.000Z"]
+    },
+    {
+      "name": "Auckland fall back: 02:30 happens twice on 4 April 2027 and uses the earlier instant",
+      "schedule": {"rule": {"frequency": "daily", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2027-04-03", "time": "02:30", "zone": "Pacific/Auckland"},
+      "instants": ["2027-04-02T13:30:00.000Z", "2027-04-03T13:30:00.000Z", "2027-04-04T14:30:00.000Z"]
+    },
+    {
+      "name": "New York weekly 09:00 keeps its wall time across the March 2027 change",
+      "schedule": {"rule": {"frequency": "weekly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2027-03-08", "time": "09:00", "zone": "America/New_York"},
+      "instants": ["2027-03-08T14:00:00.000Z", "2027-03-15T13:00:00.000Z"]
+    },
+    {
+      "name": "monthly on the 31st at 23:30 in Auckland clamps the date and keeps the wall time",
+      "schedule": {"rule": {"frequency": "monthly", "interval": 1, "weekdays": [], "month_day": null, "until": null, "count": null}, "start": "2027-01-31", "time": "23:30", "zone": "Pacific/Auckland"},
+      "instants": ["2027-01-31T10:30:00.000Z", "2027-02-28T10:30:00.000Z", "2027-03-31T10:30:00.000Z", "2027-04-30T11:30:00.000Z"]
+    }
+  ]
+}

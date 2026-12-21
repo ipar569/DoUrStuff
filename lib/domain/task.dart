@@ -1,4 +1,9 @@
 import 'query.dart';
+import 'recurrence.dart';
+import 'reminder.dart';
+
+export 'recurrence.dart';
+export 'reminder.dart';
 
 enum TaskPriority { none, low, medium, high }
 
@@ -98,6 +103,9 @@ final class Task {
     this.estimateMinutes,
     this.tags = const [],
     this.milestones = const [],
+    this.recurrence,
+    this.reminders = const [],
+    this.snoozedUntil,
   });
   final String id, title, description;
   final TaskStatus status;
@@ -108,6 +116,16 @@ final class Task {
   final int? estimateMinutes;
   final List<Tag> tags;
   final List<Milestone> milestones;
+
+  /// Set while the task is an occurrence of a running repeating series.
+  final TaskRecurrence? recurrence;
+
+  /// Reminders relative to [due], nearest the due time first.
+  final List<ReminderRule> reminders;
+
+  /// The latest snooze. Reminders up to this instant are replaced by one at
+  /// this instant; the due value is unchanged.
+  final DateTime? snoozedUntil;
   bool overdue(DateTime now, DateTime Function(DateTime) display) =>
       status.isOpen &&
       (due.date != null
@@ -129,8 +147,11 @@ class TaskDraft {
     this.estimateMinutes,
     List<String>? tagIds,
     List<Milestone>? milestones,
+    this.repeat,
+    List<ReminderRule>? reminders,
   }) : tagIds = [...?tagIds],
-       milestones = [...?milestones];
+       milestones = [...?milestones],
+       reminders = [...?reminders];
   factory TaskDraft.from(Task task) => TaskDraft(
     title: task.title,
     description: task.description,
@@ -140,7 +161,12 @@ class TaskDraft {
     estimateMinutes: task.estimateMinutes,
     tagIds: task.tags.map((t) => t.id).toList(),
     milestones: task.milestones,
+    repeat: task.recurrence?.rule,
+    reminders: task.reminders,
   );
+
+  /// The repeat rule, or null for a task that does not repeat.
+  RecurrenceRule? repeat;
   String title, description;
   TaskStatus status;
   TaskPriority priority;
@@ -148,6 +174,7 @@ class TaskDraft {
   int? estimateMinutes;
   List<String> tagIds;
   List<Milestone> milestones;
+  List<ReminderRule> reminders;
   void validate() {
     if (title.trim().isEmpty || title.trim().length > 500) {
       throw ArgumentError('Use a title between 1 and 500 characters.');
@@ -161,6 +188,13 @@ class TaskDraft {
         (estimateMinutes! < 1 || estimateMinutes! > 5256000)) {
       throw ArgumentError('Estimate must be 1–5,256,000 minutes.');
     }
+    if (repeat != null && due.kind == 'none') {
+      throw ArgumentError('A repeating task needs a due date.');
+    }
+    if (reminders.isNotEmpty && due.kind == 'none') {
+      throw ArgumentError('A reminder needs a due date.');
+    }
+    ReminderRule.validateAll(reminders);
     if (tagIds.toSet().length != tagIds.length) {
       throw ArgumentError('Duplicate tags.');
     }
@@ -189,12 +223,16 @@ final class Workspace {
     this.views,
     this.defaultViewId, {
     this.invalidViews = const {},
+    this.series = const [],
   });
   final List<Task> tasks;
   final List<Tag> tags;
   final List<SavedView> views;
   final String? defaultViewId;
   final Map<String, String> invalidViews;
+
+  /// Running repeating series; ended ones are history only.
+  final List<RecurrenceSeries> series;
 }
 
 final class DeleteReceipt {
@@ -208,8 +246,24 @@ abstract interface class TaskRepository {
   Stream<List<Task>> watchTasks();
   Stream<Workspace> watchWorkspace();
   Future<void> createTask(String title);
-  Future<Task> saveTask(TaskDraft draft, {Task? base});
+
+  /// For an occurrence of a repeating series, [scope] chooses whether the
+  /// edit stays on this occurrence or also changes the series from here on.
+  Future<Task> saveTask(
+    TaskDraft draft, {
+    Task? base,
+    RecurrenceScope scope = RecurrenceScope.thisOccurrence,
+  });
+
+  /// Completing the newest occurrence of a series creates the next one.
   Future<void> setCompleted(String id, {required bool completed});
+
+  /// Cancels one open occurrence as skipped and creates the next one.
+  Future<void> skipOccurrence(String id);
+
+  /// Snoozes an open task's reminders until [until], or clears the snooze
+  /// when null. The due value is never changed.
+  Future<void> snoozeTask(String id, DateTime? until);
   Future<DeleteReceipt> deleteTasks(Iterable<String> ids);
   Future<void> restoreTasks(DeleteReceipt receipt);
   Future<String> saveTag(String name, {String? id});

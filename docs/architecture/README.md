@@ -9,9 +9,11 @@ See the [Phase 3 architecture diagrams](phase-3-sync.md) for the planned
 account/sync components and the sequence of an edit travelling between devices.
 The diagram below describes the existing local foundation.
 
-Milestone 3.0 now includes an [account protocol v2 foundation](account-protocol-v2.md)
-with executable causal-chain fixtures. It is not a transport/server integration;
-the app still uses the guest v1 journal and rejects account writes.
+Phase 3 adds an [account protocol v2](account-protocol-v2.md), local server
+migrations and a dormant [account storage layer](account-local-storage-v2.md)
+(SQLite v3). The shipping app still writes guest v1 command envelopes and has
+no sync transport; account storage and sign-in are reachable only from tests,
+tools and the development callback receiver.
 
 ```mermaid
 flowchart LR
@@ -24,7 +26,7 @@ flowchart LR
   T --> Q[Drift query stream]
   Q --> UI
   O -. phase 3 .-> S[Sync coordinator and Supabase]
-  N -. phase 4 .-> P[Reminder planner and OS]
+  N --> P[Reminder planner and OS notifications]
 ```
 
 Current commands include full task edits/deletion/restore, tag membership,
@@ -51,14 +53,16 @@ Active tables: tasks, tags, task_tags, milestones, saved_views,
 shared_preferences (default view), profile_metadata, outbox, history,
 notification_dirty, tombstones and sync_checkpoint. Device preferences retain
 local-only storage; no adjustable layout preference is exposed yet.
-Reserved tables: recurrence_series, recurrence_segments, occurrence_state,
-reminder_rules, snoozes, sync_shadow, conflicts, device_notifications and
-import_journal. These still do not imply implemented later-phase features.
+recurrence_series, recurrence_segments and occurrence_state are active since
+track L2; see [recurrence v1](recurrence-v1.md).
+reminder_rules, snoozes and device_notifications are active since track L3;
+see [reminders v1](reminders-v1.md).
+Reserved tables: sync_shadow, conflicts and import_journal. These still do not imply implemented
+later-phase features.
 
 Phase 2 retains the exact schema v1 snapshot. Civil dates, IANA due values,
 estimates, milestone ownership, names and versioned view JSON are validated by
 commands. See [offline behavior and command contract](phase-2-offline.md).
-Recurrence/reminder validators and their integrations remain later work.
 
 Each profile uses its own SQLite file with immutable profile ID, lineage and
 device epoch. Opening a file under the wrong profile fails. Use foreign keys,

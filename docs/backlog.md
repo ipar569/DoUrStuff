@@ -3,6 +3,28 @@
 Use the [fresh-session prompts](prompts/README.md) to continue each phase in a
 new session. Always check current verification evidence before its next gate.
 
+## Current order: accepted re-plan (20 December 2026)
+
+The user accepted the [re-plan](proposals/2026-12-20-replan.md) on 20 December
+2026. Remaining work runs in parallel tracks, and local features no longer wait
+for the two-device sync gate. The phase sections below are retained as history
+and as the detailed scope for each feature; where they state an order or a gate
+that the re-plan removed or relaxed, the re-plan wins. Evidence for track work
+goes in [re-plan verification](verification/replan.md).
+
+| Track item | State |
+| --- | --- |
+| D1 design refresh | Done (PR 40); navigation count and header summary tests added 21 December |
+| L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks. Restore edge tests added 21 December. Large restores made fast 21 December without a schema change: 5,000 tasks restore in 6.7 s on the development PC, 2,000 in 2.4 s, down from 51.6 s ([measurement](verification/replan.md)). Open: progress display during restore; an `outbox(entity_id, sequence)` index (schema v4) if ordinary commands slow down as the journal grows |
+| L2 recurrence | Done locally (PR 43): daily/weekly/monthly/custom rules, complete-and-advance, skip, edit this or this-and-future, backup format v2. See [recurrence v1](architecture/recurrence-v1.md). Open: look-ahead list of future occurrences, delete-series choice, undo for skip, installed-device checks; sync of recurrence is S4 |
+| L3 reminders | Done locally (PR 46): reminders before the due value, snooze, registration with Android and Windows notifications, repair on start, backup format v3. See [reminders v1](architecture/reminders-v1.md). Open: open the task from a notification, snooze from the notification, Android 13+ permission and physical-device checks, displayed Windows toast check; sync of reminders is S4 |
+| L4 calendar, L5 faster capture | Not started |
+| D2 editor/filter redesign and light theme, D3 motion | Not started |
+| S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
+| S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
+
+**Next:** S1 (finish Phase 3.2, draft PR 38), then S2 and L4 calendar.
+
 ## Phase 1: foundation
 
 Source delivered: Flutter guest shell, capture/complete/reopen, schema v1,
@@ -48,13 +70,28 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-Resume **3.2 account storage and identity** from the latest
-[Phase 3 handoff](verification/phase-3.md) and the
-[delivery plan](proposals/2026-10-09-phase-3-plan.md).
-The entries below are chronological. The user accepted the
-emulator entry evidence on 12 October. Milestones: protocol/readiness, server
-foundation, account storage/auth, first sync slice, full replication/recovery,
-account lifecycle, then installed two-device acceptance/deployment readiness.
+**Now:** milestone 3.2 account storage and identity. Next actions: live Android
+browser exchange, replay and sign-out (emulator for local work; physical device
+stays a separate gate) and the dormant profile lifecycle (draft PR 38). See the
+[milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+the [latest handoff](verification/phase-3.md) and the
+[delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
+emulator entry evidence on 12 October. The app is still guest-only; account
+writes stay disabled and Phase 4 waits for the two-device gate.
+
+Scope and exit gate:
+
+Real Supabase migrations/RPC/RLS tests; secure tokens and GitHub PKCE; explicit
+adoption; resumable bootstrap; field conflicts and recovery UI; cursor/receipts/
+tombstones/high-water; catch-up/realtime/retries; sign-out/switch/deletion.
+Prove p95 <=5 seconds over 100 changes under the documented test conditions.
+Add protected migration deployment only with real tested migrations and recovery.
+This gate precedes recurrence and reminders.
+
+Keep this block current when a milestone changes. Append dated entries to the
+log below (oldest first); put full evidence in the verification report.
+
+### Increment log (oldest first)
 
 10 October review: user reconfirmed Android acceptance is incomplete; keep the
 entry gate open. [Readiness notes](proposals/2026-10-10-phase-3-readiness.md)
@@ -220,13 +257,6 @@ All account-write representation and external/native gates remain open.
 and 1,006 Dart-validated replies passed, plus normalization/HTTP checks. The old
 tag capability test now gates saved views because membership is implemented.
 See the current handoff and PR timeline for exact-head review, CI and merge.
-
-Real Supabase migrations/RPC/RLS tests; secure tokens and GitHub PKCE; explicit
-adoption; resumable bootstrap; field conflicts and recovery UI; cursor/receipts/
-tombstones/high-water; catch-up/realtime/retries; sign-out/switch/deletion.
-Prove p95 <=5 seconds over 100 changes under the documented test conditions.
-Add protected migration deployment only with real tested migrations and recovery.
-This gate precedes recurrence and reminders.
 
 26 October saved-view increment: PR #15 merged at `4ac3a9e` after independent
 review and passing Quality/Android/Windows CI. Forward migrations 017–018 add
@@ -413,7 +443,7 @@ generation, callback validation and owner-checked session persistence behind
 the disabled account path. Resolve Windows vault failure isolation and the
 candidate plugin's C++ ATL build prerequisite. Test Android Keystore recovery
 before activation. The installed callback and live
-GitHub tests remain open. See the [feasibility handoff](verification/phase-3.md#current-handoff--native-github-pkce-feasibility-22-november-2026).
+GitHub tests remain open. See the [feasibility handoff](verification/phase-3.md#handoff--native-github-pkce-feasibility-22-november-2026).
 
 22 November bounded sign-in coordinator. The disabled account path now has
 a durable PKCE attempt, one-time callback claim and owner-checked refresh
@@ -421,7 +451,7 @@ credential commit. Sign-out retains pending SQLite edits. Next, implement
 native record protection and test Windows per-owner failure isolation and
 Android Keystore recovery, followed by installed callback routing and a live
 development GitHub exchange. Account activation and installed-native
-acceptance remain open. See the [coordinator handoff](verification/phase-3.md#current-handoff--bounded-sign-in-coordinator-22-november-2026).
+acceptance remain open. See the [coordinator handoff](verification/phase-3.md#handoff--bounded-sign-in-coordinator-22-november-2026).
 
 24 November native credential protection. The disabled sign-in path can seal
 individual journal records with Windows current-user DPAPI or Android Keystore.
@@ -429,7 +459,7 @@ The native probe exercises interrupted writes, owner-bound ciphertext and
 retention of exact pending edits after lock and missing-key restore. Next,
 verify development redirects and installed Android/Windows callback delivery.
 Account activation, physical/OEM and packaged Windows acceptance, workers and
-two-device gates remain open. See the [native record handoff](verification/phase-3.md#current-handoff--native-credential-records-24-november-2026).
+two-device gates remain open. See the [native record handoff](verification/phase-3.md#handoff--native-credential-records-24-november-2026).
 
 27 November callback checks. Local Supabase Auth rejected GitHub authorization
 before redirect. Android could not resolve the probe URI cold or warm. Windows
@@ -437,7 +467,7 @@ had no probe protocol association and a second direct launch started a second
 Flutter engine. Resume with an authorized development OAuth app and synthetic
 identity to verify the exact returned `attempt`, then complete native routing
 and single-instance forwarding. Installed-native and account activation gates
-remain open. See the [callback handoff](verification/phase-3.md#current-handoff--native-callback-routing-27-november-2026).
+remain open. See the [callback handoff](verification/phase-3.md#handoff--native-callback-routing-27-november-2026).
 
 30 November development receivers. The Windows cold browser exchange
 committed with one exact attempt and ignored replay. A disposable Windows
@@ -446,20 +476,20 @@ local Auth denial. The installed API 30 probe received cold and warm Android
 intents with their original URI spelling. Next, integrate the development
 receivers, exercise Windows startup and forwarding failures, and verify
 the Android browser exchange. Account activation remains pending.
-See the [development callback handoff](verification/phase-3.md#current-handoff--development-callback-delivery-30-november-2026).
+See the [development callback handoff](verification/phase-3.md#handoff--development-callback-delivery-30-november-2026).
 
 3 December. The separate development target now builds on Windows and Android.
 Windows startup delivery, recovery after a failed forward, and warm delivery
 passed. The Android receiver opened Chrome with a protected pending verifier.
 Complete the synthetic browser exchanges on warm Windows and Android and
 verify replay and sign-out in each journal before proceeding to activation.
-See the [current handoff](verification/phase-3.md#current-handoff--maintained-development-receivers-3-december-2026).
+See the [current handoff](verification/phase-3.md#handoff--maintained-development-receivers-3-december-2026).
 
 20 December. The maintained Windows receiver passed the warm browser
 exchange, replay and sign-out checks. A subsequent unmatched callback was
 ignored and the new attempt expired. Android reached Chrome on fresh API 30
 userdata. Finish the Android exchange before profile activation work.
-See the [browser checks](verification/phase-3.md#current-handoff--phase-32-browser-checks-20-december-2026).
+See the [browser checks](verification/phase-3.md#handoff--phase-32-browser-checks-20-december-2026).
 
 20 December follow-up. The dormant Phase 3.2 profile manager binds a fresh
 authentication result to a backend and owner, rejects stale handles, and

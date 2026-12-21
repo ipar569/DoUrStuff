@@ -26,10 +26,10 @@ void main() {
     expect(find.text('Water the plants'), findsOneWidget);
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
-    expect(find.text('Completed · select to reopen'), findsOneWidget);
+    expect(find.text('Completed'), findsOneWidget);
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
-    expect(find.text('To do'), findsOneWidget);
+    expect(find.text('Completed'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });
