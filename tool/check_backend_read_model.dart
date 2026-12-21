@@ -220,13 +220,29 @@ Future<void> main(List<String> args) async {
       'second screen shows every field without a read',
     );
 
-    // B reopens the downloaded task; A's screen follows after A syncs.
-    await b.tasks.setCompleted(b.shown.single.id, completed: false);
+    // B reopens the downloaded task and changes its notes in one edit;
+    // A's screen follows after A syncs.
+    await b.tasks.saveTask(
+      TaskDraft.from(b.shown.single)
+        ..status = TaskStatus.todo
+        ..description = 'Other notes',
+      base: b.shown.single,
+    );
+    final dbg = await b.sync();
+    stdout.writeln(
+      'DEBUG ${dbg.name} ${b.worker.status.failure} ${b.worker.status.fault}',
+    );
     check(await b.sync() == SyncPhase.idle, 'second client uploads');
-    check((await b.outcomes()).join() == 'applied', 'server applied reopen');
+    check(
+      (await b.outcomes()).join() == 'applied',
+      'server applied status and notes in one edit',
+    );
     check(await a.sync() == SyncPhase.idle, 'first client downloads');
     await a.shows(
-      (t) => t.single.status == TaskStatus.todo && t.single.completedAt == null,
+      (t) =>
+          t.single.status == TaskStatus.todo &&
+          t.single.completedAt == null &&
+          t.single.description == 'Other notes',
       'first screen shows the reopen without a read',
     );
     check(

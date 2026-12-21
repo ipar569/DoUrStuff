@@ -41,9 +41,14 @@ final class AccountProjection {
   FieldBase baseOf(String group) {
     final source = pendingSources[group];
     if (source != null) {
-      final proposal = proposals.firstWhere(
-        (p) => p.operation.operationId == source,
-      );
+      // A default-view preference can take its value from the deletion of
+      // the view, an operation on another entity. That has no base here.
+      final proposal = proposals
+          .where((p) => p.operation.operationId == source)
+          .firstOrNull;
+      if (proposal == null) {
+        throw StateError('No base: the value comes from another entity.');
+      }
       final receipt = proposal.acceptedFields[group];
       return receipt != null
           ? ObservedBase(receipt.revision, receipt.value)
@@ -57,17 +62,18 @@ final class AccountProjection {
 }
 
 /// One task as the account read model sees it. The times are this device's
-/// own command provenance, absent for a task it has only downloaded.
+/// own command provenance: when it created the task, if it did, and when it
+/// last changed it. Both are absent for a task it has only downloaded.
 final class AccountTaskView {
   const AccountTaskView(
     this.id,
     this.projection,
-    this.firstLocalCommand,
+    this.createdHere,
     this.lastLocalCommand,
   );
   final String id;
   final AccountProjection projection;
-  final DateTime? firstLocalCommand, lastLocalCommand;
+  final DateTime? createdHere, lastLocalCommand;
 }
 
 final class AccountProposal {
@@ -233,53 +239,64 @@ final class AccountStore {
       .map((_) {});
 
   /// Every task this profile knows, downloaded or created here, including
-  /// ones that are deleted or not yet visible. One read transaction.
-  Future<List<AccountTaskView>> tasks() => db.transaction(() async {
-    await _guard();
-    final rows = await db
-        .customSelect(
-          "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-          "AND json_extract(record_json,'\$.entity.kind')='task' "
-          'UNION SELECT entity_key FROM account_operations '
-          "WHERE json_extract(envelope_json,'\$.entity.kind')='task'",
-        )
-        .get();
-    final times = {
-      for (final row
-          in await db
-              .customSelect(
-                'SELECT entity_key, MIN(occurred_at) AS first, MAX(occurred_at) AS last '
-                'FROM account_command_history GROUP BY entity_key',
-              )
-              .get())
-        row.read<String>('entity_key'): (
-          row.read<int>('first'),
-          row.read<int>('last'),
-        ),
-    };
-    final cache = <(String, int?, bool), AccountProjection>{};
-    final result = <AccountTaskView>[];
-    for (final row in rows) {
-      final key = jsonDecode(row.read<String>('entity_key')) as Map;
-      final entity = SyncEntity(
-        SyncEntityKind.task,
-        (key['key'] as List).cast<String>(),
-      );
-      final local = times[entity.identity];
-      DateTime? time(int? ms) => ms == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
-      result.add(
-        AccountTaskView(
-          entity.key.single,
-          await _projection(entity, cache: cache),
-          time(local?.$1),
-          time(local?.$2),
-        ),
-      );
-    }
-    return List.unmodifiable(result);
-  });
+  /// ones that are deleted or not yet visible; or just the task [only].
+  /// One read transaction.
+  Future<List<AccountTaskView>> tasks({String? only}) =>
+      db.transaction(() async {
+        await _guard();
+        final wanted = only == null
+            ? null
+            : SyncEntity(SyncEntityKind.task, [only]).identity;
+        final rows = await db
+            .customSelect(
+              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+              "AND json_extract(record_json,'\$.entity.kind')='task' "
+              'UNION SELECT entity_key FROM account_operations '
+              "WHERE json_extract(envelope_json,'\$.entity.kind')='task'",
+            )
+            .get();
+        final times = {
+          for (final row
+              in await db
+                  .customSelect(
+                    'SELECT h.entity_key, MAX(h.occurred_at) AS last, '
+                    "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command')='task.create' "
+                    'THEN h.occurred_at END) AS created '
+                    'FROM account_command_history h JOIN account_operations o '
+                    'ON o.operation_id=h.operation_id GROUP BY h.entity_key',
+                  )
+                  .get())
+            row.read<String>('entity_key'): (
+              row.readNullable<int>('created'),
+              row.read<int>('last'),
+            ),
+        };
+        final cache = <(String, int?, bool), AccountProjection>{};
+        final result = <AccountTaskView>[];
+        for (final row in rows) {
+          if (wanted != null && row.read<String>('entity_key') != wanted) {
+            continue;
+          }
+          final key = jsonDecode(row.read<String>('entity_key')) as Map;
+          final entity = SyncEntity(
+            SyncEntityKind.task,
+            (key['key'] as List).cast<String>(),
+          );
+          final local = times[entity.identity];
+          DateTime? time(int? ms) => ms == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+          result.add(
+            AccountTaskView(
+              entity.key.single,
+              await _projection(entity, cache: cache),
+              time(local?.$1),
+              time(local?.$2),
+            ),
+          );
+        }
+        return List.unmodifiable(result);
+      });
 
   Future<AccountCursor?> checkpoint() => db.transaction(() async {
     final state = await _guard();
@@ -1976,7 +1993,12 @@ final class AccountStore {
   static void _checkHistoryOriginal(Map history, AccountOperation operation) {
     if (operation.entity.kind != SyncEntityKind.task ||
         operation.entity.key.single != history['task_id'] ||
-        !['task.create', 'task.status'].contains(operation.command) ||
+        // As the codec and the server: an edit may carry the status group.
+        ![
+          'task.create',
+          'task.status',
+          'task.edit',
+        ].contains(operation.command) ||
         !operation.patches.containsKey('status_group') ||
         _json(operation.patches['status_group']!.value) !=
             _json((history['status'] as Map)['value'])) {

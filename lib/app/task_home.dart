@@ -148,6 +148,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     try {
       await action();
       message(success);
+    } on UnsupportedError catch (e) {
+      message(e.message ?? 'Not available.');
     } catch (_) {
       message('Change could not be saved. Please try again.');
     }
@@ -321,6 +323,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           success: 'Tasks restored.',
         ),
       );
+    } on UnsupportedError catch (e) {
+      message(e.message ?? 'Not available.');
     } catch (_) {
       message('Delete could not be saved. Nothing was deleted.');
     }
@@ -669,13 +673,10 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                                 if (widget.notice != null) ...[
                                   ValueListenableBuilder<String>(
                                     valueListenable: widget.notice!,
-                                    builder: (context, text, _) => Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        text,
-                                        key: const ValueKey('notice'),
-                                        style: TextStyle(color: tokens.muted),
-                                      ),
+                                    builder: (context, text, _) => Text(
+                                      text,
+                                      key: const ValueKey('notice'),
+                                      style: TextStyle(color: tokens.muted),
                                     ),
                                   ),
                                   const SizedBox(height: 16),

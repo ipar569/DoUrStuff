@@ -254,12 +254,20 @@ void main() {
     expect(seen.last, ['Shared/todo']);
     final downloaded = (await second.readWorkspace()).tasks.single;
     expect(downloaded.createdAt, AccountTaskRepository.unknownTime);
+    expect(downloaded.updatedAt, AccountTaskRepository.unknownTime);
 
     await second.saveTask(
       TaskDraft.from(downloaded)..title = 'Shared and renamed',
       base: downloaded,
     );
     await second.setCompleted(downloaded.id, completed: true);
+    final edited = (await second.readWorkspace()).tasks.single;
+    expect(
+      edited.createdAt,
+      AccountTaskRepository.unknownTime,
+      reason: 'an edit here is not a creation here',
+    );
+    expect(edited.updatedAt, start);
     await b.sync();
     await a.sync();
     final onA = (await first.readWorkspace()).tasks.single;
@@ -306,6 +314,30 @@ void main() {
       // Saving with nothing changed writes nothing.
       await tasks.saveTask(TaskDraft.from(saved), base: saved);
       expect((await operations(a)).length, before + 1);
+
+      // Status together with another field is one edit command.
+      clock.now = start.add(const Duration(hours: 1));
+      final both = await tasks.saveTask(
+        TaskDraft.from(saved)
+          ..status = TaskStatus.completed
+          ..description = 'Done with notes',
+        base: saved,
+      );
+      expect(both.status, TaskStatus.completed);
+      expect(both.completedAt, clock.now);
+      expect(both.description, 'Done with notes');
+      final combined = (await operations(a)).last;
+      expect(combined['command'], 'task.edit');
+      expect((combined['patches'] as Map).keys, {
+        'description',
+        'status_group',
+      });
+      await expectAllApplied(a, both.id);
+      expect(await a.sync(), SyncPhase.idle);
+      expect(
+        (await tasks.readWorkspace()).tasks.single.status,
+        TaskStatus.completed,
+      );
     },
   );
 
@@ -319,6 +351,11 @@ void main() {
       TaskDraft(
         title: 'Stepped',
         milestones: [const Milestone(title: 'One')],
+      ),
+      TaskDraft(
+        title: 'Repeating',
+        due: Due.date(CivilDate(2026, 12, 24)),
+        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
       ),
     ]) {
       await expectLater(tasks.saveTask(draft), throwsArgumentError);
@@ -346,21 +383,24 @@ void main() {
     test('accepts only a local backend and a token naming an account', () {
       expect(config().owner, owner);
       expect(config(url: 'http://localhost:54321').owner, owner);
+      expect(config(url: 'http://[::1]:54321').owner, owner);
       for (final url in [
         'https://project.example',
         'http://10.0.2.2:54321',
+        'http://127.0.0.1@project.example',
         'https://127.0.0.1:54321',
       ]) {
         expect(() => config(url: url), throwsArgumentError, reason: url);
       }
-      for (final token in ['', 'abc', 'a.b.c', fakeToken('not-a-uuid')]) {
+      expect(() => config(token: ''), throwsArgumentError);
+      for (final token in ['abc', 'a.b.c', fakeToken('not-a-uuid')]) {
         expect(
           () => config(token: token),
           throwsA(
             isA<ArgumentError>().having(
               (e) => '$e',
               'text',
-              isNot(contains(token.isEmpty ? '\u0000' : token)),
+              isNot(contains(token)),
             ),
           ),
         );
@@ -379,7 +419,10 @@ void main() {
       expect(server.calls, isEmpty);
       preview.worker.resume();
       await preview.worker.settled();
-      await until(() => preview.notice.value.endsWith(' Synced.'), 'synced');
+      await until(
+        () => preview.notice.value.contains('Last sync completed.'),
+        'completed pass shown',
+      );
       expect(
         File(
           '${dir.path}/development-preview/'
@@ -392,6 +435,19 @@ void main() {
       await until(() => server.shadows.isNotEmpty, 'upload after a save');
       await preview.worker.settled();
       expect(server.shadows.values.single.fields['title']!.value, 'Kicked');
+      await pumpEventQueue();
+      expect(
+        preview.notice.value,
+        contains('Last sync completed.'),
+        reason: 'a background pass does not rewrite the notice',
+      );
+
+      // Hidden: nothing is scheduled, and the notice does not claim a sync.
+      preview.worker.suspend();
+      await until(
+        () => preview.notice.value.endsWith('Sync is paused.'),
+        'pause shown',
+      );
 
       server.refuse = (_) => SyncFailureCode.authenticationRequired;
       preview.worker.resume();

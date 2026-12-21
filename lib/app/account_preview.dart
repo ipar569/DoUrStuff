@@ -91,7 +91,14 @@ final class AccountPreviewConfig {
 /// One account profile opened for the task screen with its sync worker.
 final class AccountPreview {
   AccountPreview._(this._database, this.repository, this.worker) {
-    _statuses = worker.statuses.listen((s) => notice.value = describe(s));
+    _statuses = worker.statuses.listen((status) {
+      // A background pass after a completed one is not worth announcing.
+      if (status.phase == SyncPhase.syncing && _completed) return;
+      if (status.phase != SyncPhase.syncing) {
+        _completed = status.phase == SyncPhase.idle && status.retryIn != null;
+      }
+      notice.value = describe(status);
+    });
   }
 
   /// Opens the profile file under [support], apart from every profile root a
@@ -145,6 +152,7 @@ final class AccountPreview {
   final AccountTaskRepository repository;
   final AccountSyncWorker worker;
   late final StreamSubscription<SyncStatus> _statuses;
+  var _completed = false;
 
   /// What the task screen shows above the list. Never content or tokens.
   final notice = ValueNotifier<String>(
@@ -160,11 +168,15 @@ final class AccountPreview {
     final state = !started
         ? 'Not synced yet.'
         : switch (status.phase) {
+            // A completed pass schedules the next one; a suspended worker
+            // is idle too, with nothing scheduled.
+            SyncPhase.idle when status.retryIn == null => 'Sync is paused.',
             SyncPhase.idle =>
               status.unreconciled
-                  ? 'Synced, but some changes on this device wait for '
-                        'recovery, which is not built yet.'
-                  : 'Synced.',
+                  ? 'Last sync completed, but some changes on this device '
+                        'wait for recovery, which is not built yet.'
+                  : 'Last sync completed. A change the server did not '
+                        'accept is not shown here.',
             SyncPhase.syncing => 'Syncing.',
             SyncPhase.retrying =>
               'The backend could not be reached. Changes are kept on this '

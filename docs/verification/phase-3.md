@@ -8,7 +8,8 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 ## Current handoff — Phase 3.3 account read model, 21 December 2026
 
-Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`. Third
+Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`, PR 50.
+Third
 sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
 backend migration or dependency change. A normal build still opens as a
 guest and is unchanged.
@@ -23,6 +24,14 @@ refuses are in the
 `AccountProjection.baseOf`, and now marks its tables changed in each write
 transaction.
 
+One fault in existing code was found and fixed: `AccountStore` refused a
+download whose status history came from this device's own `task.edit`
+(it allowed only `task.create` and `task.status`), although the protocol,
+the codec and the server allow an edit to carry the status group. A device
+that saved status together with another field then stopped in `blocked`.
+The backend check found it; the in-memory test server now sends status
+history, and the new test fails without the fix.
+
 A local account profile cannot accept a task before its first server
 snapshot, so a flag that only swapped the repository would have shown an
 empty, read-only screen. The preview therefore also starts the worker; it
@@ -34,7 +43,9 @@ takes a fixed access token for a synthetic account in place of sign-in.
   and `flutter analyze --no-pub` passed. `flutter test --no-pub --timeout 120s`
   passed 476 (467 before; 9 new in `test/account_task_repository_test.dart`).
 - The new tests use real SQLite files and the in-memory server from the
-  worker tests, which accepts every operation and does not check bases.
+  worker tests, which accepts every operation and does not check bases. It
+  now sends a status history event with each status change, as the server
+  does.
   They cover: an empty profile refusing a task before its snapshot; create,
   edit of five fields and completion shown by the stream as each commits,
   with the bases written (pending predecessor, absent, downloaded revision)
@@ -42,12 +53,15 @@ takes a fixed access token for a synthetic account in place of sign-in.
   the download is failing; a second device's stream showing a task after
   its worker's pass with no read request, then its rename and completion
   reaching the first; an edit of a field that changed since the editor
-  opened refused, an untouched field not blocking, and an unchanged save
-  writing nothing; tags, milestones, delete, tag and snooze calls refused
-  with nothing written; the preview accepting only a loopback `http`
-  backend and a token naming an account, without echoing the token; a save
-  starting an upload and the notice following the worker into a refused
-  session. One widget test runs the real task screen over an account
+  opened refused, an untouched field not blocking, an unchanged save
+  writing nothing, and status with another field saved as one edit and
+  downloaded again; tags, milestones, repeat, delete, tag and snooze calls
+  refused with nothing written; a downloaded task edited here keeping no
+  creation time; the preview accepting only a loopback `http` backend
+  (`127.0.0.1`, `localhost`, `::1`) and a token naming an account, without
+  echoing the token; a save starting an upload without rewriting the
+  notice, the notice saying paused after `suspend`, and following the
+  worker into a refused session. One widget test runs the real task screen over an account
   profile (in-memory SQLite): a task from another device appears after
   this device's pass, a task is captured and one completed from the screen,
   the other device receives both, and the notice text updates.
@@ -64,15 +78,27 @@ takes a fixed access token for a synthetic account in place of sign-in.
   the three chained commands. A renames again, uploads with the download
   failing, renames once more on the receipt, and the server applied that
   too. Client B's stream shows every field after its first sync without a
-  read call. B reopens the task; A's stream shows it after A's pass (5
-  commands from A, 1 from B, every field applied).
+  read call. B reopens the task and changes its notes in one edit; A's
+  stream shows both after A's pass (5 commands from A, 1 from B, every
+  field applied). Rerun after the review changes, together with
+  `tool/test_backend_worker.py`; both passed.
+- The independent review found no blocking defect. Changed after it: the
+  notice no longer says synced for a suspended worker or rewrites itself
+  on every background pass, and says that a change the server did not
+  accept is not shown; refused actions show that they are not available
+  instead of asking to try again; an unusable preview configuration is
+  printed to the debug console (without the token); the worker is resumed
+  and suspended on show and hide, not on focus; `baseOf` names its error
+  when a value comes from another entity; an untouched title with outer
+  spaces is no longer proposed; creation time is taken only from a
+  creation on this device; one task is re-read after a save, not all.
 - `flutter build apk --debug` built `app-debug.apk`. It was not installed or run.
 
 ### Not verified or not done
 
 - The preview has not been run in the app on Windows or Android. The entry
-  point's flag handling, the lifecycle calls (`resume` on return,
-  `suspend` on leaving) and the 10-second poll are compiled and analyzed
+  point's flag handling, the lifecycle calls (`resume` when shown,
+  `suspend` when hidden) and the 10-second poll are compiled and analyzed
   only. No launcher creates the synthetic account and starts the app; the
   values must be supplied by hand, and how to pass the token without
   putting it on a command line is undecided.
@@ -88,7 +114,17 @@ takes a fixed access token for a synthetic account in place of sign-in.
   "Created" and "Updated" in the editor are this device's command times
   only.
 - Conflicts, held operations and recovery states are not shown; the notice
-  gives one sentence per worker state.
+  gives one sentence per worker state. An edit the server answers with a
+  conflict disappears from the list with no other sign. No test covers a
+  conflict or equivalent outcome through the read model.
+- The store's status-history fix is covered through the worker and the
+  backend check, not by a test of `applyPull` on its own.
+- A task whose values this build cannot read is left out of the list
+  without a count. The guest wording ("Saved on this device", the sync
+  dialog in the app bar) still shows in the preview. Two spellings of the
+  same backend address open different preview files.
+- `baseOf` for a default-view preference whose value comes from a view
+  deletion throws; nothing calls it for preferences yet.
 - Reading projects every task on each change. It was not measured on a
   large profile.
 - The account in the preview is taken from the token without verifying it

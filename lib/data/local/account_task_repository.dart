@@ -66,7 +66,7 @@ final class AccountTaskRepository implements TaskRepository {
         description: values['description'] as String? ?? '',
         status: TaskStatus.values.firstWhere((s) => s.wire == group['status']),
         priority: TaskPriority.values.byName(values['priority'] as String),
-        createdAt: view.firstLocalCommand ?? unknownTime,
+        createdAt: view.createdHere ?? unknownTime,
         updatedAt: view.lastLocalCommand ?? unknownTime,
         completedAt: completed == null
             ? null
@@ -200,7 +200,12 @@ final class AccountTaskRepository implements TaskRepository {
         // show what the editor opened with: its base is what was seen.
         final changes =
             <String, (Object?, Object?, Object?)>{
-              'title': (base.title, shown.title, title),
+              // An untouched title is not a change, whatever its spacing.
+              'title': (
+                base.title,
+                shown.title,
+                draft.title == base.title ? base.title : title,
+              ),
               'description': (
                 base.description,
                 shown.description,
@@ -254,8 +259,7 @@ final class AccountTaskRepository implements TaskRepository {
           );
         }
       }
-      final views = await _store.tasks();
-      final view = views.where((v) => v.id == id).firstOrNull;
+      final view = (await _store.tasks(only: id)).firstOrNull;
       final task = view != null && view.projection.visible ? _task(view) : null;
       if (task == null) throw StateError('Task is no longer available.');
       return task;

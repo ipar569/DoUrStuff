@@ -335,11 +335,14 @@ adapter. Release and profile builds ignore the values.
   stops in `signInRequired` and the notice says to restart.
 - The file lives under `development-preview/` in the app support
   directory, apart from the `profiles/` roots that sign-in uses.
-- A save calls the worker's `kick`. Returning to the foreground calls
-  `resume`, leaving it calls `suspend`. The preview polls every 10 seconds.
+- A save calls the worker's `kick`. The app being shown calls `resume`,
+  being hidden calls `suspend`; regaining focus alone does neither, so it
+  cannot cut a retry delay short. The preview polls every 10 seconds.
 - A notice above the task list states that this is a preview, what is not
-  available, and the worker's state in words. It never shows content,
-  error text or the token.
+  available, and the worker's state in words. It says "last sync
+  completed" only after a completed pass, "paused" while suspended, and
+  does not change for background passes that follow a completed one. It
+  never shows content, error text or the token.
 - Backup, restore and reminders are not offered in the preview.
 
 Not done: sign-in does not open this path, the guest profile and the

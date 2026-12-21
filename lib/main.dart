@@ -21,13 +21,22 @@ Future<void> main() async {
   AppDatabase? database;
   try {
     final directory = await getApplicationSupportDirectory();
-    final config = AccountPreviewConfig.fromEnvironment();
+    final AccountPreviewConfig? config;
+    try {
+      config = AccountPreviewConfig.fromEnvironment();
+    } on Object catch (error) {
+      // Debug builds only; these messages never carry the token.
+      debugPrint('Account preview not started: $error');
+      rethrow;
+    }
     if (config != null) {
       // Development only: a debug build pointed at the local test backend.
       final preview = await AccountPreview.open(directory, config);
       AppLifecycleListener(
-        onResume: preview.worker.resume,
-        onPause: preview.worker.suspend,
+        // Shown and hidden, not focus: regaining focus on a desktop must
+        // not cut a retry delay short.
+        onShow: preview.worker.resume,
+        onHide: preview.worker.suspend,
       );
       runApp(
         DoUrStuffApp(
