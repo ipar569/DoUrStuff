@@ -130,6 +130,10 @@ takes a fixed access token for a synthetic account in place of sign-in.
   without a count. The guest wording ("Saved on this device", the sync
   dialog in the app bar) still shows in the preview. Two spellings of the
   same backend address open different preview files.
+- The notice is not a live region, so a change of sync state is not
+  announced to a screen reader. A failure while opening the preview
+  profile shows the storage-failure screen with no message; only an
+  unusable configuration is printed.
 - `baseOf` for a default-view preference whose value comes from a view
   deletion throws; nothing calls it for preferences yet.
 - Reading projects every task on each change. It was not measured on a
