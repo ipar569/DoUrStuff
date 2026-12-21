@@ -22,10 +22,10 @@ goes in [re-plan verification](verification/replan.md).
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 first sync slice (3.3) | In progress. Transport adapter merged (PR 48): two SQLite clients converge through it against local PostgreSQL. Open: access token, project configuration and server epoch for the app, foreground worker (with the [reply-handling decisions](architecture/phase-3-sync.md#transport-adapter) recorded for it), account read model behind a development flag |
+| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. Neither is connected to the app. Open: access token, project configuration and server epoch for the app, wiring the worker to sign-in and app lifecycle, account read model behind a development flag |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S2 (foreground worker, then the read model) and S1 (the Android exchange above), then S3 and R1.
+**Next:** S2 (the account read model and connecting the worker to the app) and S1 (the Android exchange above), then S3 and R1.
 
 ## Phase 1: foundation
 
@@ -72,8 +72,10 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-**Now:** milestone 3.3 first sync slice: the transport adapter merged in
-PR 48; next is the per-profile foreground worker. Milestone 3.2 still has
+**Now:** milestone 3.3 first sync slice: the transport adapter (PR 48) and
+the per-profile sync worker (PR 49) are merged but not connected to the app;
+next is the account read model behind a development flag and the app-side
+token, configuration and server epoch. Milestone 3.2 still has
 open: live Android browser exchange, replay and sign-out (emulator for local
 work; physical device stays a separate gate) and the profile probe with
 Android Keystore; the dormant profile lifecycle merged in PR 38. See the

@@ -58,6 +58,35 @@ final class AccountProposal {
       Map.unmodifiable(_projectedOutcomes);
 }
 
+/// This store was superseded: the profile was opened again, or invalidated.
+final class StaleAccountProfile extends StateError {
+  StaleAccountProfile() : super('Stale account callback.');
+}
+
+final class AccountSyncState {
+  const AccountSyncState({
+    required this.cursor,
+    required this.deviceEpoch,
+    required this.nextSequence,
+    required this.requiresRecovery,
+    required this.unreconciled,
+  });
+
+  /// Null until the first snapshot is installed.
+  final AccountCursor? cursor;
+  final String deviceEpoch;
+  final int nextSequence;
+
+  /// Set by a snapshot or pull that proved missing local history, or by
+  /// pending work that was written under another server epoch.
+  final bool requiresRecovery;
+
+  /// Local operations exist that no upload can settle: ones the server has
+  /// consumed without a receipt to show for it, or ones written under an
+  /// earlier device identity.
+  final bool unreconciled;
+}
+
 /// Local-only foundation. No transport, auth or guest command path calls this.
 /// Every operation checks a persisted profile generation inside its transaction.
 final class AccountStore {
@@ -152,7 +181,7 @@ final class AccountStore {
     if (profile.read<String>('profile_id') != _profileId ||
         state.read<String>('owner_id') != ownerId ||
         state.read<int>('generation') != generation) {
-      throw StateError('Stale account callback.');
+      throw StaleAccountProfile();
     }
     return state;
   }
@@ -164,6 +193,81 @@ final class AccountStore {
         ? null
         : (serverEpoch: epoch, revision: state.read<int>('cursor'));
   });
+
+  /// What a sync worker reads to choose its next step.
+  Future<AccountSyncState> syncState() => db.transaction(() async {
+    final state = await _guard();
+    final profile = await db
+        .customSelect('SELECT device_epoch,next_sequence FROM profile_metadata')
+        .getSingle();
+    final epoch = state.readNullable<String>('server_epoch');
+    final foreign = epoch == null
+        ? const <QueryRow>[]
+        : await db
+              .customSelect(
+                "SELECT 1 FROM account_operations WHERE transport_state='pending' AND origin_server_epoch<>? LIMIT 1",
+                variables: [Variable(epoch)],
+              )
+              .get();
+    return AccountSyncState(
+      cursor: epoch == null
+          ? null
+          : (serverEpoch: epoch, revision: state.read<int>('cursor')),
+      deviceEpoch: profile.read<String>('device_epoch'),
+      nextSequence: profile.read<int>('next_sequence'),
+      requiresRecovery:
+          state.read<int>('requires_recovery') != 0 || foreign.isNotEmpty,
+      unreconciled:
+          (await db
+                  .customSelect(
+                    "SELECT 1 FROM account_operations WHERE transport_state='reconcile' OR (transport_state='pending' AND device_epoch<>?) LIMIT 1",
+                    variables: [Variable(profile.read<String>('device_epoch'))],
+                  )
+                  .get())
+              .isNotEmpty,
+    );
+  });
+
+  /// The oldest operations still waiting for a receipt, in sequence order and
+  /// without a gap, sized to fit one apply request. Empty while the profile
+  /// has no snapshot or needs recovery: such work is never sent on a guess.
+  /// The same rows are returned until a result is retained for them.
+  Future<List<AccountOperation>> pendingBatch() => db.transaction(() async {
+    final state = await _guard();
+    final epoch = state.readNullable<String>('server_epoch');
+    if (epoch == null || state.read<int>('requires_recovery') != 0) {
+      return const [];
+    }
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
+    final rows = await db
+        .customSelect(
+          "SELECT envelope_json,origin_server_epoch FROM account_operations WHERE transport_state='pending' AND device_epoch=? ORDER BY sequence LIMIT ?",
+          variables: [Variable(device), Variable(maxApplyOperations)],
+        )
+        .get();
+    final batch = <AccountOperation>[];
+    var bytes = 0;
+    for (final row in rows) {
+      if (row.read<String>('origin_server_epoch') != epoch) break;
+      final operation = decodeAccountOperation(
+        jsonDecode(row.read<String>('envelope_json')),
+      );
+      if (batch.isNotEmpty && operation.sequence != batch.last.sequence + 1) {
+        break;
+      }
+      bytes += utf8.encode(jsonEncode(operation.toJson())).length + 1;
+      if (batch.isNotEmpty && bytes > maxApplyBatchBytes) break;
+      batch.add(operation);
+    }
+    return List.unmodifiable(batch);
+  });
+
+  /// Room left under the 1 MiB request bound for the cursor and framing.
+  static const maxApplyBatchBytes = 1048576 - 4096;
 
   /// Commits explicit original bases, identity, local intent history and reminder
   /// invalidation together. No network/OS action or guest translation occurs.

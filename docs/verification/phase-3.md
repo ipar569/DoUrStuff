@@ -6,9 +6,113 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 transport adapter, 21 December 2026
+## Current handoff — Phase 3.3 sync worker, 21 December 2026
 
-Branch `claude/sync-slice` from `origin/main` at `6a375d3`, PR 48. First
+Branch `claude/sync-worker` from `origin/main` at `13a2101`, PR 49. Second
+sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
+backend migration or dependency change. The app does not use the worker: it
+still opens as a guest.
+
+`AccountSyncWorker` drives one `AccountStore` through the transport port:
+device registration, first snapshot, upload of pending batches and download.
+Its states and retry rules are in the
+[architecture notes](../architecture/phase-3-sync.md#sync-worker).
+`AccountStore` gained two read methods for it, `syncState` and
+`pendingBatch`.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 467
+  (437 before; 30 new in `test/account_sync_worker_test.dart`).
+- The new tests use real SQLite files and an in-memory server written for
+  the test, which keeps contiguous device sequences, returns the original
+  receipt for a repeat, and serves a revision log and paged snapshots. It is
+  not the SQL implementation. Time is driven by the test. They cover: first
+  pass and no repeated registration or snapshot; two clients converging on
+  create and rename; a lost upload answer retried into one mutation; a
+  process ending inside an upload the server committed, then resuming from
+  the reopened file into one mutation; retry delays growing, capped,
+  jittered and reset; `Retry-After` respected and not shortened by a local
+  save; a refused session waiting for `resume`; `unsupportedProtocol`
+  blocking with an hourly retry; a deleted account being final; four server
+  conditions and a restored profile stopping for recovery with pending work
+  kept; batches of 32 in order and under the request size bound; work saved
+  during a pass; paged downloads; a first snapshot continued from staged
+  pages after a restart; an expired capture begun again; polling and
+  `suspend`; a reply the store refuses, then recovery on the slow retry; a
+  superseded profile; and `close` during a call. Added after review:
+  `resume` during a pass that is then refused; a status listener calling
+  `kick`, `suspend` and `resume`; `suspend` during a pass (one batch sent,
+  the rest kept); an `already_processed` answer leaving the operation in
+  `reconcile` and reported as `unreconciled`; a download longer than one
+  pass; a server that promises more and sends nothing; a capture that keeps
+  expiring; expiry by the device clock between pages and with the clock a
+  day ahead; and the default scheduler polling on a real 40 ms timer and
+  stopping on `suspend`.
+- The independent review found no path that uploads on a guess, loses,
+  duplicates or skips an operation. It found three state-machine faults,
+  all fixed here and covered by the tests above: a `resume` during a pass
+  that then halted was lost; calls from a status listener could throw or
+  start a second pass; and any error while probing the store ended the
+  worker for good. It also corrected statements in these documents.
+- `python tool/local_backend.py` reported nine pinned services, eight
+  healthy healthchecks and loopback-only ports (Docker Desktop was already
+  running from the previous check).
+- `python tool/test_backend_worker.py --supabase <CLI> --dart <dart>`
+  passed. It creates one synthetic Auth user and runs
+  `tool/check_backend_worker.dart`: two real SQLite stores, each with a
+  worker over `SupabaseSyncTransport`, against local PostgreSQL. Client A
+  bootstraps and creates a task; the server commits and the answer is
+  discarded, the worker goes to `retrying`, and the next pass acknowledges
+  it with one revision. A renames the task; the worker is closed inside the
+  call after the server committed and the file reopened, the operation is
+  still pending, and the new worker's pass acknowledges it with one
+  revision. Client B bootstraps as a second device, sees the renamed task
+  and completes it. A downloads; both end with the same title, status and
+  revision (3 commands, 3 revisions, 4 uploads from A). A worker with an
+  invalid token stops in `signInRequired` with nothing installed. Rerun
+  after the review changes, together with `tool/test_backend_transport.py`;
+  both passed.
+
+### Not verified or not done
+
+- The worker is not wired to the app, sign-in, the profile manager or app
+  lifecycle events. Where the app gets an access token, the project URL and
+  client key, and the server epoch is still to be built.
+- "Crash" here means the worker closed inside the call and the SQLite file
+  reopened in the same process. The process was not killed.
+- Recovery is not implemented: the worker stops in `recoveryRequired`.
+  Operations the store marks `reconcile` are left as they are.
+- Retry and poll delays were checked with a test scheduler. A real timer
+  fired only in one test, with a 40 ms poll; the backend harness runs with
+  polling off and its one retry timer is cancelled before it fires. The
+  60-second default and the real retry delays have not been waited out.
+- The in-memory test server does not check the request cursor or payload
+  identity and is not the SQL implementation; the server's own ordering of
+  `cursorExpired`, `sequenceGap` and `payloadMismatch` is exercised only by
+  the backend's SQL tests, not through the worker.
+- A device clock more than 24 hours ahead cannot complete a first sync; the
+  worker keeps retrying. No screen tells the user why.
+- A hosted project, TLS, real rate limiting, Android, and long offline
+  periods.
+- The backend harnesses are not part of CI.
+- The HTTP statuses of two server errors noted in the
+  [architecture notes](../architecture/phase-3-sync.md#sync-worker) are
+  still unchecked.
+
+### Next checks
+
+Milestone 3.3 continues with the account read model behind a development
+flag, and with what the worker needs from the app: an access token source,
+backend configuration, the server epoch, and the open
+[activation items](../backlog.md) for the profile manager. Milestone 3.2's
+Android exchange and Keystore probe remain open as described below.
+
+## Handoff — Phase 3.3 transport adapter, 21 December 2026
+
+Branch `claude/sync-slice` from `origin/main` at `6a375d3`, PR 48 (merged as
+`13a2101`). First
 sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
 backend migration or dependency change. The app does not use the adapter:
 it still opens as a guest.

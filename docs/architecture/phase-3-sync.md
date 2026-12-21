@@ -206,19 +206,84 @@ The Android emulator reaches the local stack through `adb reverse`, not its
 The adapter is not connected to the app. Still to come in milestone 3.3: a
 short-lived access token from sign-in (the stored session keeps only the
 refresh token), the project URL and client key as build configuration, how
-a new installation learns the server epoch, the foreground worker, and the
-account read model.
+a new installation learns the server epoch, and the account read model.
 
-To decide when the worker is written, because no code acts on these replies
-yet:
+## Sync worker
 
-- `unsupportedProtocol` from a status such as 400 should stop that request
-  and retry slowly, not end sync for good. One operation over the server's
-  size limit gets a 400 for its whole batch, so the worker needs a way to
-  set that operation aside.
-- 403 is also what PostgREST gives for a missing database grant, and 401
-  for a wrong client key. Signing in again cures neither, so repeated
-  `authenticationRequired` straight after a fresh sign-in must not loop.
+`AccountSyncWorker` (`lib/data/sync`) keeps one open `AccountStore` in step
+with the server through the `AccountSyncTransport` port. It is not connected
+to the app: nothing constructs it outside tests and the local harness.
+
+One pass does, in order:
+
+1. Register the device, once per worker. If the server already holds a
+   sequence from this device identity that the file has not reached, the
+   file is a restored or copied profile and the pass stops for recovery.
+2. If no snapshot is installed, download the first one. Pages are staged in
+   SQLite, so a download cut short continues from the next page after a
+   restart. A capture that runs out while paging, by the server's word or
+   by this device's clock, is begun again once.
+3. Upload pending operations, oldest first, without a sequence gap, at most
+   32 and under the 1 MiB request bound per call, until none are pending.
+4. Download changes from the checkpoint until the server reports no more.
+
+Every network call is made outside a SQLite transaction. Each reply goes to
+the store, which validates it and commits it atomically. The worker keeps no
+progress of its own, so a pass can stop at any point and the next one
+continues from SQLite. An upload whose answer was lost, or that was
+committed just before the process died, is sent again unchanged; the server
+answers a repeat with the original receipt.
+
+| Outcome of a pass | State | What happens next |
+| --- | --- | --- |
+| Completed | `idle` | Next pass on `kick`, `resume`, or the poll interval (60 seconds by default) |
+| `unavailable`, `rateLimited`, `snapshotExpired` twice | `retrying` | Retry after 2 seconds doubling to 5 minutes, shortened by up to half at random; never sooner than the server's `Retry-After` |
+| `authenticationRequired` | `signInRequired` | Nothing until `resume` |
+| `serverEpochChanged`, `cursorExpired`, `sequenceGap`, `payloadMismatch`, or recovery found locally | `recoveryRequired` | Nothing until `resume`; pending work is kept and not sent |
+| `unsupportedProtocol`, a reply the store refuses, or a local error | `blocked` | Retry after 1 hour, or on `resume`. For a local error the status names its type, never its text |
+| `accountDeleted` | `accountDeleted` | Final |
+| The profile was opened again or closed | `closed` | Final |
+
+`kick` reports a local save. It starts a pass only when the worker is idle,
+so it never shortens a retry delay and never restarts a halted worker.
+`resume` is for a new sign-in, regained connectivity or the app returning to
+the foreground: it clears the delay and runs a pass now, and if a pass is
+already running another follows it whatever that one ends in. `suspend`
+cancels the timer; a pass in flight stores the reply it is waiting for and
+stops before its next request. `close` waits for a call in flight (up to the
+transport's timeout) and stores nothing from it. Status changes are
+delivered asynchronously, so a listener may call the worker. The status
+carries a state and the server's failure code, never content or error text.
+
+A completed pass can still leave work that no upload can settle: operations
+the server consumed without a receipt to show (`reconcile`), or operations
+written under an earlier device identity. The worker does not send or alter
+them. It reports them as `unreconciled` on the `idle` status so a screen
+never shows such a profile as fully synced.
+
+First sync depends on the device clock: a snapshot capture lasts 24 hours by
+the server's clock, and a device set more than that ahead treats every
+capture as expired. The worker then stays in `retrying` and installs
+nothing; it does not correct or work around the clock.
+
+Decisions taken for the points the transport left open:
+
+- A refused session cannot loop: only `resume` leaves `signInRequired`. A
+  missing database grant or wrong client key therefore shows as one refusal
+  per sign-in, not as repeated requests.
+- `unsupportedProtocol` stops the pass and is tried again hourly rather than
+  ending sync for good. Local commands are bounded at the same 64 KiB the
+  server accepts, so an oversized operation should not reach it. If one
+  does, uploads stay blocked behind it, because sequences cannot be
+  skipped; setting such an operation aside belongs with recovery.
+
+Not done in the worker yet: recovery itself (a new snapshot after an expired
+cursor, a changed server epoch, missing local history, and operations left
+in the `reconcile` state), which milestone 3.4 owns; realtime hints; and a
+limit on how long `blocked` or `retrying` may last before the user is told.
+
+Still unchecked from the transport work:
+
 - The server raises "snapshot capacity exceeded" and "replacement not
   accepted" as database errors. They are expected to arrive as HTTP 5xx and
   so as `unavailable`, which would retry without end. The statuses PostgREST
