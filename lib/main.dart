@@ -4,7 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:flutter_timezone/flutter_timezone.dart';
+
 import 'app/app.dart';
+import 'app/reminder_dialogs.dart' show localStamp;
+import 'data/local/reminder_reconciler.dart';
+import 'data/os_reminder_notifier.dart';
+import 'data/time_policy.dart';
 import 'data/backup_files.dart';
 import 'data/local/database.dart';
 import 'data/local/task_repository.dart';
@@ -22,15 +28,41 @@ Future<void> main() async {
       File(path.join(profileDirectory.path, 'tasks.sqlite')),
     );
     await database.initializeProfile('guest');
+    final repository = LocalTaskRepository(database);
+    final notifier = await OsReminderNotifier.open();
     runApp(
       DoUrStuffApp(
-        repository: LocalTaskRepository(database),
+        repository: repository,
         backupWriter: writeBackupFile,
         backupReader: pickBackupFile,
+        deviceZone: await _deviceZone(),
+        reminders: notifier == null
+            ? null
+            : ReminderReconciler(
+                database: database,
+                readTasks: () async => (await repository.readWorkspace()).tasks,
+                notifier: notifier,
+                describe: (task) => task.due.date != null
+                    ? 'Due ${task.due.date}'
+                    : task.due.instant != null
+                    ? 'Due ${localStamp(task.due.instant!)}'
+                    : 'Reminder',
+              ),
       ),
     );
   } catch (_) {
     await database?.close();
     runApp(const StorageFailureApp());
+  }
+}
+
+/// This device's IANA zone, or UTC when the OS does not report one the
+/// bundled zone rules know. Shown wherever it is used.
+Future<String> _deviceZone() async {
+  try {
+    final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
+    return TimePolicy.zones.contains(zone) ? zone : 'UTC';
+  } on Object {
+    return 'UTC';
   }
 }

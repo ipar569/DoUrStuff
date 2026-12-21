@@ -1,7 +1,9 @@
 import 'query.dart';
 import 'recurrence.dart';
+import 'reminder.dart';
 
 export 'recurrence.dart';
+export 'reminder.dart';
 
 enum TaskPriority { none, low, medium, high }
 
@@ -102,6 +104,8 @@ final class Task {
     this.tags = const [],
     this.milestones = const [],
     this.recurrence,
+    this.reminders = const [],
+    this.snoozedUntil,
   });
   final String id, title, description;
   final TaskStatus status;
@@ -115,6 +119,13 @@ final class Task {
 
   /// Set while the task is an occurrence of a running repeating series.
   final TaskRecurrence? recurrence;
+
+  /// Reminders relative to [due], nearest the due time first.
+  final List<ReminderRule> reminders;
+
+  /// The latest snooze. Reminders up to this instant are replaced by one at
+  /// this instant; the due value is unchanged.
+  final DateTime? snoozedUntil;
   bool overdue(DateTime now, DateTime Function(DateTime) display) =>
       status.isOpen &&
       (due.date != null
@@ -137,8 +148,10 @@ class TaskDraft {
     List<String>? tagIds,
     List<Milestone>? milestones,
     this.repeat,
+    List<ReminderRule>? reminders,
   }) : tagIds = [...?tagIds],
-       milestones = [...?milestones];
+       milestones = [...?milestones],
+       reminders = [...?reminders];
   factory TaskDraft.from(Task task) => TaskDraft(
     title: task.title,
     description: task.description,
@@ -149,6 +162,7 @@ class TaskDraft {
     tagIds: task.tags.map((t) => t.id).toList(),
     milestones: task.milestones,
     repeat: task.recurrence?.rule,
+    reminders: task.reminders,
   );
 
   /// The repeat rule, or null for a task that does not repeat.
@@ -160,6 +174,7 @@ class TaskDraft {
   int? estimateMinutes;
   List<String> tagIds;
   List<Milestone> milestones;
+  List<ReminderRule> reminders;
   void validate() {
     if (title.trim().isEmpty || title.trim().length > 500) {
       throw ArgumentError('Use a title between 1 and 500 characters.');
@@ -176,6 +191,10 @@ class TaskDraft {
     if (repeat != null && due.kind == 'none') {
       throw ArgumentError('A repeating task needs a due date.');
     }
+    if (reminders.isNotEmpty && due.kind == 'none') {
+      throw ArgumentError('A reminder needs a due date.');
+    }
+    ReminderRule.validateAll(reminders);
     if (tagIds.toSet().length != tagIds.length) {
       throw ArgumentError('Duplicate tags.');
     }
@@ -241,6 +260,10 @@ abstract interface class TaskRepository {
 
   /// Cancels one open occurrence as skipped and creates the next one.
   Future<void> skipOccurrence(String id);
+
+  /// Snoozes an open task's reminders until [until], or clears the snooze
+  /// when null. The due value is never changed.
+  Future<void> snoozeTask(String id, DateTime? until);
   Future<DeleteReceipt> deleteTasks(Iterable<String> ids);
   Future<void> restoreTasks(DeleteReceipt receipt);
   Future<String> saveTag(String name, {String? id});

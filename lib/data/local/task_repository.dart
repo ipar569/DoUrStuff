@@ -44,6 +44,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       .watch()
       .asyncMap((_) => database.transaction(_readWorkspace));
 
+  /// One consistent read of everything, for callers outside a transaction.
+  Future<domain.Workspace> readWorkspace() =>
+      database.transaction(_readWorkspace);
+
   Future<domain.Workspace> _readWorkspace() async {
     final tags = {
       for (final r
@@ -186,6 +190,38 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
             r.read<int>('ordinal') == r.readNullable<int>('head'),
       );
     }
+    // Reminders. One this build cannot read is hidden, never guessed at.
+    final taskReminders = <String, List<domain.ReminderRule>>{};
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT id, task_id, rule_json FROM reminder_rules '
+              'WHERE deleted_at IS NULL AND task_id IS NOT NULL ORDER BY id',
+            )
+            .get()) {
+      try {
+        taskReminders
+            .putIfAbsent(r.read<String>('task_id'), () => [])
+            .add(
+              domain.ReminderRule.fromJson(
+                jsonDecode(r.read<String>('rule_json')),
+                id: r.read<String>('id'),
+              ),
+            );
+      } on FormatException {
+        continue;
+      }
+    }
+    for (final rules in taskReminders.values) {
+      rules.sort(_byOffset);
+    }
+    final snoozes = {
+      for (final r
+          in await database
+              .customSelect('SELECT task_id, until_instant FROM snoozes')
+              .get())
+        r.read<String>('task_id'): _instant(r.read<int>('until_instant')),
+    };
     final tasks =
         (await database
                 .customSelect(
@@ -226,6 +262,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
                 ),
                 recurrence:
                     recurrences[r.readNullable<String>('occurrence_id')],
+                reminders: List.unmodifiable(
+                  taskReminders[id] ?? <domain.ReminderRule>[],
+                ),
+                snoozedUntil: snoozes[id],
               );
             })
             .toList();
@@ -282,6 +322,24 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       'completed_at': task.completedAt?.millisecondsSinceEpoch,
     },
   };
+
+  /// Nearest the due time first; days sort after minutes of the same size.
+  static int _byOffset(domain.ReminderRule a, domain.ReminderRule b) {
+    int weight(domain.ReminderRule r) =>
+        r.unit == domain.ReminderUnit.days ? r.value * 1440 + 1 : r.value * 2;
+    final order = weight(a).compareTo(weight(b));
+    return order != 0 ? order : (a.id ?? '').compareTo(b.id ?? '');
+  }
+
+  /// Reminders are compared apart from [_fingerprint]: changing only them
+  /// is not a task edit and never becomes an occurrence override.
+  static String _reminderPrint(Iterable<domain.ReminderRule> rules) =>
+      jsonEncode(
+        ([
+          for (final r in rules) [r.id, r.toJson()],
+        ]..sort((a, b) => '${a[0]}'.compareTo('${b[0]}'))),
+      );
+
   String _fingerprint(domain.Task task) => jsonEncode({
     ..._fields(task),
     'tags': task.tags.map((t) => t.id).toList()..sort(),
@@ -312,16 +370,24 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       tagIds: draft.tagIds,
       milestones: draft.milestones,
       repeat: draft.repeat,
+      reminders: draft.reminders,
     );
     draft.validate();
     TimePolicy.validate(draft.due);
+    for (final rule in draft.reminders) {
+      // Rejects a zone the bundled rules do not know.
+      TimePolicy.resolve('2000-01-01', rule.time, rule.zone);
+    }
     return database.transaction(() async {
       final before = await _readWorkspace();
       final id = base?.id ?? _uuid.v4();
       final matches = before.tasks.where((t) => t.id == id);
       final current = matches.isEmpty ? null : matches.single;
       if (base != null &&
-          (current == null || _fingerprint(base) != _fingerprint(current))) {
+          (current == null ||
+              _fingerprint(base) != _fingerprint(current) ||
+              _reminderPrint(base.reminders) !=
+                  _reminderPrint(current.reminders))) {
         throw StateError(
           'This task changed or was deleted. Reopen it before saving; your draft is kept.',
         );
@@ -434,6 +500,26 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           ),
         );
       }
+      final reminders = <domain.ReminderRule>[];
+      for (final rule in draft.reminders) {
+        if (rule.id != null &&
+            !(current?.reminders.any((r) => r.id == rule.id) ?? false)) {
+          throw ArgumentError('Unknown reminder.');
+        }
+        reminders.add(
+          domain.ReminderRule(
+            id: rule.id ?? _uuid.v4(),
+            unit: rule.unit,
+            value: rule.value,
+            time: rule.time,
+            zone: rule.zone,
+          ),
+        );
+      }
+      reminders.sort(_byOffset);
+      final remindersChanged =
+          _reminderPrint(current?.reminders ?? const []) !=
+          _reminderPrint(reminders);
       final next = domain.Task(
         id: id,
         title: draft.title.trim(),
@@ -447,9 +533,12 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         completedAt: completed,
         tags: before.tags.where((t) => draft.tagIds.contains(t.id)).toList(),
         milestones: milestones,
+        reminders: List.unmodifiable(reminders),
+        snoozedUntil: current?.snoozedUntil,
       );
       if (current != null &&
           _fingerprint(current) == _fingerprint(next) &&
+          !remindersChanged &&
           !starting &&
           !future) {
         return current;
@@ -553,6 +642,14 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       if (jsonEncode(order) !=
           jsonEncode(current?.milestones.map((s) => s.id).toList() ?? [])) {
         await _record(id, 'task.milestone_order', {'ordered_ids': order}, now);
+      }
+      if (remindersChanged) {
+        await _saveReminders(
+          id,
+          current?.reminders ?? const [],
+          reminders,
+          now,
+        );
       }
       final template = _templateOf(next);
       if (starting) {
@@ -680,7 +777,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         database.taskTags,
         database.milestones,
       });
-      if (!starting && rec == null) return next;
+      if (!starting && rec == null && wasOpen == next.status.isOpen) {
+        return next;
+      }
       return (await _readWorkspace()).tasks.singleWhere((t) => t.id == id);
     });
   }
@@ -811,6 +910,114 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         [reason, occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
       );
 
+  /// Copies of the reminders of task [id] for the occurrence [occurrence],
+  /// with IDs derived from that occurrence.
+  Future<List<domain.ReminderRule>> _carriedReminders(
+    String id,
+    String occurrence,
+  ) async {
+    final reminders = <domain.ReminderRule>[];
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT rule_json FROM reminder_rules '
+              'WHERE task_id = ? AND deleted_at IS NULL ORDER BY id',
+              variables: [Variable(id)],
+            )
+            .get()) {
+      try {
+        reminders.add(
+          domain.ReminderRule.fromJson(
+            jsonDecode(r.read<String>('rule_json')),
+            id: _uuid.v5(occurrence, 'reminder:${reminders.length}'),
+          ),
+        );
+      } on FormatException {
+        continue;
+      }
+    }
+    return reminders;
+  }
+
+  /// Writes the difference between two reminder lists of task [id].
+  Future<void> _saveReminders(
+    String id,
+    List<domain.ReminderRule> old,
+    List<domain.ReminderRule> next,
+    int now,
+  ) async {
+    for (final rule in old) {
+      if (next.any((r) => r.id == rule.id)) continue;
+      await database.customStatement(
+        'UPDATE reminder_rules SET deleted_at=? WHERE id=?',
+        [now, rule.id],
+      );
+      await _record(rule.id!, 'reminder.delete', {
+        'task_id': id,
+        'deleted_at': now,
+      }, now);
+    }
+    for (final rule in next) {
+      final before = old.where((r) => r.id == rule.id).firstOrNull;
+      if (before != null &&
+          jsonEncode(before.toJson()) == jsonEncode(rule.toJson())) {
+        continue;
+      }
+      await database.customStatement(
+        'INSERT INTO reminder_rules(id,task_id,rule_json) VALUES (?,?,?) '
+        'ON CONFLICT(id) DO UPDATE SET rule_json=excluded.rule_json, deleted_at=NULL',
+        [rule.id, id, jsonEncode(rule.toJson())],
+      );
+      await _record(rule.id!, 'reminder.set', {
+        'task_id': id,
+        'rule': rule.toJson(),
+      }, now);
+    }
+  }
+
+  /// Removes the snooze of task [id], if it has one.
+  Future<void> _clearSnooze(String id, int now) async {
+    final removed = await database.customUpdate(
+      'DELETE FROM snoozes WHERE task_id=?',
+      variables: [Variable(id)],
+      updates: {database.snoozes},
+    );
+    if (removed == 0) return;
+    await _record('snooze:$id', 'snooze.clear', {'task_id': id}, now);
+  }
+
+  @override
+  Future<void> snoozeTask(String id, DateTime? until) =>
+      database.transaction(() async {
+        final task = (await _readWorkspace()).tasks
+            .where((t) => t.id == id)
+            .firstOrNull;
+        if (task == null) throw StateError('Task is no longer available.');
+        final now = _now;
+        if (until == null) {
+          await _clearSnooze(id, now);
+        } else {
+          if (!task.status.isOpen) {
+            throw StateError('Only an open task can be snoozed.');
+          }
+          final at = until.toUtc().millisecondsSinceEpoch;
+          if (at <= now) {
+            throw ArgumentError('Choose a time in the future.');
+          }
+          await database.customStatement(
+            'INSERT INTO snoozes(task_id,until_instant,generation,suppressed_through) VALUES (?,?,1,?) '
+            'ON CONFLICT(task_id) DO UPDATE SET until_instant=excluded.until_instant, '
+            'suppressed_through=excluded.suppressed_through, generation=generation+1',
+            [id, at, at],
+          );
+          await _record('snooze:$id', 'snooze.set', {
+            'task_id': id,
+            'until': at,
+          }, now);
+        }
+        database.markTablesUpdated({database.tasks, database.snoozes});
+      });
+
   /// Runs in the caller's transaction after task [id] opened or closed.
   Future<void> _statusChanged(
     String id, {
@@ -818,6 +1025,9 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     required String? reason,
     required int now,
   }) async {
+    // A snooze belongs to one open spell of the task: closing ends it, and
+    // reopening must not bring an old one back.
+    await _clearSnooze(id, now);
     final row = await database
         .customSelect(
           'SELECT o.id AS occurrence, o.segment_id, o.ordinal, o.skip_reason, '
@@ -912,6 +1122,41 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           'updated_at': now,
           'reason': 'recurrence_advance',
         }, now);
+        // Its reminders follow the occurrence that just closed, which may
+        // have changed since the undo.
+        final own = <domain.ReminderRule>[];
+        for (final r
+            in await database
+                .customSelect(
+                  'SELECT id, rule_json FROM reminder_rules '
+                  'WHERE task_id = ? AND deleted_at IS NULL',
+                  variables: [Variable(nextId)],
+                )
+                .get()) {
+          try {
+            own.add(
+              domain.ReminderRule.fromJson(
+                jsonDecode(r.read<String>('rule_json')),
+                id: r.read<String>('id'),
+              ),
+            );
+          } on FormatException {
+            own.add(
+              domain.ReminderRule(
+                id: r.read<String>('id'),
+                unit: domain.ReminderUnit.minutes,
+                value: 0,
+                zone: 'UTC',
+              ),
+            );
+          }
+        }
+        await _saveReminders(
+          nextId,
+          own,
+          await _carriedReminders(id, following.read<String>('occurrence')),
+          now,
+        );
       }
       return;
     }
@@ -941,11 +1186,18 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       for (var i = 0; i < template.milestones.length; i++)
         _uuid.v5(occurrence, 'milestone:$i'),
     ];
+    // Reminders carry over from the occurrence that just closed.
+    final reminders = await _carriedReminders(id, occurrence);
     final clash = await database
         .customSelect(
           'SELECT 1 FROM tasks WHERE id = ?1 UNION ALL '
-          'SELECT 1 FROM milestones WHERE id IN (SELECT value FROM json_each(?2)) LIMIT 1',
-          variables: [Variable(occurrence), Variable(jsonEncode(stepIds))],
+          'SELECT 1 FROM milestones WHERE id IN (SELECT value FROM json_each(?2)) UNION ALL '
+          'SELECT 1 FROM reminder_rules WHERE id IN (SELECT value FROM json_each(?3)) LIMIT 1',
+          variables: [
+            Variable(occurrence),
+            Variable(jsonEncode(stepIds)),
+            Variable(jsonEncode([for (final r in reminders) r.id])),
+          ],
         )
         .get();
     if (clash.isNotEmpty) return;
@@ -985,6 +1237,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           schedule: schedule,
           originalSlot: schedule.slotText(slot),
         ),
+        reminders: reminders,
       ),
       now,
     );
@@ -1079,6 +1332,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         'ordered_ids': [for (final s in task.milestones) s.id],
       }, now);
     }
+    await _saveReminders(task.id, const [], task.reminders, now);
   }
 
   @override
@@ -1499,6 +1753,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     // Tasks.
     final taskRows = await _rowStates('tasks');
     final stepRows = await _rowStates('milestones');
+    final reminderRows = await _rowStates('reminder_rules');
     final liveTasks = {for (final t in workspace.tasks) t.id: t};
     var tasksAdded = 0, tasksSame = 0, tasksDifferent = 0, tasksDeleted = 0;
     for (final source in backup.tasks) {
@@ -1526,25 +1781,33 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
               completedAt: s.completedAt,
             ),
         ],
+        reminders: source.reminders,
       );
       if (taskRows[task.id] == true) {
         tasksDeleted++;
         continue;
       }
       if (liveTasks[task.id] case final current?) {
-        _fingerprint(current) == _fingerprint(task)
+        _fingerprint(current) == _fingerprint(task) &&
+                _reminderPrint(current.reminders) ==
+                    _reminderPrint(task.reminders)
             ? tasksSame++
             : tasksDifferent++;
         continue;
       }
-      // A step ID that already belongs to something else cannot be reused.
-      if (task.milestones.any((s) => stepRows.containsKey(s.id))) {
+      // A step or reminder ID that already belongs to something else cannot
+      // be reused.
+      if (task.milestones.any((s) => stepRows.containsKey(s.id)) ||
+          task.reminders.any((r) => reminderRows.containsKey(r.id))) {
         tasksDifferent++;
         continue;
       }
       tasksAdded++;
       for (final s in task.milestones) {
         stepRows[s.id!] = false;
+      }
+      for (final r in task.reminders) {
+        reminderRows[r.id!] = false;
       }
       // An occurrence keeps its place in a series only when that series is
       // usable here and the slot is free; otherwise it arrives as a plain task.
@@ -1570,6 +1833,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           tags: task.tags,
           milestones: task.milestones,
           recurrence: linked ? rec : null,
+          reminders: task.reminders,
         ),
         now,
       );

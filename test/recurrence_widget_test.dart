@@ -167,6 +167,8 @@ void main() {
       );
       await t.pumpAndSettle();
       await t.enterText(field('Title'), title);
+      // Let the field finish bringing its caret into view before scrolling.
+      await t.pumpAndSettle();
       await save(t);
       expect(find.text('Apply changes to'), findsOneWidget);
       await t.tap(find.text(scope));

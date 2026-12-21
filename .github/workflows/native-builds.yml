@@ -73,6 +73,13 @@ jobs:
         shell: pwsh
         run: ./tool/test_windows_credentials.ps1
       - if: github.event_name == 'pull_request'
+        name: Build the synthetic reminder probe
+        run: flutter build windows --release --no-pub -t tool/reminder_probe.dart
+      - if: github.event_name == 'pull_request'
+        name: Schedule and cancel synthetic reminders with the Windows notification service
+        shell: pwsh
+        run: ./tool/test_windows_reminders.ps1
+      - if: github.event_name == 'pull_request'
         name: Verify development receiver startup and forwarding
         run: |
           python development/callback_receiver/prepare.py ci-receiver

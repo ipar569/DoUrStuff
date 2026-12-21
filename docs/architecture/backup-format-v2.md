@@ -1,5 +1,8 @@
 # Backup format v2
 
+Superseded by [format v3](backup-format-v3.md), which adds reminders.
+Version 2 files are still read. The rest of this page is kept as written.
+
 Implemented by `lib/data/backup_codec.dart`. Export and an additive restore
 are available in the app. This narrows section 11 of the
 [accepted architecture](../proposals/2026-10-03-offline-first-architecture.md)

@@ -1,3 +1,5 @@
+import 'reminder_dialogs.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,9 +15,17 @@ String dueLabel(Due due) {
 }
 
 class TaskEditor extends StatefulWidget {
-  const TaskEditor({super.key, required this.repository, this.task});
+  const TaskEditor({
+    super.key,
+    required this.repository,
+    this.task,
+    this.reminderZone = 'UTC',
+  });
   final TaskRepository repository;
   final Task? task;
+
+  /// IANA zone of this device, used for reminders of date-only tasks.
+  final String reminderZone;
   @override
   State<TaskEditor> createState() => _TaskEditorState();
 }
@@ -42,6 +52,7 @@ class _TaskEditorState extends State<TaskEditor> {
       zone;
   late final Stream<Workspace> workspace;
   final steps = <_Step>[];
+  final reminders = <ReminderRule>[];
   bool busy = false, later = false;
   String kind = 'none';
   // Repeat controls. 'custom' exposes the interval, unit and weekdays.
@@ -96,6 +107,7 @@ class _TaskEditorState extends State<TaskEditor> {
           : 'never';
     }
     steps.addAll(draft.milestones.map(_Step.new));
+    reminders.addAll(draft.reminders);
     workspace = widget.repository.watchWorkspace();
   }
 
@@ -226,6 +238,8 @@ class _TaskEditorState extends State<TaskEditor> {
           )
           .toList();
       draft.repeat = _rule();
+      // Reminders are relative to the due value and go when it goes.
+      draft.reminders = kind == 'none' ? [] : [...reminders];
       draft.validate();
       var scope = RecurrenceScope.thisOccurrence;
       final rec = _recurrence;
@@ -367,6 +381,7 @@ class _TaskEditorState extends State<TaskEditor> {
                     ),
                     const SizedBox(height: 16),
                     ..._repeatControls(),
+                    ..._reminderControls(),
                     if (kind == 'timed') ...[
                       _field(time, 'Time (24-hour)', hint: 'HH:mm'),
                       RawAutocomplete<String>(
@@ -577,6 +592,86 @@ class _TaskEditorState extends State<TaskEditor> {
     ),
   );
   final _zoneFocus = FocusNode();
+
+  void _addReminder(ReminderRule rule) {
+    if (reminders.any((r) => r.key == rule.key)) return;
+    setState(() => reminders.add(rule));
+  }
+
+  List<Widget> _reminderControls() {
+    if (kind == 'none') {
+      return [
+        if (reminders.isNotEmpty) ...[
+          const Text(
+            'Reminders need a due date. Saving without one removes them.',
+          ),
+          const SizedBox(height: 16),
+        ],
+      ];
+    }
+    ReminderRule preset(ReminderUnit unit, int value) =>
+        ReminderRule(unit: unit, value: value, zone: widget.reminderZone);
+    final dateOnly = reminders.firstOrNull;
+    return [
+      Text('Reminders', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final rule in reminders)
+            InputChip(
+              label: Text(rule.label),
+              deleteButtonTooltipMessage: 'Remove reminder: ${rule.label}',
+              onDeleted: () => setState(() => reminders.remove(rule)),
+            ),
+          if (reminders.length < ReminderRule.maxPerTask)
+            PopupMenuButton<String>(
+              tooltip: 'Add reminder',
+              onSelected: (v) async {
+                switch (v) {
+                  case 'due':
+                    _addReminder(preset(ReminderUnit.minutes, 0));
+                  case 'hour':
+                    _addReminder(preset(ReminderUnit.minutes, 60));
+                  case 'day':
+                    _addReminder(preset(ReminderUnit.days, 1));
+                  default:
+                    final rule = await askCustomReminder(
+                      context,
+                      widget.reminderZone,
+                    );
+                    if (rule != null && mounted) _addReminder(rule);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'due', child: Text('At due time')),
+                PopupMenuItem(value: 'hour', child: Text('1 hour before')),
+                PopupMenuItem(value: 'day', child: Text('1 day before')),
+                PopupMenuItem(value: 'custom', child: Text('Custom…')),
+              ],
+              child: const Chip(
+                avatar: Icon(Icons.add_alert_outlined, size: 18),
+                label: Text('Add reminder'),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Text(
+        kind == 'date'
+            ? 'A date-only task is due at '
+                  '${dateOnly?.time ?? ReminderRule.defaultTime} '
+                  '(${dateOnly?.zone ?? widget.reminderZone}) for reminders. '
+                  'Notifications show only where reminders are turned on.'
+            : 'Notifications show only on devices where reminders are '
+                  'turned on. A repeating task keeps its reminders.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 16),
+    ];
+  }
 
   List<Widget> _repeatControls() {
     if (!_canRepeat) {

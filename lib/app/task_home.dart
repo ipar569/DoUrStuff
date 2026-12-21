@@ -1,3 +1,6 @@
+import '../data/local/reminder_reconciler.dart';
+import 'reminder_dialogs.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,10 +21,18 @@ class TaskHome extends StatefulWidget {
     required this.repository,
     this.backupWriter,
     this.backupReader,
+    this.reminders,
+    this.deviceZone = 'UTC',
   });
   final TaskRepository repository;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
+
+  /// Null where this platform has no reminder notifications.
+  final ReminderReconciler? reminders;
+
+  /// IANA zone of this device, used for reminders of date-only tasks.
+  final String deviceZone;
   @override
   State<TaskHome> createState() => _TaskHomeState();
 }
@@ -53,6 +64,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     subscription = widget.repository.watchWorkspace().listen(
       (w) {
         if (!mounted) return;
+        // Every committed change, and the first read after launch.
+        widget.reminders?.reconcile();
         setState(() {
           workspace = w;
           loadError = null;
@@ -88,7 +101,11 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+    if (state == AppLifecycleState.resumed && mounted) {
+      // Time passed while away: refill the scheduled reminders.
+      widget.reminders?.reconcile();
+      setState(() {});
+    }
   }
 
   @override
@@ -225,7 +242,11 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => TaskEditor(repository: widget.repository, task: task),
+        builder: (_) => TaskEditor(
+          repository: widget.repository,
+          task: task,
+          reminderZone: widget.deviceZone,
+        ),
       ),
     );
     if (saved == true) message('Task saved on this device.');
@@ -460,6 +481,18 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             manageTags();
           },
         ),
+        if (widget.reminders case final reminders?)
+          ListTile(
+            leading: const Icon(Icons.notifications_outlined),
+            title: const Text('Reminders'),
+            onTap: () {
+              if (drawer) Navigator.pop(context);
+              showDialog<void>(
+                context: context,
+                builder: (_) => ReminderSettingsDialog(reminders: reminders),
+              );
+            },
+          ),
         ListTile(
           leading: const Icon(Icons.save_alt),
           title: const Text('Back up data'),
@@ -551,7 +584,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                 builder: (c) => AlertDialog(
                   title: const Text('Saved on this device'),
                   content: const Text(
-                    'Everything here works offline. Cloud sync, calendar, recurrence and reminders arrive in later phases.',
+                    'Everything here works offline. Cloud sync and the calendar arrive in later phases.',
                   ),
                   actions: [
                     TextButton(
@@ -885,6 +918,25 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     onSkip: () => run(
       () => widget.repository.skipOccurrence(task.id),
       success: 'Occurrence skipped. The next one was added.',
+    ),
+    onSnooze: () async {
+      final until = await askSnooze(context);
+      if (until == null) return;
+      if (!until.isAfter(DateTime.now().toUtc())) {
+        message('Choose a time in the future.');
+        return;
+      }
+      final on = widget.reminders?.status.value.enabled ?? false;
+      await run(
+        () => widget.repository.snoozeTask(task.id, until),
+        success: on
+            ? 'Snoozed until ${localStamp(until)}. The due date is unchanged.'
+            : 'Snoozed until ${localStamp(until)}. Reminders are off on this device.',
+      );
+    },
+    onClearSnooze: () => run(
+      () => widget.repository.snoozeTask(task.id, null),
+      success: 'Snooze cleared.',
     ),
   );
 }

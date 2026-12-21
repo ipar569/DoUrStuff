@@ -6,6 +6,7 @@ import 'theme.dart';
 import 'backup_dialog.dart';
 export 'theme.dart';
 
+import '../data/local/reminder_reconciler.dart';
 import '../domain/task.dart';
 
 class DoUrStuffApp extends StatelessWidget {
@@ -14,10 +15,14 @@ class DoUrStuffApp extends StatelessWidget {
     required this.repository,
     this.backupWriter,
     this.backupReader,
+    this.reminders,
+    this.deviceZone = 'UTC',
   });
   final TaskRepository repository;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
+  final ReminderReconciler? reminders;
+  final String deviceZone;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -28,6 +33,8 @@ class DoUrStuffApp extends StatelessWidget {
       repository: repository,
       backupWriter: backupWriter,
       backupReader: backupReader,
+      reminders: reminders,
+      deviceZone: deviceZone,
     ),
   );
 }
