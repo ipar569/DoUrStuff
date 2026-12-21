@@ -26,8 +26,12 @@ within a window, so they can be late; see
 [reminders](docs/architecture/reminders-v1.md). They are checked on an
 Android emulator only, not on a physical device.
 
+The calendar shows due dates as an agenda or a month, including later
+occurrences of repeating tasks; see
+[calendar](docs/architecture/calendar-v1.md).
+
 Accounts/sync remain Phase 3 and do not carry recurrence or reminders yet;
-the calendar is not implemented; release hardening remains Phase 5.
+release hardening remains Phase 5.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device
@@ -61,6 +65,11 @@ Actual Flutter widget render with synthetic SQLite data (not an installed-device
 [Narrow-screen preview](docs/screenshots/phase-2-390.png) and
 [task editor](docs/screenshots/phase-2-800.png). Regenerate with
 `flutter test tool/render_preview.dart`; set FLUTTER_ROOT to the SDK if needed.
+Calendar: [agenda](docs/screenshots/calendar-agenda-1100.png),
+[month](docs/screenshots/calendar-month-1100.png) and narrow
+[agenda](docs/screenshots/calendar-agenda-390.png) and
+[month](docs/screenshots/calendar-month-390.png), from
+`flutter test tool/render_calendar.dart`.
 
 ## Quick start
 

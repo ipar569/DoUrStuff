@@ -18,12 +18,13 @@ goes in [re-plan verification](verification/replan.md).
 | L1 backup | Done (PRs 41 and 42): validated format v1, export to file or text, previewed additive restore from file or pasted text. Open: Android export to a user-chosen location, overwrite/copy-as-new choices, installed-device checks. Restore edge tests added 21 December. Large restores made fast 21 December without a schema change: 5,000 tasks restore in 6.7 s on the development PC, 2,000 in 2.4 s, down from 51.6 s ([measurement](verification/replan.md)). Open: progress display during restore; an `outbox(entity_id, sequence)` index (schema v4) if ordinary commands slow down as the journal grows |
 | L2 recurrence | Done locally (PR 43): daily/weekly/monthly/custom rules, complete-and-advance, skip, edit this or this-and-future, backup format v2. See [recurrence v1](architecture/recurrence-v1.md). Open: look-ahead list of future occurrences, delete-series choice, undo for skip, installed-device checks; sync of recurrence is S4 |
 | L3 reminders | Done locally (PR 46): reminders before the due value, snooze, registration with Android and Windows notifications, repair on start, backup format v3. See [reminders v1](architecture/reminders-v1.md). Open: open the task from a notification, snooze from the notification, Android 13+ permission and physical-device checks, displayed Windows toast check; sync of reminders is S4 |
-| L4 calendar, L5 faster capture | Not started |
+| L4 calendar | Done locally (PR 47): agenda and month views over due dates, with later occurrences of repeating tasks computed for display. See [calendar v1](architecture/calendar-v1.md). Open: add a task on a chosen day, drag to reschedule, week view, installed-device checks |
+| L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
 | S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S1 (the Android exchange above), then S2 and L4 calendar.
+**Next:** S1 (the Android exchange above), then S2, S3 and R1.
 
 ## Phase 1: foundation
 

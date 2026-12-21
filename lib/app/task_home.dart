@@ -12,6 +12,7 @@ import 'task_editor.dart';
 import 'query_editor.dart';
 import 'due_date_button.dart';
 import 'backup_dialog.dart';
+import 'calendar_view.dart';
 import 'task_tile.dart';
 import 'theme.dart';
 
@@ -50,6 +51,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   String? activeView, error, loadError;
   CivilDate? captureDate;
   bool saving = false, initialized = false, selecting = false;
+  bool calendar = false;
   @override
   void initState() {
     super.initState();
@@ -391,7 +393,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         sectionLabel('Your workspace'),
         for (final v in BuiltInView.values)
           ListTile(
-            selected: activeView == null && query.builtIn == v,
+            selected: !calendar && activeView == null && query.builtIn == v,
             leading: Icon(switch (v) {
               BuiltInView.all => Icons.inbox_outlined,
               BuiltInView.today => Icons.today_outlined,
@@ -415,6 +417,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                   ),
             onTap: () {
               setState(() {
+                calendar = false;
                 activeView = null;
                 query = TaskQuery(builtIn: v);
                 search.clear();
@@ -423,11 +426,24 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
               if (drawer) Navigator.pop(context);
             },
           ),
+        ListTile(
+          selected: calendar,
+          leading: const Icon(Icons.calendar_month_outlined),
+          title: const Text('Calendar'),
+          onTap: () {
+            setState(() {
+              calendar = true;
+              selecting = false;
+              selected.clear();
+            });
+            if (drawer) Navigator.pop(context);
+          },
+        ),
         const Divider(),
         sectionLabel('Saved views'),
         for (final v in workspace?.views ?? <SavedView>[])
           ListTile(
-            selected: activeView == v.id,
+            selected: !calendar && activeView == v.id,
             title: Text(v.name),
             leading: Icon(
               workspace?.defaultViewId == v.id
@@ -436,6 +452,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             ),
             onTap: () {
               setState(() {
+                calendar = false;
                 activeView = v.id;
                 query = v.query.copy();
                 search.text = query.search;
@@ -536,12 +553,15 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         MediaQuery.textScalerOf(context).scale(1) < 1.6;
     final now = DateTime.now();
     final tokens = context.tokens;
-    final tasks = query.apply(workspace?.tasks ?? [], now: now);
+    final tasks = calendar
+        ? workspace?.tasks ?? const <Task>[]
+        : query.apply(workspace?.tasks ?? [], now: now);
     final openCount = tasks.where((t) => t.status.isOpen).length;
     final groups = query.groups(tasks);
-    final heading =
-        workspace?.views.where((v) => v.id == activeView).firstOrNull?.name ??
-        viewLabel(query.builtIn);
+    final heading = calendar
+        ? 'Calendar'
+        : workspace?.views.where((v) => v.id == activeView).firstOrNull?.name ??
+              viewLabel(query.builtIn);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyN, control: true):
@@ -584,7 +604,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                 builder: (c) => AlertDialog(
                   title: const Text('Saved on this device'),
                   content: const Text(
-                    'Everything here works offline. Cloud sync and the calendar arrive in later phases.',
+                    'Everything here works offline. Cloud sync arrives in a later phase.',
                   ),
                   actions: [
                     TextButton(
@@ -641,160 +661,168 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                                 const SizedBox(height: 24),
                                 captureForm(),
                                 const SizedBox(height: 24),
-                                if (searchExpanded) ...[
-                                  TextField(
-                                    key: const ValueKey('search'),
-                                    maxLength: 2000,
-                                    controller: search,
-                                    focusNode: searchFocus,
-                                    onChanged: (v) => setState(() {
-                                      query.search = v;
-                                      selected.clear();
-                                    }),
-                                    decoration: InputDecoration(
-                                      labelText: 'Search tasks',
-                                      counterText: '',
-                                      prefixIcon: const Icon(Icons.search),
-                                      suffixIcon: IconButton(
-                                        tooltip: 'Collapse search',
-                                        icon: const Icon(Icons.close),
-                                        onPressed: () {
-                                          setState(
-                                            () => searchExpanded = false,
-                                          );
-                                          searchButtonFocus.requestFocus();
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                ],
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    if (!searchExpanded)
-                                      OutlinedButton.icon(
-                                        focusNode: searchButtonFocus,
-                                        onPressed: () {
-                                          setState(() => searchExpanded = true);
-                                          searchFocus.requestFocus();
-                                        },
-                                        icon: const Icon(Icons.search),
-                                        label: Text(
-                                          query.search.trim().isEmpty
-                                              ? 'Search'
-                                              : 'Search (active)',
-                                        ),
-                                      ),
-                                    OutlinedButton.icon(
-                                      onPressed: filters,
-                                      icon: const Icon(Icons.tune),
-                                      label: const Text('Filters & sort'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => saveView(),
-                                      child: const Text('Save view'),
-                                    ),
-                                    if (activeView != null)
-                                      PopupMenuButton<String>(
-                                        tooltip: 'Saved view options',
-                                        onSelected: (v) async {
-                                          if (v == 'edit') {
-                                            await saveView(update: true);
-                                          }
-                                          if (v == 'default') {
-                                            await run(
-                                              () => widget.repository
-                                                  .setDefaultView(activeView),
-                                            );
-                                          }
-                                          if (v == 'clearDefault') {
-                                            await run(
-                                              () => widget.repository
-                                                  .setDefaultView(null),
-                                            );
-                                          }
-                                          if (v == 'delete' &&
-                                              context.mounted &&
-                                              await confirmDialog(
-                                                context,
-                                                'Delete saved view?',
-                                                'Tasks will be kept. A deleted default falls back to All Tasks.',
-                                                'Delete',
-                                              )) {
-                                            await run(
-                                              () => widget.repository
-                                                  .deleteView(activeView!),
-                                            );
-                                          }
-                                        },
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem(
-                                            value: 'edit',
-                                            child: Text(
-                                              'Update name and current settings',
-                                            ),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'default',
-                                            child: Text(
-                                              'Use as startup default',
-                                            ),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'clearDefault',
-                                            child: Text(
-                                              'Use All Tasks as default',
-                                            ),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'delete',
-                                            child: Text('Delete saved view'),
-                                          ),
-                                        ],
-                                      ),
-                                    TextButton(
-                                      onPressed: () => setState(() {
-                                        selecting = !selecting;
+                                if (!calendar) ...[
+                                  if (searchExpanded) ...[
+                                    TextField(
+                                      key: const ValueKey('search'),
+                                      maxLength: 2000,
+                                      controller: search,
+                                      focusNode: searchFocus,
+                                      onChanged: (v) => setState(() {
+                                        query.search = v;
                                         selected.clear();
                                       }),
-                                      child: Text(
-                                        selecting
-                                            ? 'Cancel selection'
-                                            : 'Select tasks',
+                                      decoration: InputDecoration(
+                                        labelText: 'Search tasks',
+                                        counterText: '',
+                                        prefixIcon: const Icon(Icons.search),
+                                        suffixIcon: IconButton(
+                                          tooltip: 'Collapse search',
+                                          icon: const Icon(Icons.close),
+                                          onPressed: () {
+                                            setState(
+                                              () => searchExpanded = false,
+                                            );
+                                            searchButtonFocus.requestFocus();
+                                          },
+                                        ),
                                       ),
                                     ),
+                                    const SizedBox(height: 12),
                                   ],
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  '${tasks.length} unique task${tasks.length == 1 ? '' : 's'} · ${groupLabel(query.group)} · ${sortLabel(query.sort)}',
-                                  style: Theme.of(context).textTheme.labelMedium
-                                      ?.copyWith(color: tokens.muted),
-                                ),
-                                if (selecting)
                                   Wrap(
                                     spacing: 8,
+                                    runSpacing: 8,
                                     children: [
-                                      TextButton(
-                                        onPressed: () => setState(
-                                          () => selected.addAll(
-                                            tasks.map((t) => t.id),
+                                      if (!searchExpanded)
+                                        OutlinedButton.icon(
+                                          focusNode: searchButtonFocus,
+                                          onPressed: () {
+                                            setState(
+                                              () => searchExpanded = true,
+                                            );
+                                            searchFocus.requestFocus();
+                                          },
+                                          icon: const Icon(Icons.search),
+                                          label: Text(
+                                            query.search.trim().isEmpty
+                                                ? 'Search'
+                                                : 'Search (active)',
                                           ),
                                         ),
-                                        child: const Text('Select all results'),
+                                      OutlinedButton.icon(
+                                        onPressed: filters,
+                                        icon: const Icon(Icons.tune),
+                                        label: const Text('Filters & sort'),
                                       ),
                                       TextButton(
-                                        onPressed: selected.isEmpty
-                                            ? null
-                                            : () => remove(selected),
+                                        onPressed: () => saveView(),
+                                        child: const Text('Save view'),
+                                      ),
+                                      if (activeView != null)
+                                        PopupMenuButton<String>(
+                                          tooltip: 'Saved view options',
+                                          onSelected: (v) async {
+                                            if (v == 'edit') {
+                                              await saveView(update: true);
+                                            }
+                                            if (v == 'default') {
+                                              await run(
+                                                () => widget.repository
+                                                    .setDefaultView(activeView),
+                                              );
+                                            }
+                                            if (v == 'clearDefault') {
+                                              await run(
+                                                () => widget.repository
+                                                    .setDefaultView(null),
+                                              );
+                                            }
+                                            if (v == 'delete' &&
+                                                context.mounted &&
+                                                await confirmDialog(
+                                                  context,
+                                                  'Delete saved view?',
+                                                  'Tasks will be kept. A deleted default falls back to All Tasks.',
+                                                  'Delete',
+                                                )) {
+                                              await run(
+                                                () => widget.repository
+                                                    .deleteView(activeView!),
+                                              );
+                                            }
+                                          },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem(
+                                              value: 'edit',
+                                              child: Text(
+                                                'Update name and current settings',
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'default',
+                                              child: Text(
+                                                'Use as startup default',
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'clearDefault',
+                                              child: Text(
+                                                'Use All Tasks as default',
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text('Delete saved view'),
+                                            ),
+                                          ],
+                                        ),
+                                      TextButton(
+                                        onPressed: () => setState(() {
+                                          selecting = !selecting;
+                                          selected.clear();
+                                        }),
                                         child: Text(
-                                          'Delete ${selected.length} selected',
+                                          selecting
+                                              ? 'Cancel selection'
+                                              : 'Select tasks',
                                         ),
                                       ),
                                     ],
                                   ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '${tasks.length} unique task${tasks.length == 1 ? '' : 's'} · ${groupLabel(query.group)} · ${sortLabel(query.sort)}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(color: tokens.muted),
+                                  ),
+                                  if (selecting)
+                                    Wrap(
+                                      spacing: 8,
+                                      children: [
+                                        TextButton(
+                                          onPressed: () => setState(
+                                            () => selected.addAll(
+                                              tasks.map((t) => t.id),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Select all results',
+                                          ),
+                                        ),
+                                        TextButton(
+                                          onPressed: selected.isEmpty
+                                              ? null
+                                              : () => remove(selected),
+                                          child: Text(
+                                            'Delete ${selected.length} selected',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                ],
                                 if (loadError != null) ...[
                                   Text(loadError!),
                                   TextButton(
@@ -813,7 +841,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                           const SliverToBoxAdapter(
                             child: Center(child: CircularProgressIndicator()),
                           ),
-                        if (workspace != null && tasks.isEmpty)
+                        if (workspace != null && tasks.isEmpty && !calendar)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.all(32),
@@ -861,32 +889,43 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                               ),
                             ),
                           ),
-                        for (final group in groups.entries) ...[
-                          if (query.group != TaskGrouping.none)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: EdgeInsets.fromLTRB(
-                                  gutter,
-                                  16,
-                                  gutter,
-                                  4,
-                                ),
-                                child: Text(
-                                  '${group.key} · ${group.value.length}',
-                                  style: Theme.of(context).textTheme.labelLarge
-                                      ?.copyWith(color: tokens.muted),
+                        if (calendar && workspace != null)
+                          CalendarView(
+                            tasks: tasks,
+                            now: now,
+                            gutter: gutter,
+                            tile: (task) => taskTile(task, now),
+                            onOpen: edit,
+                          ),
+                        if (!calendar)
+                          for (final group in groups.entries) ...[
+                            if (query.group != TaskGrouping.none)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    gutter,
+                                    16,
+                                    gutter,
+                                    4,
+                                  ),
+                                  child: Text(
+                                    '${group.key} · ${group.value.length}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge
+                                        ?.copyWith(color: tokens.muted),
+                                  ),
                                 ),
                               ),
+                            SliverPadding(
+                              padding: EdgeInsets.symmetric(horizontal: gutter),
+                              sliver: SliverList.builder(
+                                itemCount: group.value.length,
+                                itemBuilder: (context, i) =>
+                                    taskTile(group.value[i], now),
+                              ),
                             ),
-                          SliverPadding(
-                            padding: EdgeInsets.symmetric(horizontal: gutter),
-                            sliver: SliverList.builder(
-                              itemCount: group.value.length,
-                              itemBuilder: (context, i) =>
-                                  taskTile(group.value[i], now),
-                            ),
-                          ),
-                        ],
+                          ],
                         const SliverToBoxAdapter(child: SizedBox(height: 48)),
                       ],
                     );
