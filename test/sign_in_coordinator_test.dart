@@ -61,6 +61,8 @@ class _Provider implements SignInProvider {
   String? returnedOwner;
   Uri issuer;
   bool offline = false;
+  bool unanswered = false;
+  Duration lifetime = const Duration(hours: 1);
   Completer<void>? started;
   Completer<void>? release;
 
@@ -74,6 +76,8 @@ class _Provider implements SignInProvider {
       issuer,
       returnedOwner ?? owner,
       'synthetic-refresh-$owner',
+      accessToken: 'synthetic-access-$calls',
+      accessLifetime: lifetime,
     );
     started?.complete();
     final gate = release;
@@ -92,6 +96,7 @@ class _Provider implements SignInProvider {
   Future<VerifiedSession> refresh(String refreshToken) {
     expect(refreshToken, 'synthetic-refresh-$owner');
     if (offline) throw const SocketException('offline');
+    if (unanswered) throw const SignInUnavailable();
     return _reply();
   }
 }
@@ -438,6 +443,38 @@ void main() {
     },
   );
 
+  test('SDK refresh tells no answer apart from a refusal', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final origin = Uri.parse('http://127.0.0.1:${server.port}');
+    addTearDown(() => server.close(force: true));
+    var status = 400;
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = status;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'error': 'invalid_grant',
+          'error_description': 'Invalid Refresh Token',
+        }),
+      );
+      await request.response.close();
+    });
+    final sdk = GithubSignIn(origin, 'synthetic-key');
+    await expectLater(sdk.refresh('synthetic-refresh'), throwsStateError);
+    // Asked to wait is not a refusal either.
+    status = 429;
+    await expectLater(
+      sdk.refresh('synthetic-refresh'),
+      throwsA(isA<SignInUnavailable>()),
+    );
+    await server.close(force: true);
+    await expectLater(
+      sdk.refresh('synthetic-refresh'),
+      throwsA(isA<SignInUnavailable>()),
+    );
+  });
+
   test('SDK exchanges with the retained verifier and rotates only the Supabase refresh token', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -455,6 +492,7 @@ void main() {
       request.response.write(
         jsonEncode({
           'access_token': 'synthetic-access',
+          'expires_in': 3600,
           'token_type': 'bearer',
           'user': {'id': x},
           'provider_token': 'synthetic-github-token',
@@ -473,6 +511,7 @@ void main() {
         await sdkAuth.callback('$target&code=synthetic'),
         SignInResult.committed,
       );
+      expect(sdkAuth.accessToken(sdkAuth.retainedSession!), 'synthetic-access');
       expect(
         await sdkAuth.refresh(sdkAuth.retainedSession!),
         SignInResult.committed,

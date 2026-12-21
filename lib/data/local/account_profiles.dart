@@ -1,11 +1,25 @@
+import 'dart:async';
 import 'dart:io';
 
 import '../../domain/account_sync.dart';
 import '../../domain/account_sync_rpc.dart';
+import '../../domain/ports.dart' show Clock, SystemClock;
 import '../../domain/sign_in.dart';
+import '../sync/account_sync_worker.dart';
 import 'account_store.dart';
+import 'account_task_repository.dart';
 import 'database.dart' show AppDatabase;
 import 'sign_in_coordinator.dart';
+
+/// What an opened profile needs to sync. [transport] builds the adapter
+/// for the profile's backend around the access-token source it is given;
+/// the profile manager owns that source and the worker.
+typedef AccountSync = ({
+  String serverEpoch,
+  AccountSyncTransport Function(Future<String?> Function() accessToken)
+  transport,
+  Duration? pollInterval,
+});
 
 /// Dormant installation owner. The guest entry point does not construct this.
 /// The journal and profile root are always taken from the same installation.
@@ -14,14 +28,61 @@ final class AccountProfiles {
     Directory installation,
     SignInProvider provider,
     CredentialProtection vault,
-    Uri redirect,
-  ) : _root = installation.absolute.uri.resolve('profiles/'),
-      _auth = SignInCoordinator.open(installation, provider, vault, redirect);
+    Uri redirect, {
+    this._sync,
+    Clock clock = const SystemClock(),
+  }) : _root = installation.absolute.uri.resolve('profiles/'),
+       _auth = SignInCoordinator.open(
+         installation,
+         provider,
+         vault,
+         redirect,
+         clock: clock,
+       );
 
   final Uri _root;
+  final AccountSync? _sync;
   final SignInCoordinator _auth;
   AccountProfile? _current;
   Future<void> _tail = Future.value();
+  ({SignedInOwner lease, Future<SignInResult> result})? _renewing;
+
+  /// One refresh at a time for a lease, whoever asks: a refresh token works
+  /// once, so a second request would be refused and end the session.
+  Future<SignInResult> _renew(SignedInOwner lease) {
+    final flight = _renewing;
+    if (flight != null && flight.lease == lease) return flight.result;
+    late final ({SignedInOwner lease, Future<SignInResult> result}) mine;
+    mine = (
+      lease: lease,
+      result: _auth.refresh(lease).whenComplete(() {
+        if (identical(_renewing?.result, mine.result)) _renewing = null;
+      }),
+    );
+    _renewing = mine;
+    return mine.result;
+  }
+
+  /// The access token for [lease]'s requests: the one in memory while it
+  /// has time left, otherwise a renewed one. Null when the session is over
+  /// or was refused; [SignInUnavailable] when the Auth server gave no
+  /// answer.
+  Future<String?> _accessToken(SignedInOwner lease) async {
+    final held = _auth.accessToken(lease);
+    if (held != null) return held;
+    if (_renewing?.lease != lease && !_auth.authorizes(lease)) {
+      // Signed out, replaced, or already refused: nothing to renew with.
+      // If the journal moved on, give the profile up now, not at the next
+      // sign-in call. Not awaited: retiring waits for the worker, which is
+      // waiting for this answer.
+      _retireIfStale().ignore();
+      return null;
+    }
+    final result = await _renew(lease);
+    _retireIfStale().ignore();
+    if (result == SignInResult.unavailable) throw const SignInUnavailable();
+    return result == SignInResult.committed ? _auth.accessToken(lease) : null;
+  }
 
   SignedInOwner? get retainedSession => _auth.retainedSession;
   String? get pendingGeneration => _auth.pendingGeneration;
@@ -40,6 +101,11 @@ final class AccountProfiles {
     return _serial(() async {
       if (previous == null) return;
       try {
+        // Stop the network side first: no reply is applied to a store
+        // that is being given up.
+        await previous._statuses?.cancel();
+        await previous.worker?.close();
+        await previous._tasks.close();
         await previous._store.invalidate();
       } finally {
         await previous._store.db.close();
@@ -66,7 +132,7 @@ final class AccountProfiles {
   }
 
   Future<SignInResult> refresh(SignedInOwner lease) async {
-    final result = await _auth.refresh(lease);
+    final result = await _renew(lease);
     await _retireIfStale();
     return result;
   }
@@ -87,9 +153,17 @@ final class AccountProfiles {
   }
 
   /// Close file handles without signing out. The next instance must refresh.
-  Future<void> close() {
+  ///
+  /// Waits for a refresh in flight first. Closing the journal under it
+  /// would lose the stored token when the Auth server does not answer.
+  Future<void> close() async {
+    try {
+      await _renewing?.result;
+    } on Object {
+      // Reported to whoever asked for it.
+    }
     _auth.close();
-    return _retire();
+    await _retire();
   }
 
   void _require(SignedInOwner lease, {bool alreadyOpen = false}) {
@@ -132,7 +206,7 @@ final class AccountProfiles {
         return opened;
       });
       _require(lease);
-      return _current = AccountProfile._(this, lease, store);
+      return _current = AccountProfile._(this, lease, store, _sync);
     } catch (_) {
       await db.close();
       rethrow;
@@ -143,11 +217,58 @@ final class AccountProfiles {
 /// A capability for one authenticated generation. Never hand a caller the
 /// underlying database or a store that could escape the session checks.
 final class AccountProfile {
-  AccountProfile._(this._profiles, this.session, this._store);
+  AccountProfile._(this._profiles, this.session, this._store, AccountSync? sync)
+    : worker = sync == null
+          ? null
+          : AccountSyncWorker(
+              store: _store,
+              transport: sync.transport(() => _profiles._accessToken(session)),
+              serverEpoch: sync.serverEpoch,
+              pollInterval: sync.pollInterval,
+            ) {
+    final worker = this.worker;
+    _tasks = AccountTaskRepository(_store, onCommitted: worker?.kick);
+    _statuses = worker?.statuses.listen(_onStatus);
+  }
 
   final AccountProfiles _profiles;
   final SignedInOwner session;
   final AccountStore _store;
+  late final AccountTaskRepository _tasks;
+  StreamSubscription<SyncStatus>? _statuses;
+  var _renewedAfterRefusal = false;
+
+  /// Keeps this profile in step with the server once [AccountSyncWorker.resume]
+  /// is called. Null when the installation has no sync configuration. Its
+  /// requests carry this session's access token; it is closed when the
+  /// profile is: on sign-out, a new sign-in, or [AccountProfiles.close].
+  final AccountSyncWorker? worker;
+
+  /// The profile's tasks for the task screen. Every call fails once the
+  /// profile is closed, because the store's generation is then revoked.
+  /// A saved command wakes [worker].
+  ///
+  /// Unlike the methods below, these calls do not read the sign-in journal
+  /// each time. If another process replaces the session, this profile's
+  /// own file stays readable and writable here until the profile is
+  /// closed: at the worker's next request, or the next sign-in call.
+  AccountTaskRepository get tasks => _tasks;
+
+  // The server can refuse a token this device still believes in: a wrong
+  // device clock, or a session revoked elsewhere. Renew once and try again;
+  // a second refusal waits for the user.
+  void _onStatus(SyncStatus status) {
+    if (status.phase == SyncPhase.idle) _renewedAfterRefusal = false;
+    if (status.phase != SyncPhase.signInRequired ||
+        _renewedAfterRefusal ||
+        _profiles._current != this ||
+        _profiles._auth.accessToken(session) == null) {
+      return;
+    }
+    _renewedAfterRefusal = true;
+    _profiles._auth.dropAccess();
+    worker?.resume();
+  }
 
   Future<T> _run<T>(Future<T> Function() action, {bool local = true}) =>
       _profiles._serial(() async {

@@ -36,14 +36,26 @@ class _Provider implements SignInProvider {
   @override
   Future<VerifiedSession> exchange(String code, String verifier) async {
     check(code == 'fixture' && verifier == 'synthetic-verifier');
-    return VerifiedSession(backend, owner, 'synthetic-refresh');
+    return VerifiedSession(
+      backend,
+      owner,
+      'synthetic-refresh',
+      accessToken: 'synthetic-access',
+      accessLifetime: const Duration(hours: 1),
+    );
   }
 
   @override
   Future<VerifiedSession> refresh(String refreshToken) async {
     calls++;
     check(refreshToken == 'synthetic-refresh');
-    return VerifiedSession(backend, owner, refreshToken);
+    return VerifiedSession(
+      backend,
+      owner,
+      refreshToken,
+      accessToken: 'synthetic-access',
+      accessLifetime: const Duration(hours: 1),
+    );
   }
 }
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../../domain/account_sync_codec.dart';
 import '../../domain/account_sync_rpc.dart';
+import '../../domain/sign_in.dart' show SignInUnavailable;
 
 /// Sends the account protocol's RPCs to a Supabase project over HTTPS.
 ///
@@ -85,6 +86,10 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
     try {
       token = await _accessToken().timeout(timeout);
     } on TimeoutException {
+      return const SyncFailure(SyncFailureCode.unavailable);
+    } on SignInUnavailable {
+      // The token could not be renewed because the Auth server gave no
+      // answer. Nothing was refused: retry like any other outage.
       return const SyncFailure(SyncFailureCode.unavailable);
     } on Object {
       return const SyncFailure(SyncFailureCode.authenticationRequired);

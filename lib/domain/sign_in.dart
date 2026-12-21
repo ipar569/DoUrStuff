@@ -19,10 +19,30 @@ final class PreparedSignIn {
 /// Constructed from the configured Auth server's response. Deliberately has
 /// no fields for the GitHub access token or other provider credentials.
 final class VerifiedSession {
-  const VerifiedSession(this.backend, this.owner, this.refreshToken);
+  const VerifiedSession(
+    this.backend,
+    this.owner,
+    this.refreshToken, {
+    required this.accessToken,
+    required this.accessLifetime,
+  });
   final Uri backend;
   final String owner;
   final String refreshToken;
+
+  /// The Auth server's own short-lived token for its API. Held in memory
+  /// only: never sealed, written or logged.
+  final String accessToken;
+
+  /// How long the server said [accessToken] is good for, from the moment
+  /// the answer arrived.
+  final Duration accessLifetime;
+}
+
+/// The Auth server gave no answer to a refresh: unreachable, timed out or
+/// temporarily failing. It did not refuse the token.
+final class SignInUnavailable implements Exception {
+  const SignInUnavailable();
 }
 
 /// Native implementation must authenticate [context] along with each record,

@@ -22,10 +22,10 @@ goes in [re-plan verification](verification/replan.md).
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). Open: access token from sign-in, project configuration and server epoch for the app, starting the worker from sign-in |
+| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. The app does not use it yet. Open: project URL and client key as build configuration, how an installation learns the server epoch, a sign-in entry point in the app |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S2 (the access token, configuration and server epoch from sign-in, and starting the worker from sign-in) and S1 (the Android exchange above), then S3 and R1.
+**Next:** S2 (build configuration, the server epoch decision and a sign-in entry point in the app) and S1 (the Android exchange above), then S3 and R1.
 
 ## Phase 1: foundation
 
@@ -76,8 +76,10 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 the per-profile sync worker (PR 49) and the account read model are in. A
 debug build pointed at the local test backend shows an account profile on
 the task screen, and that was run on the Android emulator with a second
-client on 21 December. Next is the access token, configuration and server
-epoch from sign-in, and starting the worker from sign-in.
+client on 21 December. The profile manager can now sync from a signed-in
+session, with the access token taken from sign-in and renewed; the app
+does not use it yet. Next is build configuration, the server epoch
+decision and a sign-in entry point in the app.
 Milestone 3.2 still has
 open: live Android browser exchange, replay and sign-out (emulator for local
 work; physical device stays a separate gate) and the profile probe with
@@ -520,9 +522,14 @@ PR 38):
   `callback` or `refresh` after the journal already changed.
 - Calls after `AccountProfiles.close` reach the closed journal; add guards.
 - Decide whether an offline cold start may open the account profile. It
-  cannot today, because the stored token is destroyed when a refresh starts.
+  cannot today, because opening needs a completed refresh. Since
+  21 December a refresh the Auth server did not answer keeps the stored
+  token, so the attempt can be repeated; a refused one still destroys it.
 - Add tests for a newer-schema file and for a matching profile with an empty
   `account_state` on the account path.
+- Bound the Auth request, so `AccountProfiles.close` cannot wait on a
+  stalled renewal; close the profile's transport with it; test sign-out
+  and a new sign-in during a renewal (21 December review of PR 52).
 
 ## Phase 4: recurrence, calendar and reminders
 

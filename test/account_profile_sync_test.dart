@@ -1,0 +1,560 @@
+// Sign-in to sync: the access token a sign-in yields, its renewal, and the
+// worker and task repository the profile manager binds to the session.
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dourstuff/data/local/account_profiles.dart';
+import 'package:dourstuff/data/local/sign_in_coordinator.dart';
+import 'package:dourstuff/data/sync/account_sync_worker.dart';
+import 'package:dourstuff/domain/account_sync_rpc.dart';
+import 'package:dourstuff/domain/ports.dart';
+import 'package:dourstuff/domain/sign_in.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'account_sync_worker_test.dart' show FakeServer, epoch, id;
+import 'account_task_repository_test.dart' show until;
+
+final endpoint = Uri.parse('https://backend.invalid');
+final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
+final x = id(1), y = id(2);
+
+class _Clock implements Clock {
+  DateTime time = DateTime.utc(2026, 12, 21);
+  @override
+  DateTime nowUtc() => time;
+}
+
+class _Vault implements CredentialProtection {
+  final records = <(String, String)>[];
+  var locked = false;
+  @override
+  Future<Uint8List> seal(String context, String secret) async {
+    if (locked) throw StateError('locked');
+    records.add((context, secret));
+    return Uint8List.fromList([records.length - 1]);
+  }
+
+  @override
+  Future<String> open(String context, Uint8List ciphertext) async {
+    final (binding, secret) = records[ciphertext.single];
+    if (binding != context) throw StateError('cannot open');
+    return secret;
+  }
+}
+
+/// Issues numbered synthetic tokens. A refresh token works once, as on the
+/// real server.
+class _Provider implements SignInProvider {
+  @override
+  final backend = endpoint;
+  var owner = x;
+  var issued = 0, refreshes = 0;
+  var unanswered = false, refused = false;
+  var lifetime = const Duration(hours: 1);
+  String? accessOverride;
+  final spent = <String>{};
+  Completer<void>? hold;
+
+  VerifiedSession _issue() {
+    issued++;
+    return VerifiedSession(
+      backend,
+      owner,
+      'synthetic-refresh-$issued',
+      accessToken: accessOverride ?? 'synthetic-access-$issued',
+      accessLifetime: lifetime,
+    );
+  }
+
+  @override
+  Future<PreparedSignIn> prepareGithub(Uri target) async =>
+      PreparedSignIn(target, 'synthetic-verifier');
+
+  @override
+  Future<VerifiedSession> exchange(String code, String verifier) async =>
+      _issue();
+
+  @override
+  Future<VerifiedSession> refresh(String refreshToken) async {
+    refreshes++;
+    await hold?.future;
+    if (unanswered) throw const SignInUnavailable();
+    if (refused || !spent.add(refreshToken)) throw StateError('refused');
+    return _issue();
+  }
+}
+
+/// What the real adapter does with the token source, in front of the
+/// in-memory server: no token is a refused session, no answer from the Auth
+/// server is an outage, and the server can refuse a token it is shown.
+final class _Authenticated implements AccountSyncTransport {
+  _Authenticated(this.server, this.token);
+  final FakeServer server;
+  final Future<String?> Function() token;
+  final used = <String>[];
+  final rejected = <String>{};
+
+  Future<SyncReply<T>> _with<T>(Future<SyncReply<T>> Function() call) async {
+    final String? value;
+    try {
+      value = await token();
+    } on SignInUnavailable {
+      return const SyncFailure(SyncFailureCode.unavailable);
+    }
+    if (value == null) {
+      return const SyncFailure(SyncFailureCode.authenticationRequired);
+    }
+    used.add(value);
+    if (rejected.contains(value)) {
+      return const SyncFailure(SyncFailureCode.authenticationRequired);
+    }
+    return call();
+  }
+
+  @override
+  Future<SyncReply<RegisteredDevice>> registerDevice(
+    RegisterDeviceRequest request,
+  ) => _with(() => server.registerDevice(request));
+
+  @override
+  Future<SyncReply<ApplyResult>> apply(ApplyRequest request) =>
+      _with(() => server.apply(request));
+
+  @override
+  Future<SyncReply<RecoveryPullResult>> pullWithRecovery(PullRequest request) =>
+      _with(() => server.pullWithRecovery(request));
+
+  @override
+  Future<SyncReply<SnapshotManifest>> beginSnapshotWithRecovery(
+    BeginSnapshotRequest request,
+  ) => _with(() => server.beginSnapshotWithRecovery(request));
+
+  @override
+  Future<SyncReply<RecoverySnapshotPage>> readSnapshotPageWithRecovery(
+    SnapshotPageRequest request,
+  ) => _with(() => server.readSnapshotPageWithRecovery(request));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+void main() {
+  late Directory directory;
+  late _Vault vault;
+  late _Clock clock;
+  late _Provider provider;
+  late FakeServer server;
+  late AccountProfiles profiles;
+  final transports = <_Authenticated>[];
+
+  AccountProfiles start({bool sync = true}) => AccountProfiles(
+    directory,
+    provider,
+    vault,
+    redirect,
+    clock: clock,
+    sync: !sync
+        ? null
+        : (
+            serverEpoch: epoch,
+            pollInterval: null,
+            transport: (token) {
+              final transport = _Authenticated(server, token);
+              transports.add(transport);
+              return transport;
+            },
+          ),
+  );
+
+  Future<SignedInOwner> signIn([String? owner]) async {
+    provider.owner = owner ?? x;
+    final launch = (await profiles.begin(expectedOwner: provider.owner))!;
+    expect(
+      await profiles.callback('${launch.browserUrl}&code=synthetic'),
+      SignInResult.committed,
+    );
+    return profiles.retainedSession!;
+  }
+
+  Future<SyncPhase> sync(AccountProfile profile) async {
+    profile.worker!.resume();
+    // The renewal after a refusal resumes from a status listener.
+    await Future<void>.delayed(Duration.zero);
+    await profile.worker!.settled();
+    await Future<void>.delayed(Duration.zero);
+    await profile.worker!.settled();
+    return profile.worker!.status.phase;
+  }
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('profile-sync-');
+    vault = _Vault();
+    clock = _Clock();
+    provider = _Provider();
+    server = FakeServer();
+    transports.clear();
+    profiles = start();
+  });
+  tearDown(() async {
+    await profiles.close();
+    await directory.delete(recursive: true);
+  });
+
+  group('access token', () {
+    late SignInCoordinator auth;
+    setUp(() async {
+      await profiles.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+      );
+    });
+    tearDown(() => auth.close());
+
+    Future<SignedInOwner> login() async {
+      final launch = (await auth.begin(expectedOwner: x))!;
+      expect(
+        await auth.callback('${launch.browserUrl}&code=synthetic'),
+        SignInResult.committed,
+      );
+      return auth.retainedSession!;
+    }
+
+    test(
+      'comes from the exchange and stops a minute before it expires',
+      () async {
+        final lease = await login();
+        expect(auth.accessToken(lease), 'synthetic-access-1');
+        expect(
+          auth.accessToken((generation: lease.generation, owner: y)),
+          isNull,
+        );
+        clock.time = clock.time.add(const Duration(minutes: 58, seconds: 59));
+        expect(auth.accessToken(lease), 'synthetic-access-1');
+        clock.time = clock.time.add(const Duration(seconds: 1));
+        expect(auth.accessToken(lease), isNull);
+        expect(await auth.refresh(lease), SignInResult.committed);
+        expect(auth.accessToken(lease), 'synthetic-access-2');
+      },
+    );
+
+    test('is never written: not in the journal, not sealed', () async {
+      provider.accessOverride = 'synthetic-access-marker';
+      final lease = await login();
+      expect(auth.accessToken(lease), 'synthetic-access-marker');
+      expect(
+        vault.records.map((r) => r.$2),
+        isNot(contains(contains('access'))),
+      );
+      auth.close();
+      for (final file
+          in directory.listSync(recursive: true).whereType<File>()) {
+        expect(
+          String.fromCharCodes(file.readAsBytesSync()),
+          isNot(contains('synthetic-access-marker')),
+          reason: file.path,
+        );
+      }
+      // A new process has the session but no token until it refreshes.
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+      );
+      final retained = auth.retainedSession!;
+      expect(retained, lease);
+      expect(auth.accessToken(retained), isNull);
+      provider.accessOverride = null;
+      expect(await auth.refresh(retained), SignInResult.committed);
+      expect(auth.accessToken(retained), 'synthetic-access-2');
+    });
+
+    test('ends with sign-out and with a new sign-in', () async {
+      final lease = await login();
+      expect(auth.signOut(lease.generation), isTrue);
+      expect(auth.accessToken(lease), isNull);
+      final next = await login();
+      await auth.begin();
+      expect(auth.accessToken(next), isNull);
+    });
+
+    test('a session without an access token is not accepted', () async {
+      provider.accessOverride = '';
+      final launch = (await auth.begin(expectedOwner: x))!;
+      expect(
+        await auth.callback('${launch.browserUrl}&code=synthetic'),
+        SignInResult.reauthenticate,
+      );
+      expect(auth.retainedSession, isNull);
+      // Nor one too short-lived to ever be handed out.
+      provider
+        ..accessOverride = null
+        ..lifetime = SignInCoordinator.accessMargin;
+      final again = (await auth.begin(expectedOwner: x))!;
+      expect(
+        await auth.callback('${again.browserUrl}&code=synthetic'),
+        SignInResult.reauthenticate,
+      );
+    });
+
+    test(
+      'a refresh with no answer keeps the session for another try',
+      () async {
+        final lease = await login();
+        provider.unanswered = true;
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(auth.retainedSession, lease);
+        expect(auth.authorizes(lease), isTrue);
+        expect(auth.accessToken(lease), 'synthetic-access-1');
+        // Also across a restart, where nothing is in memory.
+        auth.close();
+        auth = SignInCoordinator.open(
+          directory,
+          provider,
+          vault,
+          redirect,
+          clock: clock,
+        );
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(auth.authorizes(lease), isFalse);
+        provider.unanswered = false;
+        expect(await auth.refresh(lease), SignInResult.committed);
+        expect(auth.authorizes(lease), isTrue);
+        expect(provider.spent, {'synthetic-refresh-1'});
+      },
+    );
+
+    test(
+      'a refused refresh forgets the token and cannot be repeated',
+      () async {
+        final lease = await login();
+        provider.refused = true;
+        expect(await auth.refresh(lease), SignInResult.reauthenticate);
+        expect(auth.accessToken(lease), isNull);
+        provider.refused = false;
+        expect(await auth.refresh(lease), SignInResult.ignored);
+      },
+    );
+  });
+
+  group('signed-in profile', () {
+    test('syncs with the session token and uploads a saved task', () async {
+      final profile = await profiles.open(await signIn());
+      expect(profile.worker!.status.phase, SyncPhase.idle);
+      expect(server.calls, isEmpty, reason: 'nothing is sent before resume');
+      expect(await sync(profile), SyncPhase.idle);
+      await profile.tasks.createTask('Synthetic task');
+      await until(() => server.receipts.length == 1, 'saved task uploaded');
+      await profile.worker!.settled();
+      expect(transports.single.used.toSet(), {'synthetic-access-1'});
+      expect(provider.refreshes, 0);
+      expect(
+        (await profile.tasks.readWorkspace()).tasks.single.title,
+        'Synthetic task',
+      );
+    });
+
+    test(
+      'without sync configuration there is no worker, and tasks wait',
+      () async {
+        await profiles.close();
+        profiles = start(sync: false);
+        final profile = await profiles.open(await signIn());
+        expect(profile.worker, isNull);
+        // No server snapshot was ever installed, so no command is accepted.
+        await expectLater(
+          profile.tasks.createTask('Synthetic'),
+          throwsStateError,
+        );
+      },
+    );
+
+    test('one refresh serves the worker, a second request and an explicit '
+        'refresh', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.hold = Completer();
+      await profile.tasks.createTask('After expiry');
+      final pass = sync(profile);
+      await until(() => provider.refreshes == 1, 'renewal started');
+      // While it is in flight: another request for the token, and the app
+      // refreshing on its own account.
+      final second = transports.single.token();
+      final explicit = profiles.refresh(lease);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider.hold!.complete();
+      expect(await explicit, SignInResult.committed);
+      expect(await second, 'synthetic-access-2');
+      expect(await pass, SyncPhase.idle);
+      await until(() => server.receipts.length == 1, 'uploaded with new token');
+      expect(provider.refreshes, 1);
+      expect(transports.single.used.last, 'synthetic-access-2');
+      expect(profiles.retainedSession, lease);
+    });
+
+    test('closing during an unanswered renewal keeps the session', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider
+        ..hold = Completer()
+        ..unanswered = true;
+      profile.worker!.resume();
+      await until(() => provider.refreshes == 1, 'renewal started');
+      final closing = profiles.close();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider.hold!.complete();
+      await closing;
+      provider
+        ..hold = null
+        ..unanswered = false;
+      profiles = start();
+      expect(profiles.retainedSession, lease);
+      expect(await profiles.refresh(lease), SignInResult.committed);
+      expect(await sync(await profiles.open(lease)), SyncPhase.idle);
+    });
+
+    test('a session replaced by another process closes the profile at the '
+        'worker\'s next request', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      final other = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+      );
+      addTearDown(other.close);
+      await other.begin();
+      final calls = server.calls.length;
+      profile.worker!.resume();
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.closed,
+        'worker closed',
+      );
+      expect(server.calls, hasLength(calls));
+      expect(provider.refreshes, 0);
+      await expectLater(profile.tasks.readWorkspace(), throwsA(anything));
+    });
+
+    test('a token that cannot be stored ends the session and closes the '
+        'profile', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      vault.locked = true;
+      profile.worker!.resume();
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.closed,
+        'worker closed',
+      );
+      expect(profiles.retainedSession, isNull);
+    });
+
+    test('offline when the token runs out: retries, session kept', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.unanswered = true;
+      await profile.tasks.createTask('Saved offline');
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.retrying,
+        'worker retrying',
+      );
+      profile.worker!.suspend();
+      await profile.worker!.settled();
+      expect(server.receipts, isEmpty);
+      expect((await profile.tasks.readWorkspace()).tasks, hasLength(1));
+      provider.unanswered = false;
+      expect(await sync(profile), SyncPhase.idle);
+      expect(server.receipts, hasLength(1));
+      expect(profiles.retainedSession, lease);
+    });
+
+    test('a refused renewal asks for sign-in and keeps local work', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.refused = true;
+      expect(await sync(profile), SyncPhase.signInRequired);
+      expect(provider.refreshes, 1);
+      // Asking again does not spend another request: nothing to renew with.
+      expect(await sync(profile), SyncPhase.signInRequired);
+      expect(provider.refreshes, 1);
+      await profile.tasks.createTask('Kept on this device');
+      expect((await profile.tasks.readWorkspace()).tasks, hasLength(1));
+      expect(server.receipts, isEmpty);
+
+      // Signing in again as the same account uploads it.
+      provider.refused = false;
+      final again = await profiles.open(await signIn());
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      expect(await sync(again), SyncPhase.idle);
+      expect(server.receipts, hasLength(1));
+    });
+
+    test('a token the server refuses early is renewed once', () async {
+      final profile = await profiles.open(await signIn());
+      final transport = transports.single;
+      transport.rejected.add('synthetic-access-1');
+      expect(await sync(profile), SyncPhase.idle);
+      expect(provider.refreshes, 1);
+      expect(transport.used, contains('synthetic-access-2'));
+
+      // Refused again straight after a renewal: wait for the user.
+      transport.rejected.addAll({'synthetic-access-2', 'synthetic-access-3'});
+      expect(await sync(profile), SyncPhase.signInRequired);
+      expect(provider.refreshes, 2);
+      expect(await sync(profile), SyncPhase.signInRequired);
+      expect(provider.refreshes, 2);
+    });
+
+    test('sign-out closes the worker and the task repository', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      await profile.tasks.createTask('Before sign-out');
+      await until(() => server.receipts.length == 1, 'uploaded');
+      expect(await profiles.signOut(lease.generation), isTrue);
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      await expectLater(profile.tasks.readWorkspace(), throwsA(anything));
+      await expectLater(profile.tasks.createTask('After'), throwsA(anything));
+      final calls = server.calls.length;
+      profile.worker!.resume();
+      await profile.worker!.settled();
+      expect(server.calls, hasLength(calls));
+    });
+
+    test('another account gets its own worker, token and file', () async {
+      final first = await profiles.open(await signIn(x));
+      expect(await sync(first), SyncPhase.idle);
+      await first.tasks.createTask('Belongs to the first account');
+      await until(() => server.receipts.length == 1, 'uploaded');
+      await first.worker!.settled();
+
+      server = FakeServer();
+      final second = await profiles.open(await signIn(y));
+      expect(first.worker!.status.phase, SyncPhase.closed);
+      expect(await sync(second), SyncPhase.idle);
+      expect((await second.tasks.readWorkspace()).tasks, isEmpty);
+      expect(transports, hasLength(2));
+      expect(transports.last.used.toSet(), {'synthetic-access-2'});
+      expect(transports.first.used.toSet(), {'synthetic-access-1'});
+    });
+  });
+}

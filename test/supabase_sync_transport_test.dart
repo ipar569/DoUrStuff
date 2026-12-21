@@ -6,6 +6,7 @@ import 'package:dourstuff/data/sync/supabase_sync_transport.dart';
 import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
+import 'package:dourstuff/domain/sign_in.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const epoch = '11111111-1111-4111-8111-111111111111';
@@ -284,6 +285,21 @@ void main() {
     );
     expect(seen, isEmpty);
   });
+
+  test(
+    'a token that could not be renewed for lack of an answer is an outage',
+    () async {
+      expect(
+        code(
+          await transport(
+            accessToken: () async => throw const SignInUnavailable(),
+          ).registerDevice(request),
+        ),
+        SyncFailureCode.unavailable,
+      );
+      expect(seen, isEmpty);
+    },
+  );
 
   test('HTTP statuses map to failure codes', () async {
     for (final (status, expected) in [
