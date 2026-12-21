@@ -5,6 +5,82 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## L3 reminders — 21 December 2026
+
+Branch `claude/reminders` from `origin/main` at `e617b26`, PR 46. No schema
+change: reminders use the `reminder_rules`, `snoozes`,
+`device_notifications` and `device_preferences` tables reserved in schema
+v1. Behavior and limits are in [reminders v1](../architecture/reminders-v1.md);
+backups move to [format v3](../architecture/backup-format-v3.md).
+
+Delivered: up to five reminders per task (minutes or days before the due
+value), one snooze per task, a planner for the nearest 48 reminders within
+30 days, registration with Android and Windows notifications, and repair of
+those registrations on the first run after start. Reminders are off until
+turned on per device in **Reminders**. New dependencies, pinned:
+`flutter_local_notifications` 23.2.0 and `flutter_timezone` 5.1.1. Android
+now builds with AGP 9.1.1, compile SDK 37 and core library desugaring.
+
+| Check | Result |
+| --- | --- |
+| `flutter pub get --enforce-lockfile` (root and `development/callback_receiver`) | Passed; receiver lockfile regenerated |
+| `dart run build_runner build` | No generated file changed |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` (root and receiver) | No issues |
+| `flutter test --no-pub` | 391 passed (340 before; 51 new) |
+| Android debug build, x64, through `android\gradlew.bat assembleDebug` with JDK 21 and `-Pkotlin.incremental=false` | Built |
+| `flutter build windows --release` on the development PC | **Failed**: `atlbase.h` not found. The notification plugin needs the Visual Studio C++ ATL component, which this PC does not have. Nothing was installed |
+
+Android 11 emulator (API 30 x86_64, AVD `DoUrStuff_API_30_x64` started
+read-only, build `RSR1.240422.006`). The probe `tool/reminder_probe.dart` is
+an alternate target that runs the real planner, reconciler and notifier on
+two synthetic tasks in its own database; probe APK SHA-256
+`406c4428594b855c797635b6eb47b1be70d4c0582420d08c38cfd1f3e554231a`.
+
+| Step | Observed |
+| --- | --- |
+| Schedule two reminders (2 minutes and 1 hour ahead) | Result `scheduled 2, failed false`; `dumpsys alarm` listed two alarms for the plugin's receiver |
+| Wait for the first | Notification posted 3.4 s after its time on channel `reminders`, lock-screen visibility private |
+| Complete both tasks | 0 posted notifications, 0 pending alarms, no registration rows |
+| Turn reminders off | 0 alarms |
+| Schedule, then `adb reboot` | Both alarms present after boot; the first posted 0.1 s after its time |
+
+The emulator run was made before the review fixes below; those are covered
+by unit tests, not by a second emulator run.
+
+Independent review found nothing blocking. Fixed from it: a shown
+notification is now removed when its task closes however long ago it was
+shown; an interrupted registration that cannot be removed is replaced
+instead of blocking that reminder; an occurrence brought back after an undo
+takes the closed occurrence's current reminders; a reminder due within two
+seconds is registered two seconds ahead because the OS refuses a past time;
+snooze presets count from the moment of the choice and a past custom time
+is refused with its own message. Left open from it: the Android status-bar
+icon is the launcher icon; the device time zone is read once at start.
+
+Android gives these alarms a delivery window because the app uses inexact
+scheduling (no exact-alarm permission). `dumpsys alarm` showed a window of
+about 45 seconds for the alarm 2 minutes ahead and about 44 minutes for the
+alarm 1 hour ahead, so a reminder can arrive late by that much.
+
+Windows, on a GitHub-hosted `windows-latest` runner only (unpackaged
+release build; this PC cannot build it). The `windows` job of PR 46 builds
+the app and the probe, then `tool/test_windows_reminders.ps1` runs the probe
+against the Windows notification service. Run 50701776784 on the first
+commit: schedule `scheduled 2, failed false`; complete `scheduled 0`, no
+registration rows; off `enabled false`, no rows. After review the probe also
+reports how many notifications Windows itself lists as scheduled and the
+script requires 2, 0 and 0; the job must pass with that check before merge.
+A hosted runner has no visible desktop, so no toast was seen.
+
+Not verified or not done: the app's own reminder screens on an emulator or
+device (the probe bypasses them; widget tests cover them); the Android 13+
+permission prompt (API 30 has none); battery-saver and Doze behavior; a
+displayed Windows toast; any physical device; a packaged Windows build.
+Tapping a notification opens the app but does not open the task. Snoozes are
+not in backups. Reminders do not sync (S4). The physical-device gate stays
+separate.
+
 ## L1 large-restore speed — 21 December 2026
 
 Branch `claude/fast-restore` from `origin/main` at `b94665b`. No schema

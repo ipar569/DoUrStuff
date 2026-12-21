@@ -13,9 +13,9 @@ String localStamp(DateTime instant) {
 }
 
 /// Asks how long to snooze. Returns the instant, or null when dismissed.
-Future<DateTime?> askSnooze(BuildContext context, DateTime now) async {
-  final local = now.toLocal();
-  final tomorrow = DateTime(local.year, local.month, local.day + 1, 9);
+/// A custom time that has passed is returned as it is, for the caller to
+/// refuse.
+Future<DateTime?> askSnooze(BuildContext context) async {
   final choice = await showDialog<Object>(
     context: context,
     builder: (context) => SimpleDialog(
@@ -29,17 +29,15 @@ Future<DateTime?> askSnooze(BuildContext context, DateTime now) async {
           ),
         ),
         SimpleDialogOption(
-          onPressed: () =>
-              Navigator.pop(context, now.add(const Duration(minutes: 10))),
+          onPressed: () => Navigator.pop(context, const Duration(minutes: 10)),
           child: const Text('10 minutes'),
         ),
         SimpleDialogOption(
-          onPressed: () =>
-              Navigator.pop(context, now.add(const Duration(hours: 1))),
+          onPressed: () => Navigator.pop(context, const Duration(hours: 1)),
           child: const Text('1 hour'),
         ),
         SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, tomorrow),
+          onPressed: () => Navigator.pop(context, 'tomorrow'),
           child: const Text('Tomorrow at 09:00'),
         ),
         SimpleDialogOption(
@@ -49,7 +47,12 @@ Future<DateTime?> askSnooze(BuildContext context, DateTime now) async {
       ],
     ),
   );
-  if (choice is DateTime) return choice.toUtc();
+  // Counted from the moment of the choice, not from when the dialog opened.
+  final local = DateTime.now();
+  if (choice is Duration) return local.add(choice).toUtc();
+  if (choice == 'tomorrow') {
+    return DateTime(local.year, local.month, local.day + 1, 9).toUtc();
+  }
   if (choice != 'custom' || !context.mounted) return null;
   final day = await showDatePicker(
     context: context,

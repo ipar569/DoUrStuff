@@ -910,6 +910,35 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         [reason, occurrenceId(rec.seriesId, rec.segmentId, rec.ordinal)],
       );
 
+  /// Copies of the reminders of task [id] for the occurrence [occurrence],
+  /// with IDs derived from that occurrence.
+  Future<List<domain.ReminderRule>> _carriedReminders(
+    String id,
+    String occurrence,
+  ) async {
+    final reminders = <domain.ReminderRule>[];
+    for (final r
+        in await database
+            .customSelect(
+              'SELECT rule_json FROM reminder_rules '
+              'WHERE task_id = ? AND deleted_at IS NULL ORDER BY id',
+              variables: [Variable(id)],
+            )
+            .get()) {
+      try {
+        reminders.add(
+          domain.ReminderRule.fromJson(
+            jsonDecode(r.read<String>('rule_json')),
+            id: _uuid.v5(occurrence, 'reminder:${reminders.length}'),
+          ),
+        );
+      } on FormatException {
+        continue;
+      }
+    }
+    return reminders;
+  }
+
   /// Writes the difference between two reminder lists of task [id].
   Future<void> _saveReminders(
     String id,
@@ -936,7 +965,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       }
       await database.customStatement(
         'INSERT INTO reminder_rules(id,task_id,rule_json) VALUES (?,?,?) '
-        'ON CONFLICT(id) DO UPDATE SET rule_json=excluded.rule_json',
+        'ON CONFLICT(id) DO UPDATE SET rule_json=excluded.rule_json, deleted_at=NULL',
         [rule.id, id, jsonEncode(rule.toJson())],
       );
       await _record(rule.id!, 'reminder.set', {
@@ -1093,6 +1122,41 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           'updated_at': now,
           'reason': 'recurrence_advance',
         }, now);
+        // Its reminders follow the occurrence that just closed, which may
+        // have changed since the undo.
+        final own = <domain.ReminderRule>[];
+        for (final r
+            in await database
+                .customSelect(
+                  'SELECT id, rule_json FROM reminder_rules '
+                  'WHERE task_id = ? AND deleted_at IS NULL',
+                  variables: [Variable(nextId)],
+                )
+                .get()) {
+          try {
+            own.add(
+              domain.ReminderRule.fromJson(
+                jsonDecode(r.read<String>('rule_json')),
+                id: r.read<String>('id'),
+              ),
+            );
+          } on FormatException {
+            own.add(
+              domain.ReminderRule(
+                id: r.read<String>('id'),
+                unit: domain.ReminderUnit.minutes,
+                value: 0,
+                zone: 'UTC',
+              ),
+            );
+          }
+        }
+        await _saveReminders(
+          nextId,
+          own,
+          await _carriedReminders(id, following.read<String>('occurrence')),
+          now,
+        );
       }
       return;
     }
@@ -1123,26 +1187,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         _uuid.v5(occurrence, 'milestone:$i'),
     ];
     // Reminders carry over from the occurrence that just closed.
-    final reminders = <domain.ReminderRule>[];
-    for (final r
-        in await database
-            .customSelect(
-              'SELECT rule_json FROM reminder_rules '
-              'WHERE task_id = ? AND deleted_at IS NULL ORDER BY id',
-              variables: [Variable(id)],
-            )
-            .get()) {
-      try {
-        reminders.add(
-          domain.ReminderRule.fromJson(
-            jsonDecode(r.read<String>('rule_json')),
-            id: _uuid.v5(occurrence, 'reminder:${reminders.length}'),
-          ),
-        );
-      } on FormatException {
-        continue;
-      }
-    }
+    final reminders = await _carriedReminders(id, occurrence);
     final clash = await database
         .customSelect(
           'SELECT 1 FROM tasks WHERE id = ?1 UNION ALL '

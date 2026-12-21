@@ -18,9 +18,16 @@ date/time, saved-view and undo behavior.
 Repeating tasks work locally: daily, weekly, monthly and custom rules,
 complete-and-advance, skip, and edits to one occurrence or to this and future
 ones. See [recurrence](docs/architecture/recurrence-v1.md) for exact behavior
-and limits. Accounts/sync remain Phase 3 and do not carry recurrence yet;
-calendar and reminders are not implemented; release hardening remains Phase 5.
-Reminder schemas and notification-dirty rows are not working integrations.
+and limits.
+
+Reminders work locally once turned on for the device: up to five per task,
+minutes or days before the due value, with snooze. Android delivers them
+within a window, so they can be late; see
+[reminders](docs/architecture/reminders-v1.md). They are checked on an
+Android emulator only, not on a physical device.
+
+Accounts/sync remain Phase 3 and do not carry recurrence or reminders yet;
+the calendar is not implemented; release hardening remains Phase 5.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device

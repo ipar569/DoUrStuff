@@ -61,7 +61,9 @@ edit: `updated_at` stays, and an occurrence gets no override.
 Repeating tasks: reminders belong to the occurrence. When completing or
 skipping creates the next occurrence, it gets copies of the closed
 occurrence's reminders with IDs derived from the occurrence ID (UUIDv5,
-`reminder:<n>`), so two devices generating the same occurrence agree. The
+`reminder:<n>`), so two devices generating the same occurrence agree. An
+occurrence that an undo withdrew and a later completion brings back gets
+the copies again, replacing the ones it had. The
 "this occurrence or future" question is not asked for a reminder change.
 
 ## Planning and registration
@@ -75,16 +77,18 @@ like any reminder.
 `ReminderReconciler.reconcile` makes the OS match the plan:
 
 1. Off for this installation (the default): remove everything registered.
-2. Read tasks and plan. Dirty markers are cleared first, so a change committed
-   during the run leaves a new marker.
+2. Read tasks and plan. The dirty markers that commands write are cleared
+   here; nothing reads them yet, because a run starts on every committed
+   change while the app is open and always compares the whole plan.
 3. For each row of `device_notifications`: keep it if the plan still wants
    exactly that notification (same instant, title and body). Otherwise remove
    it from the OS first, then forget it. A notification that was already
-   shown stays while its task is open, and its row is forgotten after three
-   days; when the task is completed, cancelled or deleted it is removed from
-   the notification area.
+   shown stays while its task is open; when the task is completed, cancelled
+   or deleted it is removed from the notification area.
 4. For each wanted notification without a row: write the row as `pending`,
-   register it with the OS, then mark it `registered`. A `pending` row left
+   register it with the OS, then mark it `registered`. A notification due
+   within two seconds is registered for two seconds ahead, because the OS
+   refuses a time that has passed. A `pending` row left
    by a crash is removed and registered again by the next run.
 
 OS calls are never inside a SQLite transaction. A failed OS call never fails
@@ -93,8 +97,11 @@ next run. Runs happen when the app starts, when it returns to the
 foreground, and after every committed change while it is open.
 
 The notification shows the task title and its due date or time. Its payload
-is the task ID only. On Android the channel uses private lock-screen
-visibility, so the title is hidden where the user hides sensitive content.
+is the task ID only. On Android each notification asks for private
+lock-screen visibility, so the title is hidden where the user hides sensitive
+content. On Windows the title appears wherever the user's notification
+settings show toasts, which can include the lock screen and the
+notification centre.
 
 ## Platform behaviour
 

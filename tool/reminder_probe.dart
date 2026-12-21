@@ -116,6 +116,8 @@ Future<void> main(List<String> args) async {
           'state': r.read<String>('registration_state'),
         },
     ];
+    // What the OS itself reports as waiting (null where it cannot say).
+    result['os_pending'] = (await notifier.pendingIds())?.length;
     await db.close();
     // Android's plugin saves its restart list asynchronously; leave it time
     // before this short-lived process exits.

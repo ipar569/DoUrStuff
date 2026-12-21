@@ -188,45 +188,78 @@ void main() {
     expect(os.registered.values.single.at, a.due.instant);
   });
 
+  test('a shown reminder stays until its task closes', () async {
+    final a = await add('A', 2);
+    final b = await add('B', 3);
+    await reminders.setEnabled(true);
+    os.log.clear();
+
+    // Both fired while the app was closed.
+    clock.now = clock.now.add(const Duration(hours: 4));
+    var status = await reminders.reconcile();
+    expect(os.log, isEmpty);
+    expect(status.scheduled, 0);
+    expect(await registrations(), hasLength(2));
+
+    // Completing one removes its notification from the notification area.
+    await repo.setCompleted(a.id, completed: true);
+    await reminders.reconcile();
+    expect(os.log, ['cancel 1']);
+
+    // A new reminder does not take the ID of the one still shown.
+    final c = await add('C', 1);
+    await reminders.reconcile();
+    expect(os.log, ['cancel 1', 'schedule 1']);
+    expect(os.registered[1]!.payload, c.id);
+    expect(os.registered[2]!.payload, b.id);
+
+    // However long ago it was shown, closing the task still removes it.
+    os.log.clear();
+    clock.now = clock.now.add(const Duration(days: 30));
+    status = await reminders.reconcile();
+    expect(os.log, isEmpty);
+    expect(await registrations(), hasLength(2));
+    await repo.setCompleted(b.id, completed: true);
+    await reminders.reconcile();
+    expect(os.log, ['cancel 2']);
+    expect((await registrations()).single['os_id'], 1);
+  });
+
   test(
-    'a shown reminder stays until the task closes or three days pass',
+    'an interrupted registration that cannot be removed is replaced',
     () async {
       final a = await add('A', 2);
-      final b = await add('B', 3);
       await reminders.setEnabled(true);
-      os.log.clear();
-
-      // Both fired while the app was closed.
-      clock.now = clock.now.add(const Duration(hours: 4));
-      var status = await reminders.reconcile();
-      expect(os.log, isEmpty);
-      expect(status.scheduled, 0);
-      expect(await registrations(), hasLength(2));
-
-      // Completing one removes its notification from the notification area.
-      await repo.setCompleted(a.id, completed: true);
-      await reminders.reconcile();
-      expect(os.log, ['cancel 1']);
-
-      // A new reminder does not take the ID of the one still shown.
-      final c = await add('C', 1);
-      await reminders.reconcile();
-      expect(os.log, ['cancel 1', 'schedule 1']);
-      expect(os.registered[1]!.payload, c.id);
-      expect(os.registered[2]!.payload, b.id);
-
-      // Later the registration is forgotten without touching the OS.
-      os.log.clear();
-      // B fired 3 days and 1 hour ago, C 2 days and 23 hours ago.
-      clock.now = clock.now.add(const Duration(days: 3));
-      status = await reminders.reconcile();
-      expect(os.log, isEmpty);
-      expect((await registrations()).single['os_id'], 1); // C is still shown
-      clock.now = clock.now.add(const Duration(days: 4));
-      await reminders.reconcile();
-      expect(await registrations(), isEmpty);
+      await db.customStatement(
+        "UPDATE device_notifications SET registration_state = 'pending'",
+      );
+      os.failCancel = true;
+      final status = await reminders.reconcile();
+      expect(status.failed, isTrue);
+      expect(os.registered[1]!.payload, a.id);
+      expect(
+        (await registrations()).single['registration_state'],
+        'registered',
+      );
+      os.failCancel = false;
+      expect((await reminders.reconcile()).failed, isFalse);
+      expect(os.registered, hasLength(1));
     },
   );
+
+  test('a reminder due this moment is registered slightly ahead', () async {
+    final a = await add('A', 2);
+    clock.now = a.due.instant!.subtract(const Duration(milliseconds: 300));
+    await reminders.setEnabled(true);
+    expect(
+      os.registered.values.single.at,
+      clock.now.add(ReminderReconciler.lead),
+    );
+    // The same notification is not registered again on the next run.
+    os.log.clear();
+    await reminders.reconcile();
+    expect(os.log, isEmpty);
+  });
 
   test(
     'a registration interrupted by a crash is repaired on the next run',

@@ -920,13 +920,18 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       success: 'Occurrence skipped. The next one was added.',
     ),
     onSnooze: () async {
-      final until = await askSnooze(context, DateTime.now().toUtc());
+      final until = await askSnooze(context);
       if (until == null) return;
+      if (!until.isAfter(DateTime.now().toUtc())) {
+        message('Choose a time in the future.');
+        return;
+      }
+      final on = widget.reminders?.status.value.enabled ?? false;
       await run(
         () => widget.repository.snoozeTask(task.id, until),
-        success: widget.reminders == null
-            ? 'Snoozed until ${localStamp(until)}.'
-            : 'Snoozed until ${localStamp(until)}. The due date is unchanged.',
+        success: on
+            ? 'Snoozed until ${localStamp(until)}. The due date is unchanged.'
+            : 'Snoozed until ${localStamp(until)}. Reminders are off on this device.',
       );
     },
     onClearSnooze: () => run(

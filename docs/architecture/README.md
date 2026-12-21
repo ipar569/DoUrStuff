@@ -26,7 +26,7 @@ flowchart LR
   T --> Q[Drift query stream]
   Q --> UI
   O -. phase 3 .-> S[Sync coordinator and Supabase]
-  N -. phase 4 .-> P[Reminder planner and OS]
+  N --> P[Reminder planner and OS notifications]
 ```
 
 Current commands include full task edits/deletion/restore, tag membership,
@@ -55,14 +55,14 @@ notification_dirty, tombstones and sync_checkpoint. Device preferences retain
 local-only storage; no adjustable layout preference is exposed yet.
 recurrence_series, recurrence_segments and occurrence_state are active since
 track L2; see [recurrence v1](recurrence-v1.md).
-Reserved tables: reminder_rules, snoozes, sync_shadow, conflicts,
-device_notifications and import_journal. These still do not imply implemented
+reminder_rules, snoozes and device_notifications are active since track L3;
+see [reminders v1](reminders-v1.md).
+Reserved tables: sync_shadow, conflicts and import_journal. These still do not imply implemented
 later-phase features.
 
 Phase 2 retains the exact schema v1 snapshot. Civil dates, IANA due values,
 estimates, milestone ownership, names and versioned view JSON are validated by
 commands. See [offline behavior and command contract](phase-2-offline.md).
-Reminder validators and their integrations remain later work.
 
 Each profile uses its own SQLite file with immutable profile ID, lineage and
 device epoch. Opening a file under the wrong profile fails. Use foreign keys,

@@ -63,9 +63,8 @@ final class ReminderReconciler {
   /// Notification body for a task, such as its due time in device time.
   final String Function(Task task)? describe;
 
-  /// A shown notification stays in the notification area this long before
-  /// its registration is forgotten.
-  static const shownFor = Duration(days: 3);
+  /// The shortest time ahead that a notification is registered for.
+  static const lead = Duration(seconds: 2);
   static const _enabledKey = 'reminders_enabled';
 
   final status = ValueNotifier(const ReminderStatus());
@@ -166,6 +165,13 @@ final class ReminderReconciler {
         ],
     };
     var failed = false;
+    // The OS refuses a time that has passed, and time moves on during a run:
+    // a reminder that is due this moment is shown a moment later instead.
+    DateTime soonest(DateTime at) {
+      final floor = clock.nowUtc().add(lead);
+      return at.isBefore(floor) ? floor : at;
+    }
+
     final used = <int>{};
     final kept = <String>{};
     for (final row in rows) {
@@ -187,7 +193,7 @@ final class ReminderReconciler {
           try {
             await notifier.schedule(
               id: osId,
-              atUtc: want.at,
+              atUtc: soonest(want.at),
               title: want.title,
               body: want.body,
               payload: want.taskId,
@@ -201,12 +207,8 @@ final class ReminderReconciler {
       final shown = registered && !at.isAfter(now);
       if (shown && want == null && live.contains(key)) {
         // Already delivered and still relevant: leave it where the user can
-        // see it, and forget the registration after a while.
-        if (now.difference(at) > shownFor) {
-          await forget(key);
-        } else {
-          used.add(osId);
-        }
+        // see it. The row stays so closing the task can remove it.
+        used.add(osId);
         continue;
       }
       try {
@@ -216,6 +218,25 @@ final class ReminderReconciler {
         failed = true;
         used.add(osId);
         kept.add(key);
+        if (want == null) continue;
+        // The old registration could not be removed. Registering the wanted
+        // one under the same ID replaces it.
+        try {
+          await notifier.schedule(
+            id: osId,
+            atUtc: soonest(want.at),
+            title: want.title,
+            body: want.body,
+            payload: want.taskId,
+          );
+          await database.customStatement(
+            'UPDATE device_notifications SET scheduled_at = ?, fingerprint = ?, '
+            "registration_state = 'registered' WHERE logical_key = ?",
+            [want.at.millisecondsSinceEpoch, want.fingerprint, key],
+          );
+        } on Object {
+          // Tried again on the next run.
+        }
       }
     }
     var next = 1;
@@ -239,7 +260,7 @@ final class ReminderReconciler {
         );
         await notifier.schedule(
           id: osId,
-          atUtc: want.at,
+          atUtc: soonest(want.at),
           title: want.title,
           body: want.body,
           // Only an opaque task ID: no content, no credentials.

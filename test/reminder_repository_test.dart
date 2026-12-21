@@ -355,6 +355,40 @@ void main() {
     expect(third.reminders, hasLength(2));
   });
 
+  test('an occurrence brought back after an undo follows the changed '
+      'reminders', () async {
+    final first = await repo.saveTask(
+      TaskDraft(
+        title: 'Water plants',
+        due: due,
+        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+        reminders: [rule(ReminderUnit.minutes, 0), rule(ReminderUnit.days, 1)],
+      ),
+    );
+    await repo.setCompleted(first.id, completed: true);
+    await repo.setCompleted(first.id, completed: false);
+    final reopened = await one(first.id);
+    await repo.saveTask(
+      TaskDraft.from(reopened)..reminders = [reopened.reminders.first],
+      base: reopened,
+    );
+    await repo.setCompleted(first.id, completed: true);
+    var next = (await tasks()).singleWhere((t) => t.id != first.id);
+    expect(next.reminders, hasLength(1));
+
+    // And back to two: a removed copy returns under its old ID.
+    await repo.setCompleted(first.id, completed: false);
+    final again = await one(first.id);
+    await repo.saveTask(
+      TaskDraft.from(again)
+        ..reminders = [...again.reminders, rule(ReminderUnit.days, 2)],
+      base: again,
+    );
+    await repo.setCompleted(first.id, completed: true);
+    next = (await tasks()).singleWhere((t) => t.id != first.id);
+    expect(next.reminders, hasLength(2));
+  });
+
   group('backup', () {
     String encode(Workspace w) => BackupCodec.encode(
       w,
