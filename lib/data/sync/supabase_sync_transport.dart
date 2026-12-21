@@ -23,16 +23,19 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
     required Uri backend,
     required String publishableKey,
     required this._accessToken,
-    HttpClient? client,
     this.timeout = const Duration(seconds: 20),
   }) : _key = publishableKey,
-       _client = client ?? HttpClient(),
        _base = _checked(backend) {
-    if (publishableKey.isEmpty) throw ArgumentError('Missing client key.');
+    if (!_headerSafe.hasMatch(publishableKey)) {
+      throw ArgumentError('Missing or malformed client key.');
+    }
     // Credentials never follow a redirect or an environment proxy.
     _client.findProxy = (_) => 'DIRECT';
     _client.connectionTimeout = timeout;
   }
+
+  /// Visible ASCII only: what a header value can carry.
+  static final _headerSafe = RegExp(r'^[\x21-\x7e]+$');
 
   /// Largest reply body read. The protocol bounds a reply at 4 MiB; anything
   /// longer is not a reply this client can use.
@@ -41,7 +44,10 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
   final Uri _base;
   final String _key;
   final Future<String?> Function() _accessToken;
-  final HttpClient _client;
+  final HttpClient _client = HttpClient();
+
+  /// Longest wait for the access token, and then for the whole exchange:
+  /// connect, send and read. When it passes the connection is dropped.
   final Duration timeout;
 
   static Uri _checked(Uri backend) {
@@ -77,22 +83,20 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
     );
     final String? token;
     try {
-      token = await _accessToken();
+      token = await _accessToken().timeout(timeout);
+    } on TimeoutException {
+      return const SyncFailure(SyncFailureCode.unavailable);
     } on Object {
       return const SyncFailure(SyncFailureCode.authenticationRequired);
     }
-    if (token == null || token.isEmpty) {
+    if (token == null || !_headerSafe.hasMatch(token)) {
       return const SyncFailure(SyncFailureCode.authenticationRequired);
     }
     final int status;
     final String? retryAfter;
     final List<int> bytes;
     try {
-      (status, retryAfter, bytes) = await _post(
-        name,
-        token,
-        body,
-      ).timeout(timeout);
+      (status, retryAfter, bytes) = await _post(name, token, body);
     } on Object {
       // Timeout, refused connection, TLS failure, reset, oversized body.
       return const SyncFailure(SyncFailureCode.unavailable);
@@ -111,13 +115,19 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
             : seconds,
       );
     }
-    if (status == 408 || status >= 500 || status < 200) {
+    if (status == 404 ||
+        status == 408 ||
+        status == 409 ||
+        status >= 500 ||
+        status < 200) {
+      // 404 and 409 are here because the gateway gives them for passing
+      // states: a function missing from its cache just after a deployment,
+      // or two requests racing for one row.
       return const SyncFailure(SyncFailureCode.unavailable);
     }
     if (status != 200) {
-      // The server understood the request and refused its shape (or has no
-      // such function, or answered with a redirect): repeating it cannot
-      // help.
+      // The server understood the request and refused its shape, or answered
+      // with a redirect: repeating it cannot help.
       return const SyncFailure(SyncFailureCode.unsupportedProtocol);
     }
     final Object? json;
@@ -140,30 +150,62 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
     String token,
     List<int> body,
   ) async {
-    final request = await _client.postUrl(
-      _base.resolve('rest/v1/rpc/sync_$name'),
-    );
-    request.followRedirects = false;
-    request.headers
-      ..set(HttpHeaders.contentTypeHeader, 'application/json')
-      ..set(HttpHeaders.acceptHeader, 'application/json')
-      ..set('apikey', _key)
-      ..set(HttpHeaders.authorizationHeader, 'Bearer $token');
-    request.contentLength = body.length;
-    request.add(body);
-    final response = await request.close();
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response) {
-      if (bytes.length + chunk.length > maxReplyBytes) {
-        throw const FormatException('Reply too large.');
+    // A timeout only stops the wait, so whatever stage the exchange reached
+    // is torn down by hand: otherwise a stalled server keeps the socket.
+    var abandoned = false;
+    HttpClientRequest? request;
+    StreamSubscription<List<int>>? reading;
+    Future<(int, String?, List<int>)> exchange() async {
+      final sent = request = await _client.postUrl(
+        _base.resolve('rest/v1/rpc/sync_$name'),
+      );
+      if (abandoned) {
+        sent.abort();
+        throw const SocketException('Abandoned.');
       }
-      bytes.add(chunk);
+      sent.followRedirects = false;
+      sent.headers
+        ..set(HttpHeaders.contentTypeHeader, 'application/json')
+        ..set(HttpHeaders.acceptHeader, 'application/json')
+        ..set('apikey', _key)
+        ..set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      sent.contentLength = body.length;
+      sent.add(body);
+      final response = await sent.close();
+      final bytes = BytesBuilder(copy: false);
+      final done = Completer<void>();
+      final incoming = reading = response.listen(
+        null,
+        onError: done.completeError,
+        onDone: done.complete,
+        cancelOnError: true,
+      );
+      incoming.onData((chunk) {
+        if (bytes.length + chunk.length > maxReplyBytes) {
+          unawaited(incoming.cancel());
+          done.completeError(const FormatException('Reply too large.'));
+        } else {
+          bytes.add(chunk);
+        }
+      });
+      // Cancelling an unfinished body closes its connection.
+      if (abandoned) unawaited(incoming.cancel());
+      await done.future;
+      return (
+        response.statusCode,
+        response.headers.value(HttpHeaders.retryAfterHeader),
+        bytes.takeBytes(),
+      );
     }
-    return (
-      response.statusCode,
-      response.headers.value(HttpHeaders.retryAfterHeader),
-      bytes.takeBytes(),
-    );
+
+    try {
+      return await exchange().timeout(timeout);
+    } on Object {
+      abandoned = true;
+      request?.abort();
+      unawaited(reading?.cancel());
+      rethrow;
+    }
   }
 
   @override

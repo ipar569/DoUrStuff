@@ -22,7 +22,7 @@ goes in [re-plan verification](verification/replan.md).
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 first sync slice (3.3) | In progress. Transport adapter merged (PR 48): two SQLite clients converge through it against local PostgreSQL. Open: access token, project configuration and server epoch for the app, foreground worker, account read model behind a development flag |
+| S2 first sync slice (3.3) | In progress. Transport adapter merged (PR 48): two SQLite clients converge through it against local PostgreSQL. Open: access token, project configuration and server epoch for the app, foreground worker (with the [reply-handling decisions](architecture/phase-3-sync.md#transport-adapter) recorded for it), account read model behind a development flag |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
 **Next:** S2 (foreground worker, then the read model) and S1 (the Android exchange above), then S3 and R1.

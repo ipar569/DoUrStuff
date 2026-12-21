@@ -22,13 +22,24 @@ resolution extensions, which is the form `AccountStore` stages and applies.
 ### Local checks
 
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
-  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 434
-  (421 before; 13 new in `test/supabase_sync_transport_test.dart`). Those
-  tests use a loopback HTTP server: request shape and headers, each
-  function name and extension flag, status mapping, bounded `Retry-After`,
-  an unfollowed redirect with no credentials forwarded, cut-short, foreign
-  and oversized bodies, timeout, refused connection, and rejected backend
-  URLs.
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 437
+  (421 before; 16 new in `test/supabase_sync_transport_test.dart`). Those
+  tests use a loopback HTTP server: request shape and headers; the function
+  name and extension flags of all twelve remote calls, and the locally
+  refused `resolveConflict`; status mapping; bounded `Retry-After`; no
+  second request and no forwarded credentials for redirects 301, 302, 303,
+  307 and 308; a missing, malformed, failing or stalled token source;
+  cut-short and foreign bodies; a valid reply padded past the size limit;
+  timeout, a closed transport and a refused connection; a raw socket server
+  that sees its connection dropped after a timeout before the headers and
+  inside the body; and rejected backend URLs and client keys.
+- With redirects followed, the size limit removed and the abort on timeout
+  removed, exactly the redirect, oversized-body and dropped-connection tests
+  failed; the code was then restored.
+- The independent review asked for the stronger redirect and size tests,
+  the abort on timeout, 404 and 409 as retryable, and a local-only guard in
+  the Dart harness. All are in this change, and the checks here were rerun
+  after them.
 - Docker Desktop was started for this run. `python tool/local_backend.py`
   reported nine pinned services, eight healthy healthchecks and
   loopback-only ports.
@@ -54,7 +65,13 @@ resolution extensions, which is the form `AccountStore` stages and applies.
 - The harness supplies the server epoch and the session. Where the app
   gets an access token, the project URL and client key, and the server
   epoch is still to be built.
-- The backend harness is not part of CI; CI runs the 13 loopback tests.
+- The backend harness is not part of CI; CI runs the 16 loopback tests.
+- `resolveRecovery` and `resolveCreateRecovery` are checked for the request
+  they send, not against the backend.
+- Nothing consumes the failure codes yet. The
+  [architecture notes](../architecture/phase-3-sync.md#transport-adapter)
+  list what the worker must decide, including HTTP statuses for two server
+  errors that were not checked against the local stack.
 
 ### Next checks
 

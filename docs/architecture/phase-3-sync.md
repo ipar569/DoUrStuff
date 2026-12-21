@@ -179,11 +179,19 @@ no state, stores nothing and logs nothing.
 | Outcome | Reply |
 | --- | --- |
 | HTTP 200 with a protocol reply | That reply, success or failure, decoded by the shared codecs |
-| No access token | `authenticationRequired`; nothing is sent |
+| No access token, one that cannot be a header value, or a token source that throws | `authenticationRequired`; nothing is sent |
+| Token source does not answer within the timeout | `unavailable`; nothing is sent |
 | HTTP 401 or 403 | `authenticationRequired` |
 | HTTP 429 | `rateLimited`, with `Retry-After` in seconds when given (at most one day) |
-| Timeout, connection failure, HTTP 408 or 5xx, body cut short or over 4 MiB | `unavailable`: the request may have committed, so the same payload is retried |
+| Timeout, connection failure, HTTP 404, 408, 409 or 5xx, body cut short or over 4 MiB | `unavailable`: the request may have committed, so the same payload is retried |
 | Any other status, a redirect, or JSON that is not this protocol | `unsupportedProtocol`: repeating the request cannot help |
+
+HTTP 404 and 409 count as passing states because PostgREST answers 404 while
+a function is missing from its schema cache just after a deployment, and 409
+for a row conflict. A client that is really too old is told so by the server
+in a 200 reply. The timeout (20 seconds by default) covers the wait for the
+token and then the whole exchange; when it passes, the request is aborted
+and its connection dropped.
 
 Redirects are never followed and environment proxies are not used, so the
 token only reaches the configured host. The backend must be `https`, or
@@ -192,11 +200,29 @@ never interpreted. A request that cannot be encoded throws before anything
 is sent. The first resolution contract (`resolveConflict`) has no server
 function and is answered locally as `unsupportedProtocol`.
 
+The Android emulator reaches the local stack through `adb reverse`, not its
+`10.0.2.2` host alias: plain `http` stays limited to loopback.
+
 The adapter is not connected to the app. Still to come in milestone 3.3: a
 short-lived access token from sign-in (the stored session keeps only the
 refresh token), the project URL and client key as build configuration, how
 a new installation learns the server epoch, the foreground worker, and the
 account read model.
+
+To decide when the worker is written, because no code acts on these replies
+yet:
+
+- `unsupportedProtocol` from a status such as 400 should stop that request
+  and retry slowly, not end sync for good. One operation over the server's
+  size limit gets a 400 for its whole batch, so the worker needs a way to
+  set that operation aside.
+- 403 is also what PostgREST gives for a missing database grant, and 401
+  for a wrong client key. Signing in again cures neither, so repeated
+  `authenticationRequired` straight after a fresh sign-in must not loop.
+- The server raises "snapshot capacity exceeded" and "replacement not
+  accepted" as database errors. They are expected to arrive as HTTP 5xx and
+  so as `unavailable`, which would retry without end. The statuses PostgREST
+  gives them have not been checked against the local stack.
 
 ## Boundaries that the diagrams preserve
 

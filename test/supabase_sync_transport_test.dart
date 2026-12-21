@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dourstuff/data/sync/supabase_sync_transport.dart';
+import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,13 +77,14 @@ void main() {
 
   SupabaseSyncTransport transport({
     String? token = 'synthetic-token',
+    Future<String?> Function()? accessToken,
     Uri? backend,
     Duration timeout = const Duration(seconds: 5),
   }) {
     final t = SupabaseSyncTransport(
       backend: backend ?? Uri.parse('http://127.0.0.1:${server.port}'),
       publishableKey: 'synthetic-client-key',
-      accessToken: () async => token,
+      accessToken: accessToken ?? () async => token,
       timeout: timeout,
     );
     transports.add(t);
@@ -121,31 +123,112 @@ void main() {
   test('each call uses its own function and extension flags', () async {
     final t = transport();
     const after = (serverEpoch: epoch, revision: 0);
+    const begin = BeginSnapshotRequest(epoch);
+    const page = SnapshotPageRequest(
+      serverEpoch: epoch,
+      token: device,
+      page: 0,
+    );
+    final entity = SyncEntity(SyncEntityKind.task, [
+      '33333333-3333-4333-8333-333333333333',
+    ]);
+    final operation = AccountOperation(
+      operationId: '44444444-4444-4444-8444-444444444444',
+      deviceEpoch: device,
+      sequence: 1,
+      entity: entity,
+      command: 'task.create',
+      patches: {'title': FieldPatch(const AbsentBase(), 'Synthetic')},
+    );
     // The replies are for another call, so each is refused; only what was
     // sent matters here.
+    await t.apply(ApplyRequest(cursor: after, operations: [operation]));
     await t.pull(const PullRequest(after));
     await t.pullWithHistory(const PullRequest(after));
     await t.pullWithRecovery(const PullRequest(after));
-    await t.beginSnapshotWithRecovery(const BeginSnapshotRequest(epoch));
-    await t.readSnapshotPageWithRecovery(
-      const SnapshotPageRequest(serverEpoch: epoch, token: device, page: 0),
+    await t.beginSnapshot(begin);
+    await t.beginSnapshotWithHistory(begin);
+    await t.beginSnapshotWithRecovery(begin);
+    await t.readSnapshotPage(page);
+    await t.readSnapshotPageWithHistory(page);
+    await t.readSnapshotPageWithRecovery(page);
+    await t.resolveRecovery(
+      const ResolveRecoveryRequest(
+        cursor: (serverEpoch: epoch, revision: 5),
+        operationId: '55555555-5555-4555-8555-555555555555',
+        deviceEpoch: device,
+        sequence: 2,
+        conflictId: '66666666-6666-4666-8666-666666666666',
+        expectedConflictRevision: 1,
+        observedFields: null,
+        choice: RecoveryChoice.discard,
+      ),
+    );
+    await t.resolveCreateRecovery(
+      ResolveCreateRecoveryRequest(
+        cursor: (serverEpoch: epoch, revision: 5),
+        sourceOperationId: '77777777-7777-4777-8777-777777777777',
+        sourceEntity: entity,
+        conflicts: const [
+          RecoveryCandidateVersion('66666666-6666-4666-8666-666666666666', 1),
+        ],
+        observedFields: null,
+        choice: CreateRecoveryChoice.create,
+        replacement: operation,
+      ),
     );
     expect(
       [for (final s in seen) s.path.split('/').last],
       [
+        'sync_apply',
         'sync_pull',
         'sync_pull',
         'sync_pull',
         'sync_snapshot_begin',
+        'sync_snapshot_begin',
+        'sync_snapshot_begin',
         'sync_snapshot_page',
+        'sync_snapshot_page',
+        'sync_snapshot_page',
+        'sync_resolve_recovery',
+        'sync_resolve_create',
       ],
     );
     Map body(int i) => (seen[i].body! as Map)['request'] as Map;
-    expect(body(0).containsKey('history_version'), isFalse);
-    expect(body(1)['history_version'], 1);
-    expect(body(2)['history_version'], 1);
-    expect(body(2)['resolution_version'], 1);
-    expect(body(3)['resolution_version'], 1);
+    List<Object?> flags(int i) => [
+      body(i)['history_version'],
+      body(i)['resolution_version'],
+    ];
+    for (final first in [1, 4, 7]) {
+      expect(flags(first), [null, null], reason: '$first');
+      expect(flags(first + 1), [1, null], reason: '${first + 1}');
+      expect(flags(first + 2), [1, 1], reason: '${first + 2}');
+    }
+    expect(body(10)['resolution_version'], 1);
+    expect(body(11)['resolution_version'], 2);
+  });
+
+  test('the first resolution contract is refused without a request', () async {
+    final entity = SyncEntity(SyncEntityKind.task, [
+      '33333333-3333-4333-8333-333333333333',
+    ]);
+    final result = await transport().resolveConflict(
+      ResolveConflictRequest(
+        cursor: (serverEpoch: epoch, revision: 0),
+        conflictId: '66666666-6666-4666-8666-666666666666',
+        expectedConflictRevision: 1,
+        replacement: AccountOperation(
+          operationId: '44444444-4444-4444-8444-444444444444',
+          deviceEpoch: device,
+          sequence: 1,
+          entity: entity,
+          command: 'task.edit',
+          patches: {'title': FieldPatch(const AbsentBase(), 'Synthetic')},
+        ),
+      ),
+    );
+    expect(code(result), SyncFailureCode.unsupportedProtocol);
+    expect(seen, isEmpty);
   });
 
   test('a protocol failure from the server is returned as it is', () async {
@@ -173,6 +256,32 @@ void main() {
       code(await transport(token: '').registerDevice(request)),
       SyncFailureCode.authenticationRequired,
     );
+    // A token that cannot be a header value is the session's fault.
+    expect(
+      code(await transport(token: 'two\nlines').registerDevice(request)),
+      SyncFailureCode.authenticationRequired,
+    );
+    expect(
+      code(
+        await transport(accessToken: () async => throw StateError('synthetic'))
+            .registerDevice(request),
+      ),
+      SyncFailureCode.authenticationRequired,
+    );
+    expect(seen, isEmpty);
+  });
+
+  test('a token source that never answers is unavailable', () async {
+    final never = Completer<String?>();
+    expect(
+      code(
+        await transport(
+          accessToken: () => never.future,
+          timeout: const Duration(milliseconds: 100),
+        ).registerDevice(request),
+      ),
+      SyncFailureCode.unavailable,
+    );
     expect(seen, isEmpty);
   });
 
@@ -181,7 +290,9 @@ void main() {
       (401, SyncFailureCode.authenticationRequired),
       (403, SyncFailureCode.authenticationRequired),
       (400, SyncFailureCode.unsupportedProtocol),
-      (404, SyncFailureCode.unsupportedProtocol),
+      (204, SyncFailureCode.unsupportedProtocol),
+      (404, SyncFailureCode.unavailable),
+      (409, SyncFailureCode.unavailable),
       (408, SyncFailureCode.unavailable),
       (500, SyncFailureCode.unavailable),
       (503, SyncFailureCode.unavailable),
@@ -224,15 +335,20 @@ void main() {
       await r.response.close();
     });
     addTearDown(() => other.close(force: true));
-    respond = (r) {
-      r.response
-        ..statusCode = 307
-        ..headers.set('location', 'http://127.0.0.1:${other.port}/sink');
-    };
-    expect(
-      code(await transport().registerDevice(request)),
-      SyncFailureCode.unsupportedProtocol,
-    );
+    // 303 is the status the HTTP client would follow for a POST by default.
+    for (final status in [301, 302, 303, 307, 308]) {
+      respond = (r) {
+        r.response
+          ..statusCode = status
+          ..headers.set('location', 'http://127.0.0.1:${other.port}/sink');
+      };
+      expect(
+        code(await transport().registerDevice(request)),
+        SyncFailureCode.unsupportedProtocol,
+        reason: '$status',
+      );
+    }
+    expect(seen, hasLength(5));
     expect(hits, isEmpty);
   });
 
@@ -255,16 +371,20 @@ void main() {
   });
 
   test('an oversized body is refused while reading', () async {
-    respond = (r) {
-      final chunk = 'x' * 65536;
-      for (var i = 0; i < 70; i++) {
-        r.response.write(chunk);
-      }
-    };
-    expect(
-      code(await transport().registerDevice(request)),
-      SyncFailureCode.unavailable,
-    );
+    // A valid reply behind padding: only the size limit can refuse it.
+    final padding = ' ' * 65536;
+    Future<SyncReply<RegisteredDevice>> padded(int chunks) {
+      respond = (r) {
+        for (var i = 0; i < chunks; i++) {
+          r.response.write(padding);
+        }
+        r.response.write(success);
+      };
+      return transport().registerDevice(request);
+    }
+
+    expect(await padded(60), isA<SyncSuccess<RegisteredDevice>>());
+    expect(code(await padded(70)), SyncFailureCode.unavailable);
   });
 
   test('no answer in time or no server is unavailable', () async {
@@ -278,6 +398,11 @@ void main() {
       ),
       SyncFailureCode.unavailable,
     );
+    final closed = transport()..close();
+    expect(
+      code(await closed.registerDevice(request)),
+      SyncFailureCode.unavailable,
+    );
     final port = server.port;
     await server.close(force: true);
     expect(
@@ -287,6 +412,44 @@ void main() {
       ),
       SyncFailureCode.unavailable,
     );
+  });
+
+  test('a timed-out call drops its connection', () async {
+    // A raw socket server that stalls before the headers, then one that
+    // stalls inside the body.
+    for (final head in [
+      '',
+      'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'
+          'content-length: 100\r\n\r\n{',
+    ]) {
+      final raw = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final dropped = Completer<void>();
+      void end([Object? _]) {
+        if (!dropped.isCompleted) dropped.complete();
+      }
+
+      raw.listen((socket) {
+        socket.listen(
+          (_) {
+            if (head.isNotEmpty) socket.write(head);
+          },
+          onDone: end,
+          onError: end,
+        );
+      });
+      addTearDown(raw.close);
+      expect(
+        code(
+          await transport(
+            backend: Uri.parse('http://127.0.0.1:${raw.port}'),
+            timeout: const Duration(milliseconds: 300),
+          ).registerDevice(request),
+        ),
+        SyncFailureCode.unavailable,
+      );
+      // The transport is still open; only the timeout can have closed this.
+      await dropped.future.timeout(const Duration(seconds: 5));
+    }
   });
 
   test('only https or loopback http backends are accepted', () {
@@ -309,6 +472,7 @@ void main() {
       'https://example.invalid',
       'http://127.0.0.1:54321',
       'http://localhost:54321',
+      'http://[::1]:54321',
     ]) {
       make(url).close();
     }
@@ -320,15 +484,26 @@ void main() {
       ),
       throwsArgumentError,
     );
+    expect(
+      () => SupabaseSyncTransport(
+        backend: Uri.parse('https://example.invalid'),
+        publishableKey: 'two\nlines',
+        accessToken: () async => 'synthetic-token',
+      ),
+      throwsArgumentError,
+    );
   });
 
-  test('a request that cannot be encoded throws before anything is sent', () {
-    expect(
-      () => transport().registerDevice(
-        const RegisterDeviceRequest(deviceEpoch: 'nope', serverEpoch: epoch),
-      ),
-      throwsFormatException,
-    );
-    expect(seen, isEmpty);
-  });
+  test(
+    'a request that cannot be encoded throws before anything is sent',
+    () async {
+      await expectLater(
+        transport().registerDevice(
+          const RegisterDeviceRequest(deviceEpoch: 'nope', serverEpoch: epoch),
+        ),
+        throwsFormatException,
+      );
+      expect(seen, isEmpty);
+    },
+  );
 }

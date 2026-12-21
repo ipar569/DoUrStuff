@@ -121,6 +121,11 @@ final class Client {
 Future<void> main(List<String> args) async {
   if (args.length != 1) throw ArgumentError('Expected a work directory.');
   final backend = Uri.parse(env('DOURSTUFF_SYNC_URL'));
+  // This writes synthetic tasks, so it only ever talks to the local stack.
+  if (backend.scheme != 'http' ||
+      !(backend.host == '127.0.0.1' || backend.host == 'localhost')) {
+    throw ArgumentError('Only the local test backend is allowed.');
+  }
   final owner = env('DOURSTUFF_SYNC_OWNER');
   final epoch = env('DOURSTUFF_SYNC_EPOCH');
   final token = env('DOURSTUFF_SYNC_TOKEN');
