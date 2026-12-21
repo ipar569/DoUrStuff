@@ -342,7 +342,7 @@ Decision records, initially Proposed:
 
 Setup runbook will pin Flutter/Dart, Java/Android SDK/Gradle, Windows C++ build tools/SDK, Supabase CLI and local container prerequisites. Use flutter doctor to capture actual readiness; do not install tooling merely to complete this proposal. Local Supabase/container development must not be represented as production hosting.
 
-Configuration example will contain only SYNC_ENABLED, SUPABASE_URL and publishable client key; missing sync config boots guest mode normally. OAuth redirects and server provider secrets are separate operator setup. Signing keys, database passwords, service-role keys and access tokens never go in source or app configuration examples.
+Configuration example will contain only SYNC_ENABLED, SUPABASE_URL and publishable client key; missing sync config boots guest mode normally. (Amended 21 December 2026: the values are `DOURSTUFF_SYNC_URL`, `DOURSTUFF_SYNC_KEY` and `DOURSTUFF_SYNC_EPOCH`, with no separate enabling switch; see [build configuration](../architecture/phase-3-sync.md#build-configuration).) OAuth redirects and server provider secrets are separate operator setup. Signing keys, database passwords, service-role keys and access tokens never go in source or app configuration examples.
 
 Planned app commands from the repository root: flutter pub get; dart format --output=none --set-exit-if-changed .; flutter analyze; flutter test; flutter test integration_test -d <device>; flutter run -d windows or <android-device>; flutter build windows --release; flutter build apk/appbundle --release. Pin code-generation and local backend test commands once real packages/configuration exist. These commands were not run in this review.
 

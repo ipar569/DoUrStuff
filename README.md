@@ -87,7 +87,8 @@ flutter run -d DEVICE_ID
 No backend or configuration file is required. config/sync.example.json lists
 the three values a build can name a sync backend with (see the
 [setup runbook](docs/runbooks/setup.md#sync-backend-values)). Every build still
-runs as a guest: sign-in is not offered in the app yet.
+runs as a guest: sign-in is not offered in the app yet. The only exception is
+the debug-only development preview against the local test backend.
 
 ```sh
 dart run build_runner build

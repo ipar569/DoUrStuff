@@ -48,19 +48,30 @@ final class AccountPreviewConfig {
   static const _token = String.fromEnvironment('DOURSTUFF_SYNC_TOKEN');
   static const _epoch = String.fromEnvironment('DOURSTUFF_SYNC_EPOCH');
 
-  /// Null unless this is a debug build started with the preview values.
-  /// Throws when only some are given or one is unusable.
-  static AccountPreviewConfig? fromEnvironment() {
-    final given = [_url, _key, _token, _epoch];
-    if (!kDebugMode || given.every((v) => v.isEmpty)) return null;
-    if (given.any((v) => v.isEmpty)) {
+  /// Null unless this is a debug build started with the preview token.
+  /// Throws when the token comes without the other three or one is unusable.
+  static AccountPreviewConfig? fromEnvironment() => kDebugMode
+      ? read(url: _url, key: _key, token: _token, epoch: _epoch)
+      : null;
+
+  /// The token alone asks for the preview: the other three values are also
+  /// a build's ordinary sync configuration and must not start it.
+  @visibleForTesting
+  static AccountPreviewConfig? read({
+    required String url,
+    required String key,
+    required String token,
+    required String epoch,
+  }) {
+    if (token.isEmpty) return null;
+    if (url.isEmpty || key.isEmpty || epoch.isEmpty) {
       throw ArgumentError('The account preview needs all four values.');
     }
     return AccountPreviewConfig(
-      backend: Uri.parse(_url),
-      publishableKey: _key,
-      accessToken: _token,
-      serverEpoch: _epoch,
+      backend: Uri.parse(url),
+      publishableKey: key,
+      accessToken: token,
+      serverEpoch: epoch,
     );
   }
 

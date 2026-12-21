@@ -441,7 +441,18 @@ that such a restore needs a new build.
 
 `lib/main.dart` reads the configuration at start and reports a problem by
 value name only. It does not act on it: the app has no sign-in entry
-point and runs as a guest in every build.
+point and runs as a guest in every build, apart from the debug-only
+[development preview](#account-read-model-and-development-preview). The
+preview uses the same three names and is asked for by its fourth value,
+the access token: a debug build with the three values and no token is an
+ordinary guest build. Before this change such a build failed at start.
+
+This replaces one line of the
+[accepted design](../proposals/2026-10-03-offline-first-architecture.md),
+which expected the example to hold `SYNC_ENABLED`, `SUPABASE_URL` and the
+publishable key. There is no enabling switch: the three values together
+are the switch. The server epoch was added by the user's decision of 21
+December 2026.
 
 ## Boundaries that the diagrams preserve
 

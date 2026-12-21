@@ -28,6 +28,10 @@ epoch from build configuration, not from a new server call.
   continues as a guest either way. It does nothing else with it.
 - `tool/check_backend_sign_in.dart` builds its installations from a
   `SyncBuildConfig` read from the same three values.
+- The debug-only preview is now asked for by `DOURSTUFF_SYNC_TOKEN`
+  alone. It shares the other three names, and before this a debug build
+  carrying them without a token threw at start and showed the storage
+  failure screen. The independent review found this.
 - `config/sync.example.json` lists the three names for
   `--dart-define-from-file`; the
   [setup runbook](../runbooks/setup.md#sync-backend-values) and the
@@ -39,8 +43,8 @@ epoch from build configuration, not from a new server call.
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
   119 files, 0 changed.
 - `flutter analyze --no-pub`: no issues.
-- `flutter test --no-pub --timeout 120s`: 502 passed (495 before). New:
-  `test/sync_build_config_test.dart` (7).
+- `flutter test --no-pub --timeout 120s`: 504 passed (495 before). New:
+  `test/sync_build_config_test.dart` (8) and one preview test.
 - A throwaway script run with `dart run -D...` read the compiled values:
   all three gave a configuration; the origin alone gave
   `Missing DOURSTUFF_SYNC_KEY, DOURSTUFF_SYNC_EPOCH.`; none gave no

@@ -51,6 +51,23 @@ void main() {
     read.config!.signIn();
   });
 
+  test('other spellings of a usable origin are accepted by both adapters', () {
+    for (final url in [
+      'https://project.example/',
+      'https://project.example:8443',
+      'HTTPS://Project.Example',
+    ]) {
+      final config = SyncBuildConfig.read(
+        url: url,
+        key: _key,
+        epoch: _epoch,
+      ).config;
+      expect(config, isNotNull, reason: url);
+      config!.transport(() async => null).close();
+      config.signIn();
+    }
+  });
+
   test('a partial set names what is missing and gives no backend', () {
     final read = SyncBuildConfig.read(url: _url, key: '', epoch: '');
     expect(read.config, isNull);
@@ -96,6 +113,7 @@ void main() {
       final read = SyncBuildConfig.read(url: _url, key: _key, epoch: epoch);
       expect(read.config, isNull);
       expect(read.problem, contains('DOURSTUFF_SYNC_EPOCH'));
+      expect(read.problem, isNot(contains(epoch)));
     }
   });
 }

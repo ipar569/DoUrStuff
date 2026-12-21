@@ -65,6 +65,12 @@ refused at device registration and a new build is needed.
 The app reads the values at start but does nothing with them yet: there is no
 sign-in entry point, so every build runs as a guest. CI builds pass none.
 
+The one exception is the debug-only
+[development preview](../architecture/phase-3-sync.md#account-read-model-and-development-preview):
+a debug build that also carries `DOURSTUFF_SYNC_TOKEN` opens a synthetic
+account against the local test backend. The token alone asks for it, so a
+debug build with only the three values above is an ordinary guest build.
+
 The 10 October readiness check found no connected Android device. On 12 October,
 Android 11 x86_64 emulator acceptance passed and the user accepted it for local
 Phase 3 entry. Physical-device acceptance remains open. To exercise it, enable USB
