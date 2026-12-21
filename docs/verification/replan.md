@@ -5,6 +5,46 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## L4 calendar — 21 December 2026
+
+Branch `claude/calendar` from `origin/main` at `1228536`, PR 47. No schema,
+journal, backup or dependency change. Behavior and limits are in
+[calendar v1](../architecture/calendar-v1.md).
+
+Delivered: **Calendar** in the navigation with an agenda (overdue, then days
+from today, 30 days at a time) and a month grid with a selectable day. Later
+occurrences of repeating tasks are computed from the rule for the range on
+screen and shown as upcoming lines; they are not tasks.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 421 passed (402 before; 19 new) |
+| `flutter test --no-pub tool/render_calendar.dart` | 4 renders written to `docs/screenshots/calendar-*.png` |
+
+New tests: `test/calendar_projection_test.dart` (10: range bounds, display
+zone, ordering, projection after a moved occurrence, count and end date,
+closed or older occurrences, wall time across the London DST change,
+neighbouring-day placement, the slot limit) and
+`test/calendar_widget_test.dart` (6: agenda sections and paging, completing
+and opening from the agenda, upcoming occurrences becoming tasks, month
+counts, selection and navigation, return to the list, 390 px at 200% text
+without overflow). The renders were inspected at 1100 and 390 px.
+
+Independent review found two accessibility defects, both fixed with tests:
+a screen reader could read a month day but not select it, and a full day in
+the wide grid overflowed at 125 to 130% text. Also fixed from it: Ctrl+F no
+longer opens the hidden list filters, later occurrences are found when the
+series zone and device zone are more than a day apart, and the line for a
+later occurrence reads "Repeats · not created yet" because it can fall on a
+past day. Left open: no caching of the projection.
+
+Not verified or not done: any emulator or installed device; a screen
+reader; locales other than US English (first day of week comes from the
+locale but only Sunday-first was rendered); the widget tests use the real
+clock, so a run that crosses local midnight can fail.
+
 ## L3 reminders — 21 December 2026
 
 Branch `claude/reminders` from `origin/main` at `e617b26`, PR 46. No schema

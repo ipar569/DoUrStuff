@@ -81,8 +81,8 @@ the `task.status` payload, and cleared overrides on `occurrence.override`.
 ## Not implemented
 
 - The bounded look-ahead cache (visible range plus 90 days). Only the next
-  occurrence is materialised, so future occurrences are not listed ahead of
-  time; the calendar track (L4) can compute them from the rule.
+  occurrence is materialised. The [calendar](calendar-v1.md) computes later
+  ones from the rule for display only; they are not tasks.
 - Changing settings of all uncompleted occurrences at once; mapping
   superseded occurrences; conflict handling between devices (S4).
 - Deleting the newest occurrence leaves its series without an open
