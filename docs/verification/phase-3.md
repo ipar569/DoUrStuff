@@ -30,7 +30,7 @@ download whose status history came from this device's own `task.edit`
 the codec and the server allow an edit to carry the status group. A device
 that saved status together with another field then stopped in `blocked`.
 The backend check found it; the in-memory test server now sends status
-history, and the new test fails without the fix.
+history, and the assertions added for it fail without the fix.
 
 A local account profile cannot accept a task before its first server
 snapshot, so a flag that only swapped the repository would have shown an
@@ -92,6 +92,9 @@ takes a fixed access token for a synthetic account in place of sign-in.
   when a value comes from another entity; an untouched title with outer
   spaces is no longer proposed; creation time is taken only from a
   creation on this device; one task is re-read after a save, not all.
+  A second review of those changes found a leftover diagnostic step in
+  the backend check that asserted a second pass instead of the first; it
+  was removed and the check rerun, and passed.
 - `flutter build apk --debug` built `app-debug.apk`. It was not installed or run.
 
 ### Not verified or not done
@@ -117,6 +120,10 @@ takes a fixed access token for a synthetic account in place of sign-in.
   gives one sentence per worker state. An edit the server answers with a
   conflict disappears from the list with no other sign. No test covers a
   conflict or equivalent outcome through the read model.
+- The test server sends status history only with downloads, always with
+  the original operation. A snapshot that carries such history, and
+  history whose operation the server no longer retains, are not exercised
+  through the read model.
 - The store's status-history fix is covered through the worker and the
   backend check, not by a test of `applyPull` on its own.
 - A task whose values this build cannot read is left out of the list

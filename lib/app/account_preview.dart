@@ -168,7 +168,8 @@ final class AccountPreview {
     final state = !started
         ? 'Not synced yet.'
         : switch (status.phase) {
-            // A completed pass schedules the next one; a suspended worker
+            // The preview always polls (see [open]), so: a completed pass
+            // schedules the next one; a suspended worker
             // is idle too, with nothing scheduled.
             SyncPhase.idle when status.retryIn == null => 'Sync is paused.',
             SyncPhase.idle =>

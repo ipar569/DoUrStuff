@@ -228,10 +228,6 @@ Future<void> main(List<String> args) async {
         ..description = 'Other notes',
       base: b.shown.single,
     );
-    final dbg = await b.sync();
-    stdout.writeln(
-      'DEBUG ${dbg.name} ${b.worker.status.failure} ${b.worker.status.fault}',
-    );
     check(await b.sync() == SyncPhase.idle, 'second client uploads');
     check(
       (await b.outcomes()).join() == 'applied',

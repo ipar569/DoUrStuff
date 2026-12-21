@@ -431,16 +431,20 @@ void main() {
         isTrue,
       );
 
+      final shown = <String>[];
+      void record() => shown.add(preview.notice.value);
+      preview.notice.addListener(record);
       await preview.repository.createTask('Kicked');
       await until(() => server.shadows.isNotEmpty, 'upload after a save');
       await preview.worker.settled();
       expect(server.shadows.values.single.fields['title']!.value, 'Kicked');
       await pumpEventQueue();
       expect(
-        preview.notice.value,
-        contains('Last sync completed.'),
+        shown,
+        isEmpty,
         reason: 'a background pass does not rewrite the notice',
       );
+      preview.notice.removeListener(record);
 
       // Hidden: nothing is scheduled, and the notice does not claim a sync.
       preview.worker.suspend();
