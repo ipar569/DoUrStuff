@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'account_sync.dart';
 
-/// Versioned provider-free RPC contracts. No transport ships with this milestone.
+/// Versioned provider-free RPC contracts. The provider adapter lives in the
+/// data layer.
 typedef AccountCursor = ({String serverEpoch, int revision});
 
 enum SyncFailureCode {
@@ -399,6 +400,22 @@ abstract interface class AccountSyncTransport {
   );
   Future<SyncReply<HistorySnapshotPage>> readSnapshotPageWithHistory(
     SnapshotPageRequest request,
+  );
+
+  /// The history and resolution extensions together: the form the local
+  /// account store stages, installs and applies.
+  Future<SyncReply<RecoveryPullResult>> pullWithRecovery(PullRequest request);
+  Future<SyncReply<SnapshotManifest>> beginSnapshotWithRecovery(
+    BeginSnapshotRequest request,
+  );
+  Future<SyncReply<RecoverySnapshotPage>> readSnapshotPageWithRecovery(
+    SnapshotPageRequest request,
+  );
+  Future<SyncReply<ResolveRecoveryResult>> resolveRecovery(
+    ResolveRecoveryRequest request,
+  );
+  Future<SyncReply<ResolveCreateRecoveryResult>> resolveCreateRecovery(
+    ResolveCreateRecoveryRequest request,
   );
 }
 
