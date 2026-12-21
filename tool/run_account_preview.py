@@ -94,6 +94,9 @@ def load(work):
 
 
 def peer(args):
+    # The peer runs from the repository root, so the path must not depend on
+    # the caller's directory.
+    args.session = args.session.resolve()
     session, owner = load(args.session)
     env = dict(os.environ, DOURSTUFF_SYNC_OWNER=owner, **session)
     run('Second device', [tool(args.dart), 'run', 'tool/preview_peer.dart',
@@ -101,12 +104,16 @@ def peer(args):
 
 
 def stop(args):
+    args.session = args.session.resolve()
     _, owner = load(args.session)
     adb = json.loads((args.session / 'device.json').read_text(encoding='utf-8'))['adb']
     # Best effort: the device may be gone. The app must not keep syncing an
     # account that is about to be deleted.
     for step in (['shell', 'am', 'force-stop', PACKAGE], ['reverse', '--remove', 'tcp:' + PORT]):
-        subprocess.run(adb + step, capture_output=True)
+        try:
+            subprocess.run(adb + step, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     backend = Backend(args.supabase)
     backend.users.append(owner)
     backend.cleanup()

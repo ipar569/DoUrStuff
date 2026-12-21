@@ -86,6 +86,18 @@ emulator, with a fixed token in place of sign-in.
   It is for the local stack only and lasts an hour. `stop` deletes the
   account, the directory and the built package, not the intermediates or
   the package on the device. The launcher has no automated test.
+- After the second run, a review of the revised launcher led to two more
+  changes that were compiled but not run: `peer` and `stop` resolve the
+  session path, and `stop` carries on to delete the account when adb
+  cannot be started or does not answer. Left as they are: `stop` runs
+  the adb program recorded in the session file, a failed `start` can
+  leave the port forward in place, and the launcher must be started from
+  the repository root.
+- Everything listed as open in the handoff below still applies, except
+  the run of the preview in the app.
+
+### Checks and review
+
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
   and `flutter analyze --no-pub` passed with the two new tools. No test
   was added or changed, and `flutter test` was not rerun.
@@ -96,8 +108,6 @@ emulator, with a fixed token in place of sign-in.
   session's own token, the built package deleted, the app stopped and
   the port forward removed on `stop`, and program names resolved on
   Windows.
-- Everything listed as open in the handoff below still applies, except
-  the run of the preview in the app.
 
 ### Next checks
 
