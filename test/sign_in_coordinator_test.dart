@@ -283,7 +283,11 @@ void main() {
       isA<DriftRemoteException>().having(
         (e) => e.toString(),
         'identity check',
-        contains('profile'),
+        anyOf(
+          contains('Unidentified profile database.'),
+          contains('Database belongs to a different profile.'),
+          contains('Account profile owner mismatch.'),
+        ),
       ),
     );
 

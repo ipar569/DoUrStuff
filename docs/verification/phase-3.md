@@ -61,6 +61,11 @@ passed, including the new pre-migration cases.
   Studio C++ ATL component, which is not installed. The hosted `windows` job
   builds it and runs the probe modes below.
 
+- 21 December independent review of `86d5b34`: nothing blocking. It ran the
+  26 coordinator tests. Its follow-ups, all required before activation, are
+  listed in the [backlog](../backlog.md). The setup-failure matcher in the
+  tests now requires one of the three exact identity messages.
+
 ### Synthetic native profile probe
 
 The alternate target `tool/credential_record_probe.dart` adds two modes.

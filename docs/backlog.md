@@ -500,6 +500,22 @@ across processes. Next, verify live Android sign-in on a secure physical
 test device and exercise the lifecycle with Android Keystore.
 See the [profile handoff](verification/phase-3.md#current-handoff--phase-32-profile-isolation-20-december-2026).
 
+Required before the profile manager is activated (21 December review of
+PR 38):
+
+- Create a new account database atomically, or add a recovery path. A first
+  open interrupted before the profile identity is written leaves an empty
+  file that every later open rejects.
+- `AccountProfiles.begin` reports a failed prepare as `ParallelWaitError`
+  where callers expect `StateError`.
+- A failure while retiring the previous handle surfaces from `signOut`,
+  `callback` or `refresh` after the journal already changed.
+- Calls after `AccountProfiles.close` reach the closed journal; add guards.
+- Decide whether an offline cold start may open the account profile. It
+  cannot today, because the stored token is destroyed when a refresh starts.
+- Add tests for a newer-schema file and for a matching profile with an empty
+  `account_state` on the account path.
+
 ## Phase 4: recurrence, calendar and reminders
 
 Bounded deterministic generation/history; immutable future segments and offline
