@@ -6,9 +6,77 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 account read model, 21 December 2026
+## Current handoff — Phase 3.3 preview on the Android emulator, 21 December 2026
 
-Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`, PR 50.
+Branch `claude/preview-emulator-run` from `origin/main` at `6607170`. No
+application code changed. Added: `tool/run_account_preview.py`, a launcher
+for a manual run of the account preview on an Android device or emulator,
+and `tool/preview_peer.dart`, a second device for it.
+
+### Emulator run
+
+Emulator: AVD `DoUrStuff_API_30_x64`, serial `emulator-5556`, Android 11,
+x86_64, started without a window. Backend: the local Supabase stack on this
+PC, reached from the emulator through `adb reverse tcp:54321 tcp:54321`.
+One synthetic Auth account, created and deleted by the launcher. The second
+device was `tool/preview_peer.dart` on this PC: a real SQLite account
+profile with its own worker, used through the account read model. The
+screen was read from `adb exec-out screencap` captures; input was `adb
+shell input`.
+
+| Step | Observed |
+| --- | --- |
+| `python tool/run_account_preview.py start --device emulator-5556 …` | Debug package built with the four values, installed and launched. Within 8 seconds the screen showed the preview notice ending "Last sync completed." and an empty list |
+| Second device: `peer <session> add "From the second device"` | 14 seconds later the emulator listed the task. Nothing was touched on the emulator |
+| Typed a title on the emulator and tapped Add task | Listed at once. The second device listed it on its next run, 6 seconds later |
+| Ticked the downloaded task on the emulator | Shown as completed; the second device listed it as completed |
+| Second device renamed the emulator's task | 14 seconds later the emulator showed the new title, untouched |
+| Home key, then the second device added a task, 15 seconds, app brought back | The task was listed 6 seconds after return |
+| `adb reverse --remove`, then a task saved on the emulator | Saved and listed |
+| `am force-stop`, relaunch, still without the backend | All four tasks listed, including the one saved offline; the notice read "The backend could not be reached. Changes are kept on this device; retrying." |
+| `adb reverse` restored, app hidden and shown | The second device listed the offline task on its next run |
+| `python tool/run_account_preview.py stop <session>` | Synthetic account and session directory deleted |
+| `flutter build apk --debug`, `adb install -r`, launch | A normal build opened the guest profile with the task from the October acceptance run still present. Emulator shut down with `adb emu kill` |
+
+This is the 3.3 exit behaviour (create, title and status converging on a
+second client without a manual refresh) seen in the app on an emulator,
+with a fixed token in place of sign-in.
+
+### Not verified or not done
+
+- Whether the worker actually stopped while the app was hidden was not
+  observed; only that the task arrived after return.
+- The "paused", "session refused" and recovery wordings were not seen on
+  the device. Token expiry (one hour) was not waited out.
+- The 10-second poll was not timed; the two downloads were checked once,
+  14 seconds after the second device's change.
+- Edits in the task editor (description, priority, estimate, due) and the
+  refused actions were not exercised on the device.
+- A physical device, a release build, Windows, a hosted backend and two
+  app installations talking to each other. The second device was a
+  command-line client, not a second copy of the app.
+- The emulator's app data still holds the preview's profile file with the
+  synthetic tasks, under `development-preview/`. The guest profile was
+  not touched.
+- The launcher writes the synthetic account's access token to a session
+  directory and the debug package it builds embeds that token. Both are
+  for the local stack only; `stop` deletes the directory and the account.
+  The launcher itself has no automated test.
+- Everything listed as open in the handoff below still applies, except
+  the run of the preview in the app.
+
+### Next checks
+
+The remaining 3.3 items: an access token from sign-in, backend
+configuration and the server epoch without build-time values, starting
+the worker from sign-in, and the open [activation items](../backlog.md)
+for the profile manager. Milestone 3.2's Android exchange and Keystore
+probe remain open as described below.
+
+## Handoff — Phase 3.3 account read model, 21 December 2026
+
+Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`, PR 50
+(merged as `6607170`).
 Third
 sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
 backend migration or dependency change. A normal build still opens as a
