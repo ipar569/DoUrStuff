@@ -26,21 +26,39 @@ shell input`.
 
 | Step | Observed |
 | --- | --- |
-| `python tool/run_account_preview.py start --device emulator-5556 …` | Debug package built with the four values, installed and launched. Within 8 seconds the screen showed the preview notice ending "Last sync completed." and an empty list |
-| Second device: `peer <session> add "From the second device"` | 14 seconds later the emulator listed the task. Nothing was touched on the emulator |
-| Typed a title on the emulator and tapped Add task | Listed at once. The second device listed it on its next run, 6 seconds later |
-| Ticked the downloaded task on the emulator | Shown as completed; the second device listed it as completed |
-| Second device renamed the emulator's task | 14 seconds later the emulator showed the new title, untouched |
-| Home key, then the second device added a task, 15 seconds, app brought back | The task was listed 6 seconds after return |
+| `python tool/run_account_preview.py start --device emulator-5556 --supabase <CLI> --flutter <flutter.bat> --adb <adb.exe>` | Debug package built with the four values, installed and launched. A capture 8 seconds later showed the preview notice containing "Last sync completed." and an empty list |
+| Second device: `peer <session> add "From the second device"` | A capture 14 seconds later showed the task on the emulator. Nothing was touched on the emulator in between |
+| Typed a title on the emulator and tapped Add task | The next capture showed it listed. The second device listed it when run 6 seconds later |
+| Ticked the downloaded task on the emulator | Shown as completed; the second device listed it as completed on its next run |
+| Second device renamed the emulator's task | A capture 14 seconds later showed the new title on the emulator, untouched in between |
+| Home key, then the second device added a task, 15 seconds, app brought back | A capture 6 seconds after return showed the task |
 | `adb reverse --remove`, then a task saved on the emulator | Saved and listed |
-| `am force-stop`, relaunch, still without the backend | All four tasks listed, including the one saved offline; the notice read "The backend could not be reached. Changes are kept on this device; retrying." |
-| `adb reverse` restored, app hidden and shown | The second device listed the offline task on its next run |
+| `am force-stop`, relaunch, still without the backend | Four tasks counted in the header, three of them on screen, and the notice read "The backend could not be reached. Changes are kept on this device; retrying." |
+| `adb reverse` restored, app hidden and shown again | The second device listed the offline task on its next run |
 | `python tool/run_account_preview.py stop <session>` | Synthetic account and session directory deleted |
 | `flutter build apk --debug`, `adb install -r`, launch | A normal build opened the guest profile with the task from the October acceptance run still present. Emulator shut down with `adb emu kill` |
 
-This is the 3.3 exit behaviour (create, title and status converging on a
-second client without a manual refresh) seen in the app on an emulator,
-with a fixed token in place of sign-in.
+Seen in each direction:
+
+| Change | Second device to emulator | Emulator to second device |
+| --- | --- | --- |
+| Create | Yes | Yes |
+| Rename | Yes | Not tried |
+| Completion | Yes (second run, below) | Yes |
+
+Only the emulator shows convergence without a refresh: it received every
+change with no input. The second device is a command that downloads each
+time it is run, which is a refresh by another name.
+
+A second, shorter run used the launcher as revised after review, with the
+default `flutter` and `dart` names: `start`; the second device added a
+task and completed it; a capture 14 seconds later showed it completed on
+the emulator; `stop` left no session directory, no built package, no port
+forward and no running app process. A normal build was then reinstalled.
+
+This is the 3.3 exit behaviour (create, title and status reaching a second
+client, and reaching the app without a manual refresh) seen on an
+emulator, with a fixed token in place of sign-in.
 
 ### Not verified or not done
 
@@ -48,8 +66,12 @@ with a fixed token in place of sign-in.
   observed; only that the task arrived after return.
 - The "paused", "session refused" and recovery wordings were not seen on
   the device. Token expiry (one hour) was not waited out.
-- The 10-second poll was not timed; the two downloads were checked once,
-  14 seconds after the second device's change.
+- No latency was measured. Each result is one screen capture taken a
+  fixed number of seconds after the step.
+- The offline task was uploaded after the port forward was restored and
+  the app was hidden and shown, which resumes sync. Upload by the retry
+  timer alone was not observed.
+- A rename made on the emulator was not tried.
 - Edits in the task editor (description, priority, estimate, due) and the
   refused actions were not exercised on the device.
 - A physical device, a release build, Windows, a hosted backend and two
@@ -59,9 +81,21 @@ with a fixed token in place of sign-in.
   synthetic tasks, under `development-preview/`. The guest profile was
   not touched.
 - The launcher writes the synthetic account's access token to a session
-  directory and the debug package it builds embeds that token. Both are
-  for the local stack only; `stop` deletes the directory and the account.
-  The launcher itself has no automated test.
+  directory; the debug package and build intermediates embed it, and the
+  build may pass it to its own child processes on their command line.
+  It is for the local stack only and lasts an hour. `stop` deletes the
+  account, the directory and the built package, not the intermediates or
+  the package on the device. The launcher has no automated test.
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze --no-pub` passed with the two new tools. No test
+  was added or changed, and `flutter test` was not rerun.
+- The independent review found nothing blocking. It corrected these
+  statements (direction of each change, "without a refresh", captures
+  described as latencies) and led to the launcher changes in the second
+  run: cleanup that cannot be skipped, the account taken from the
+  session's own token, the built package deleted, the app stopped and
+  the port forward removed on `stop`, and program names resolved on
+  Windows.
 - Everything listed as open in the handoff below still applies, except
   the run of the preview in the app.
 

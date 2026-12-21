@@ -3,14 +3,20 @@
 start   creates one synthetic account on the local test backend, builds a
         debug package pointed at it, installs and launches it.
 peer    acts as a second device on the same account (tool/preview_peer.dart).
-stop    deletes the synthetic account and the session directory.
+        Put its action last: peer <session> [--dart <dart>] add "A title"
+stop    stops the app, deletes the synthetic account, the session directory
+        and the built package.
 
-Development only. The session directory holds the synthetic account's access
-token until stop, and the debug package built by start embeds it: do not keep
-or share either. The token is for the local stack only and expires within the
-hour. Nothing here accepts a remote backend. No token is printed.
+Development only. Until stop, the synthetic account's access token is in the
+session directory, in the debug package and build intermediates under build/
+and .dart_tool/, in the package installed on the device, and may appear on the
+command line of the build's own child processes. It is for the local stack
+only and expires within the hour; stop does not make it expire sooner. Do not
+keep or share any of those. After stop, reinstall a normal build on the
+device. Nothing here accepts a remote backend, and no token is printed.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -18,68 +24,97 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 from test_backend_foundation import Backend, require, sql
 
+ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'app.dourstuff.dourstuff'
 PORT = '54321'
+APK = ROOT / 'build/app/outputs/flutter-apk/app-debug.apk'
+PREFIX = 'dourstuff-preview-'
 
 
-def run(args, **kwargs):
-    # Never echo the command: some carry the path of the session file.
-    result = subprocess.run(args, **kwargs)
-    require(result.returncode == 0, f'{Path(args[0]).name} {args[1] if len(args) > 1 else ""} failed')
-    return result
+def tool(name):
+    """A path as given, or the program of that name (flutter.bat on Windows)."""
+    return str(Path(name).resolve()) if Path(name).is_file() else shutil.which(name) or name
 
 
-def tool(path):
-    return str(Path(path).resolve()) if Path(path).is_file() else path
+def run(label, args, **kwargs):
+    # Never echo the command or its output: some carry session values.
+    result = subprocess.run(args, cwd=ROOT, **kwargs)
+    require(result.returncode == 0, label + ' failed')
 
 
 def start(args):
-    subprocess.run([sys.executable, 'tool/local_backend.py'], check=True)
+    run('Local backend check', [sys.executable, 'tool/local_backend.py'])
     backend = Backend(args.supabase)
-    work = Path(tempfile.mkdtemp(prefix='dourstuff-preview-'))
+    work = Path(tempfile.mkdtemp(prefix=PREFIX))
+    adb = [tool(args.adb), '-s', args.device]
+    installed = False
     try:
         owner, token = backend.create_user()
         epoch = sql('select server_epoch from sync_private.backend_state;')
         session = {'DOURSTUFF_SYNC_URL': backend.url, 'DOURSTUFF_SYNC_KEY': backend.anon,
                    'DOURSTUFF_SYNC_TOKEN': token, 'DOURSTUFF_SYNC_EPOCH': epoch}
         (work / 'defines.json').write_text(json.dumps(session), encoding='utf-8')
-        (work / 'owner').write_text(owner, encoding='utf-8')
-        adb = [tool(args.adb), '-s', args.device]
-        run([tool(args.flutter), 'build', 'apk', '--debug', '--dart-define-from-file', str(work / 'defines.json')])
+        (work / 'device.json').write_text(json.dumps({'adb': adb}), encoding='utf-8')
+        run('Debug build', [tool(args.flutter), 'build', 'apk', '--debug',
+                            '--dart-define-from-file', str(work / 'defines.json')])
         # The app reaches the stack on its own loopback; plain http stays local.
-        run(adb + ['reverse', 'tcp:' + PORT, 'tcp:' + PORT])
-        run(adb + ['install', '-r', 'build/app/outputs/flutter-apk/app-debug.apk'])
-        run(adb + ['shell', 'am', 'start', '-n', PACKAGE + '/.MainActivity'])
+        run('Port forward', adb + ['reverse', 'tcp:' + PORT, 'tcp:' + PORT])
+        installed = True
+        run('Install', adb + ['install', '-r', str(APK)])
+        run('Launch', adb + ['shell', 'am', 'start', '-n', PACKAGE + '/.MainActivity'])
     except BaseException:
-        backend.cleanup()
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            backend.cleanup()
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+            APK.unlink(missing_ok=True)
+            if installed:
+                print('The device may hold a package that embeds the synthetic token: '
+                      'reinstall a normal build.')
         raise
     print(f'Preview started. Session directory: {work}')
 
 
+def subject(token):
+    payload = token.split('.')[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+    return str(uuid.UUID(claims['sub']))
+
+
 def load(work):
+    require(work.is_dir() and work.name.startswith(PREFIX), 'Not a preview session directory')
     session = json.loads((work / 'defines.json').read_text(encoding='utf-8'))
     require(session['DOURSTUFF_SYNC_URL'] == 'http://127.0.0.1:' + PORT, 'Only the local test backend is allowed')
-    return session, (work / 'owner').read_text(encoding='utf-8')
+    # The account is the one the session's own token names, nothing else.
+    return session, subject(session['DOURSTUFF_SYNC_TOKEN'])
 
 
 def peer(args):
     session, owner = load(args.session)
     env = dict(os.environ, DOURSTUFF_SYNC_OWNER=owner, **session)
-    run([tool(args.dart), 'run', 'tool/preview_peer.dart', str(args.session / 'peer.sqlite'), *args.action], env=env)
+    run('Second device', [tool(args.dart), 'run', 'tool/preview_peer.dart',
+                          str(args.session / 'peer.sqlite'), *args.action], env=env)
 
 
 def stop(args):
     _, owner = load(args.session)
+    adb = json.loads((args.session / 'device.json').read_text(encoding='utf-8'))['adb']
+    # Best effort: the device may be gone. The app must not keep syncing an
+    # account that is about to be deleted.
+    for step in (['shell', 'am', 'force-stop', PACKAGE], ['reverse', '--remove', 'tcp:' + PORT]):
+        subprocess.run(adb + step, capture_output=True)
     backend = Backend(args.supabase)
     backend.users.append(owner)
     backend.cleanup()
-    shutil.rmtree(args.session, ignore_errors=True)
-    print('Synthetic account and session directory deleted. '
-          'The installed package still embeds the expired token: reinstall a normal build.')
+    APK.unlink(missing_ok=True)
+    shutil.rmtree(args.session)
+    print('Synthetic account, session directory and built package deleted. '
+          'The package installed on the device and build intermediates still embed the '
+          'token until it expires: reinstall a normal build.')
 
 
 def main():
@@ -93,8 +128,9 @@ def main():
     one.set_defaults(run=start)
     two = commands.add_parser('peer')
     two.add_argument('session', type=Path)
-    two.add_argument('action', nargs='+')
     two.add_argument('--dart', default='dart')
+    two.add_argument('action', nargs=argparse.REMAINDER,
+                     help='list | add <title> | rename <title> <new> | complete <title> | reopen <title>')
     two.set_defaults(run=peer)
     three = commands.add_parser('stop')
     three.add_argument('session', type=Path)

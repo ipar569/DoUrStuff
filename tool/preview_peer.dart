@@ -5,6 +5,8 @@
 //
 // It prints the titles and states of that synthetic account's tasks, which
 // is its purpose. It never prints tokens.
+// An operation counted as acknowledged was answered by the server; that is
+// not by itself proof that every field was applied.
 import 'dart:io';
 
 import 'package:dourstuff/data/local/account_store.dart';
@@ -64,7 +66,7 @@ Future<void> main(List<String> args) async {
     }
 
     switch (args[1]) {
-      case 'list':
+      case 'list' when args.length == 2:
         break;
       case 'add' when args.length == 3:
         await tasks.createTask(args[2]);
@@ -76,7 +78,7 @@ Future<void> main(List<String> args) async {
       case 'reopen' when args.length == 3:
         await tasks.setCompleted((await find(args[2])).id, completed: false);
       default:
-        throw ArgumentError('Unknown action.');
+        throw ArgumentError('Unknown action or wrong number of values.');
     }
     if (args[1] != 'list') await pass('upload');
     final rows = await db
@@ -91,7 +93,10 @@ Future<void> main(List<String> args) async {
       stdout.writeln('  [${task.status.name}] ${task.title}');
     }
   } finally {
-    await worker?.close();
-    await db.close();
+    try {
+      await worker?.close();
+    } finally {
+      await db.close();
+    }
   }
 }
