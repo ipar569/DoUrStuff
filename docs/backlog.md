@@ -25,7 +25,7 @@ goes in [re-plan verification](verification/replan.md).
 | S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. Neither is connected to the app. Open: access token, project configuration and server epoch for the app, wiring the worker to sign-in and app lifecycle, account read model behind a development flag |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S2 (foreground worker, then the read model) and S1 (the Android exchange above), then S3 and R1.
+**Next:** S2 (the account read model and connecting the worker to the app) and S1 (the Android exchange above), then S3 and R1.
 
 ## Phase 1: foundation
 

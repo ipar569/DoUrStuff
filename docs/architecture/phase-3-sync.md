@@ -221,7 +221,8 @@ One pass does, in order:
    file is a restored or copied profile and the pass stops for recovery.
 2. If no snapshot is installed, download the first one. Pages are staged in
    SQLite, so a download cut short continues from the next page after a
-   restart. A capture that expires while paging is begun again once.
+   restart. A capture that runs out while paging, by the server's word or
+   by this device's clock, is begun again once.
 3. Upload pending operations, oldest first, without a sequence gap, at most
    32 and under the 1 MiB request bound per call, until none are pending.
 4. Download changes from the checkpoint until the server reports no more.
@@ -239,16 +240,31 @@ answers a repeat with the original receipt.
 | `unavailable`, `rateLimited`, `snapshotExpired` twice | `retrying` | Retry after 2 seconds doubling to 5 minutes, shortened by up to half at random; never sooner than the server's `Retry-After` |
 | `authenticationRequired` | `signInRequired` | Nothing until `resume` |
 | `serverEpochChanged`, `cursorExpired`, `sequenceGap`, `payloadMismatch`, or recovery found locally | `recoveryRequired` | Nothing until `resume`; pending work is kept and not sent |
-| `unsupportedProtocol`, or a reply the store refuses | `blocked` | Retry after 1 hour, or on `resume` |
+| `unsupportedProtocol`, a reply the store refuses, or a local error | `blocked` | Retry after 1 hour, or on `resume`. For a local error the status names its type, never its text |
 | `accountDeleted` | `accountDeleted` | Final |
 | The profile was opened again or closed | `closed` | Final |
 
 `kick` reports a local save. It starts a pass only when the worker is idle,
 so it never shortens a retry delay and never restarts a halted worker.
 `resume` is for a new sign-in, regained connectivity or the app returning to
-the foreground: it clears the delay and runs a pass now. `suspend` stops
-scheduling. The status carries a state and the server's failure code, never
-content or error text.
+the foreground: it clears the delay and runs a pass now, and if a pass is
+already running another follows it whatever that one ends in. `suspend`
+cancels the timer; a pass in flight stores the reply it is waiting for and
+stops before its next request. `close` waits for a call in flight (up to the
+transport's timeout) and stores nothing from it. Status changes are
+delivered asynchronously, so a listener may call the worker. The status
+carries a state and the server's failure code, never content or error text.
+
+A completed pass can still leave work that no upload can settle: operations
+the server consumed without a receipt to show (`reconcile`), or operations
+written under an earlier device identity. The worker does not send or alter
+them. It reports them as `unreconciled` on the `idle` status so a screen
+never shows such a profile as fully synced.
+
+First sync depends on the device clock: a snapshot capture lasts 24 hours by
+the server's clock, and a device set more than that ahead treats every
+capture as expired. The worker then stays in `retrying` and installs
+nothing; it does not correct or work around the clock.
 
 Decisions taken for the points the transport left open:
 

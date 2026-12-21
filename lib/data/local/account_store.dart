@@ -58,12 +58,18 @@ final class AccountProposal {
       Map.unmodifiable(_projectedOutcomes);
 }
 
+/// This store was superseded: the profile was opened again, or invalidated.
+final class StaleAccountProfile extends StateError {
+  StaleAccountProfile() : super('Stale account callback.');
+}
+
 final class AccountSyncState {
   const AccountSyncState({
     required this.cursor,
     required this.deviceEpoch,
     required this.nextSequence,
     required this.requiresRecovery,
+    required this.unreconciled,
   });
 
   /// Null until the first snapshot is installed.
@@ -74,6 +80,11 @@ final class AccountSyncState {
   /// Set by a snapshot or pull that proved missing local history, or by
   /// pending work that was written under another server epoch.
   final bool requiresRecovery;
+
+  /// Local operations exist that no upload can settle: ones the server has
+  /// consumed without a receipt to show for it, or ones written under an
+  /// earlier device identity.
+  final bool unreconciled;
 }
 
 /// Local-only foundation. No transport, auth or guest command path calls this.
@@ -170,7 +181,7 @@ final class AccountStore {
     if (profile.read<String>('profile_id') != _profileId ||
         state.read<String>('owner_id') != ownerId ||
         state.read<int>('generation') != generation) {
-      throw StateError('Stale account callback.');
+      throw StaleAccountProfile();
     }
     return state;
   }
@@ -206,6 +217,14 @@ final class AccountStore {
       nextSequence: profile.read<int>('next_sequence'),
       requiresRecovery:
           state.read<int>('requires_recovery') != 0 || foreign.isNotEmpty,
+      unreconciled:
+          (await db
+                  .customSelect(
+                    "SELECT 1 FROM account_operations WHERE transport_state='reconcile' OR (transport_state='pending' AND device_epoch<>?) LIMIT 1",
+                    variables: [Variable(profile.read<String>('device_epoch'))],
+                  )
+                  .get())
+              .isNotEmpty,
     );
   });
 

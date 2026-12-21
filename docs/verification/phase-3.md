@@ -23,8 +23,8 @@ Its states and retry rules are in the
 ### Local checks
 
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
-  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 458
-  (437 before; 21 new in `test/account_sync_worker_test.dart`).
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 467
+  (437 before; 30 new in `test/account_sync_worker_test.dart`).
 - The new tests use real SQLite files and an in-memory server written for
   the test, which keeps contiguous device sequences, returns the original
   receipt for a repeat, and serves a revision log and paged snapshots. It is
@@ -40,8 +40,22 @@ Its states and retry rules are in the
   kept; batches of 32 in order and under the request size bound; work saved
   during a pass; paged downloads; a first snapshot continued from staged
   pages after a restart; an expired capture begun again; polling and
-  `suspend`; a reply the store refuses; a superseded profile; and `close`
-  during a call.
+  `suspend`; a reply the store refuses, then recovery on the slow retry; a
+  superseded profile; and `close` during a call. Added after review:
+  `resume` during a pass that is then refused; a status listener calling
+  `kick`, `suspend` and `resume`; `suspend` during a pass (one batch sent,
+  the rest kept); an `already_processed` answer leaving the operation in
+  `reconcile` and reported as `unreconciled`; a download longer than one
+  pass; a server that promises more and sends nothing; a capture that keeps
+  expiring; expiry by the device clock between pages and with the clock a
+  day ahead; and the default scheduler polling on a real 40 ms timer and
+  stopping on `suspend`.
+- The independent review found no path that uploads on a guess, loses,
+  duplicates or skips an operation. It found three state-machine faults,
+  all fixed here and covered by the tests above: a `resume` during a pass
+  that then halted was lost; calls from a status listener could throw or
+  start a second pass; and any error while probing the store ended the
+  worker for good. It also corrected statements in these documents.
 - `python tool/local_backend.py` reported nine pinned services, eight
   healthy healthchecks and loopback-only ports (Docker Desktop was already
   running from the previous check).
@@ -57,7 +71,9 @@ Its states and retry rules are in the
   revision. Client B bootstraps as a second device, sees the renamed task
   and completes it. A downloads; both end with the same title, status and
   revision (3 commands, 3 revisions, 4 uploads from A). A worker with an
-  invalid token stops in `signInRequired` with nothing installed.
+  invalid token stops in `signInRequired` with nothing installed. Rerun
+  after the review changes, together with `tool/test_backend_transport.py`;
+  both passed.
 
 ### Not verified or not done
 
@@ -68,8 +84,16 @@ Its states and retry rules are in the
   reopened in the same process. The process was not killed.
 - Recovery is not implemented: the worker stops in `recoveryRequired`.
   Operations the store marks `reconcile` are left as they are.
-- Real timers and the 60-second poll ran only in the backend harness with
-  polling off; delays were otherwise checked with a test scheduler.
+- Retry and poll delays were checked with a test scheduler. A real timer
+  fired only in one test, with a 40 ms poll; the backend harness runs with
+  polling off and its one retry timer is cancelled before it fires. The
+  60-second default and the real retry delays have not been waited out.
+- The in-memory test server does not check the request cursor or payload
+  identity and is not the SQL implementation; the server's own ordering of
+  `cursorExpired`, `sequenceGap` and `payloadMismatch` is exercised only by
+  the backend's SQL tests, not through the worker.
+- A device clock more than 24 hours ahead cannot complete a first sync; the
+  worker keeps retrying. No screen tells the user why.
 - A hosted project, TLS, real rate limiting, Android, and long offline
   periods.
 - The backend harnesses are not part of CI.

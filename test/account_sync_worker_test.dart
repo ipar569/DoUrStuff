@@ -31,6 +31,12 @@ final class FakeServer implements AccountSyncTransport {
   var tokens = 0;
   var pullLimit = 200;
   var snapshotPageSize = 100;
+
+  /// As after receipt retention: a repeat is known but its receipt is gone.
+  var forgetReceipts = false;
+
+  /// A wrong server: promises more changes and sends none.
+  var stallPull = false;
   final captures =
       <String, (AccountCursor, List<ShadowRecord>, Map<String, int>)>{};
 
@@ -92,7 +98,11 @@ final class FakeServer implements AccountSyncTransport {
           final water = waters[device] ?? 0;
           final old = receipts[operation.operationId];
           if (old != null) {
-            results.add(old);
+            results.add(
+              forgetReceipts
+                  ? AlreadyProcessed(operation.operationId, operation.sequence)
+                  : old,
+            );
             continue;
           }
           if (operation.sequence != water + 1) {
@@ -150,7 +160,7 @@ final class FakeServer implements AccountSyncTransport {
         }
         final groups = log
             .where((g) => g.revision > request.after.revision)
-            .take(pullLimit)
+            .take(stallPull ? 0 : pullLimit)
             .toList();
         final through = groups.isEmpty
             ? request.after.revision
@@ -267,6 +277,9 @@ final class Client {
   late AccountSyncWorker worker;
   var jitter = 1.0;
 
+  /// How far this device's clock is ahead of the server's.
+  var skew = Duration.zero;
+
   Future<void> open() async {
     db = AppDatabase.file(file);
     await db.initializeProfile(AccountStore.profileId(owner));
@@ -276,7 +289,7 @@ final class Client {
       transport: server,
       serverEpoch: epoch,
       pollInterval: pollInterval,
-      nowUtc: () => server.now,
+      nowUtc: () => server.now.add(skew),
       schedule: schedule.call,
       jitter: () => jitter,
     );
@@ -393,7 +406,8 @@ void main() {
     return (reached.future, release);
   }
 
-  /// Closes [c] as a process death would leave it, and opens the file again.
+  /// Closes the worker and the database and opens the file again. Nothing
+  /// held in memory survives, but the process itself is not killed.
   Future<void> restart(Client c) async {
     await c.close();
     await c.open();
@@ -816,7 +830,7 @@ void main() {
     await a.create(7, 'First');
     a.worker.kick();
     await a.worker.settled();
-    // A second, different mutation recorded under the same revision.
+    // The log jumps from revision 1 to 3: the store refuses the gap.
     server.log.add(
       RevisionGroup(
         revision: 3,
@@ -833,9 +847,19 @@ void main() {
     await a.sync();
     expect(a.worker.status.phase, SyncPhase.blocked);
     expect(a.worker.status.failure, isNull);
+    expect(a.worker.status.fault, 'StateError');
     expect(a.schedule.delay, AccountSyncWorker.blockedRetry);
     expect(await a.title(7), 'First');
     expect((await a.store.checkpoint())!.revision, 1);
+
+    // Once the server is right again the slow retry recovers.
+    server
+      ..log.removeLast()
+      ..revision = 1;
+    a.schedule.fire();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(a.worker.status.fault, isNull);
   });
 
   test('a worker whose profile was opened again stops for good', () async {
@@ -868,5 +892,225 @@ void main() {
     a.worker.resume();
     a.worker.kick();
     expect(a.worker.status.phase, SyncPhase.closed);
+  });
+
+  test('resume during a pass that then halts runs another pass', () async {
+    final a = await client('a');
+    await a.sync();
+    await a.create(7, 'First');
+    final (reached, release) = holdApply();
+    // The call in flight carries the old session and is refused.
+    var refusals = 1;
+    server.refuse = (call) => call == 'apply' && refusals-- > 0
+        ? SyncFailureCode.authenticationRequired
+        : null;
+    a.worker.kick();
+    await reached;
+    a.worker.resume();
+    release();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(await a.states(), ['acknowledged']);
+    expect(server.calls.where((c) => c == 'apply'), hasLength(2));
+  });
+
+  test('a status listener may call the worker', () async {
+    final a = await client('a', pollInterval: const Duration(seconds: 60));
+    await a.sync();
+    await a.create(7, 'First');
+    final seen = <SyncPhase>[];
+    var resumed = false;
+    a.worker.statuses.listen((status) {
+      seen.add(status.phase);
+      switch (status.phase) {
+        case SyncPhase.syncing when seen.length == 1:
+          // Once: a kick on every pass would rightly never end.
+          a.worker.kick();
+        case SyncPhase.retrying:
+          a.worker.suspend();
+        case SyncPhase.idle when !resumed && seen.contains(SyncPhase.retrying):
+          resumed = true;
+          server.refuse = null;
+          a.worker.resume();
+        default:
+      }
+    });
+    server.refuse = (_) => SyncFailureCode.unavailable;
+    a.worker.kick();
+    for (var i = 0; i < 5; i++) {
+      await pumpEventQueue();
+      await a.worker.settled();
+    }
+    expect(resumed, isTrue);
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(await a.states(), ['acknowledged']);
+    expect(
+      seen,
+      containsAllInOrder([
+        SyncPhase.syncing,
+        SyncPhase.retrying,
+        SyncPhase.idle,
+        SyncPhase.syncing,
+        SyncPhase.idle,
+      ]),
+    );
+    // Exactly the poll timer is waiting; the retry timer was cancelled.
+    expect(a.schedule.pending.single.$1, const Duration(seconds: 60));
+  });
+
+  test('suspend during a pass stops it after the reply in hand', () async {
+    final a = await client('a', pollInterval: const Duration(seconds: 60));
+    await a.sync();
+    for (var i = 0; i < 40; i++) {
+      await a.create(100 + i, 'Task $i');
+    }
+    final (reached, release) = holdApply();
+    a.worker.kick();
+    await reached;
+    a.worker.suspend();
+    release();
+    await a.worker.settled();
+    server.during = null;
+    expect(server.batches, hasLength(1));
+    final states = await a.states();
+    expect(states.where((s) => s == 'acknowledged'), hasLength(32));
+    expect(states.where((s) => s == 'pending'), hasLength(8));
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(a.worker.status.retryIn, isNull);
+    expect(a.schedule.pending, isEmpty);
+    expect(await a.sync(), SyncPhase.idle);
+    expect((await a.states()).toSet(), {'acknowledged'});
+  });
+
+  test('work the server consumed without a receipt is reported', () async {
+    final a = await client('a');
+    await a.sync();
+    expect(a.worker.status.unreconciled, isFalse);
+    await a.create(7, 'First');
+    var drops = 1;
+    server.dropAnswer = (call) => call == 'apply' && drops-- > 0;
+    a.worker.kick();
+    await a.worker.settled();
+    server.forgetReceipts = true;
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await a.states(), ['reconcile']);
+    expect(a.worker.status.unreconciled, isTrue);
+    expect(server.revision, 1);
+    // It is not sent a third time.
+    server.batches.clear();
+    expect(await a.sync(), SyncPhase.idle);
+    expect(server.batches, isEmpty);
+    expect(a.worker.status.unreconciled, isTrue);
+  });
+
+  test('a long download continues in further passes', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    const count = AccountSyncWorker.maxPullPages + 5;
+    for (var i = 0; i < count; i++) {
+      await a.create(1000 + i, 'Task $i');
+    }
+    await a.sync();
+    server
+      ..pullLimit = 1
+      ..calls.clear();
+    final passes = <SyncPhase>[];
+    b.worker.statuses.listen((s) => passes.add(s.phase));
+    expect(await b.sync(), SyncPhase.idle);
+    await pumpEventQueue();
+    expect(server.calls, hasLength(count));
+    expect((await b.store.checkpoint())!.revision, count);
+    expect(passes, [SyncPhase.syncing, SyncPhase.syncing, SyncPhase.idle]);
+  });
+
+  test('a server that promises more and sends nothing blocks', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    await a.create(7, 'First');
+    await a.sync();
+    server
+      ..stallPull = true
+      ..calls.clear();
+    expect(await b.sync(), SyncPhase.blocked);
+    expect(server.calls, ['pull']);
+    expect(b.schedule.delay, AccountSyncWorker.blockedRetry);
+  });
+
+  test('a capture that keeps expiring is retried later', () async {
+    final a = await client('a');
+    server.during = (call) async {
+      if (call == 'snapshot_page') server.captures.clear();
+    };
+    expect(await a.sync(), SyncPhase.retrying);
+    expect(a.worker.status.failure, SyncFailureCode.snapshotExpired);
+    expect(server.tokens, 2);
+    expect(await a.store.checkpoint(), isNull);
+    server.during = null;
+    a.schedule.fire();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.idle);
+  });
+
+  test('expiry by this device\'s clock is handled, not a fault', () async {
+    final seed = await client('seed');
+    await seed.sync();
+    for (var i = 0; i < 2; i++) {
+      await seed.create(100 + i, 'Task $i');
+    }
+    await seed.sync();
+    server
+      ..snapshotPageSize = 1
+      ..tokens = 0;
+
+    // The capture passes its time between two pages: begun again once.
+    final a = await client('a');
+    var reads = 0;
+    server.during = (call) async {
+      if (call == 'snapshot_page' && ++reads == 2) {
+        server.now = server.now.add(const Duration(hours: 25));
+      }
+    };
+    expect(await a.sync(), SyncPhase.idle);
+    expect(server.tokens, 2);
+    expect(await a.title(101), 'Task 1');
+    server.during = null;
+
+    // A clock a day ahead refuses every capture: retried, nothing staged.
+    final b = await client('b')
+      ..skew = const Duration(hours: 25);
+    expect(await b.sync(), SyncPhase.retrying);
+    expect(b.worker.status.failure, SyncFailureCode.snapshotExpired);
+    expect(b.worker.status.fault, isNull);
+    expect(await b.store.checkpoint(), isNull);
+    b.skew = Duration.zero;
+    b.schedule.fire();
+    await b.worker.settled();
+    expect(b.worker.status.phase, SyncPhase.idle);
+  });
+
+  test('the default scheduler polls on a real timer', () async {
+    final a = await client('a');
+    await a.sync();
+    final worker = AccountSyncWorker(
+      store: await AccountStore.open(a.db, owner),
+      transport: server,
+      serverEpoch: epoch,
+      pollInterval: const Duration(milliseconds: 40),
+    );
+    addTearDown(worker.close);
+    server.calls.clear();
+    worker.resume();
+    final until = DateTime.now().add(const Duration(seconds: 10));
+    while (server.calls.where((c) => c == 'pull').length < 3) {
+      expect(DateTime.now().isBefore(until), isTrue, reason: 'never polled');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    worker.suspend();
+    await worker.settled();
+    final pulls = server.calls.length;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(server.calls, hasLength(pulls), reason: 'suspend stops the timer');
   });
 }
