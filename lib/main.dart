@@ -15,6 +15,7 @@ import 'data/time_policy.dart';
 import 'data/backup_files.dart';
 import 'data/local/database.dart';
 import 'data/local/task_repository.dart';
+import 'data/sync/sync_build_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +48,13 @@ Future<void> main() async {
       );
       preview.worker.resume();
       return;
+    }
+    // The backend this build names, if any. Sign-in is not offered yet, so
+    // every build still runs as a guest; an unusable value is reported by
+    // name only and never stops the app.
+    final sync = SyncBuildConfig.fromEnvironment();
+    if (sync.problem != null) {
+      debugPrint('Sync not configured: ${sync.problem}');
     }
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),

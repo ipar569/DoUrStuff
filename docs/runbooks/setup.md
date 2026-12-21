@@ -37,9 +37,33 @@ flutter build apk --release --target-platform android-arm64
 flutter build windows --release
 ```
 
-No environment file, backend, account or Docker is needed for the Phase 2 offline app. The
-config/sync.example.json file describes future public configuration and is not
-consumed yet. Release APKs are unsigned; there is no debug-key release fallback.
+No environment file, backend, account or Docker is needed for the offline app.
+Release APKs are unsigned; there is no debug-key release fallback.
+
+### Sync backend values
+
+A build can name the backend it syncs with. Copy config/sync.example.json to
+config/local.json (ignored by Git), fill in all three values and pass the file
+to any `flutter run` or `flutter build`:
+
+```sh
+flutter build apk --debug --dart-define-from-file=config/local.json
+```
+
+| Value | What it is |
+| --- | --- |
+| `DOURSTUFF_SYNC_URL` | The project origin: `https`, no path. `http://127.0.0.1:<port>` is accepted for the local test stack |
+| `DOURSTUFF_SYNC_KEY` | The publishable client key. A secret key or a signed key with any role but `anon` is refused |
+| `DOURSTUFF_SYNC_EPOCH` | The backend's server epoch, a lowercase UUID. An operator reads it with `select server_epoch from sync_private.backend_state`; no client call reveals it |
+
+All three are public values compiled into the app. A build with none of them,
+only some, or an unusable one has no backend and runs as a guest; a debug log
+line names the value at fault without repeating it. After a restore that
+[increments the server epoch](backend.md), builds carrying the old one are
+refused at device registration and a new build is needed.
+
+The app reads the values at start but does nothing with them yet: there is no
+sign-in entry point, so every build runs as a guest. CI builds pass none.
 
 The 10 October readiness check found no connected Android device. On 12 October,
 Android 11 x86_64 emulator acceptance passed and the user accepted it for local

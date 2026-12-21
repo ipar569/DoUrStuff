@@ -84,8 +84,10 @@ flutter devices
 flutter run -d DEVICE_ID
 ```
 
-No backend or configuration file is required. config/sync.example.json describes
-future public settings; the offline app does not consume it.
+No backend or configuration file is required. config/sync.example.json lists
+the three values a build can name a sync backend with (see the
+[setup runbook](docs/runbooks/setup.md#sync-backend-values)). Every build still
+runs as a guest: sign-in is not offered in the app yet.
 
 ```sh
 dart run build_runner build

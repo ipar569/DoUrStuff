@@ -6,7 +6,73 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 sync from a signed-in session, 21 December 2026
+## Current handoff — Phase 3.3 build configuration, 21 December 2026
+
+Branch `claude/sync-build-configuration` from `origin/main` at `e15dd28`.
+No schema, migration or wire change. The app is still guest-only.
+
+The user decided on 21 December that an installation learns the server
+epoch from build configuration, not from a new server call.
+
+### What changed
+
+- `lib/data/sync/sync_build_config.dart`: `SyncBuildConfig` reads
+  `DOURSTUFF_SYNC_URL`, `DOURSTUFF_SYNC_KEY` and `DOURSTUFF_SYNC_EPOCH`
+  from the build. None given means no backend. Some missing, an origin
+  neither adapter would accept, a key a header cannot carry, a secret key
+  (`sb_secret_`), a signed key whose role is not `anon`, or an epoch that
+  is not a lowercase UUID also mean no backend, with a problem that names
+  the value and never repeats it. A configuration gives the sign-in
+  adapter and the profile manager's sync configuration.
+- `lib/main.dart` reads it at start, prints a problem to the debug log and
+  continues as a guest either way. It does nothing else with it.
+- `tool/check_backend_sign_in.dart` builds its installations from a
+  `SyncBuildConfig` read from the same three values.
+- `config/sync.example.json` lists the three names for
+  `--dart-define-from-file`; the
+  [setup runbook](../runbooks/setup.md#sync-backend-values) and the
+  [architecture note](../architecture/phase-3-sync.md#build-configuration)
+  describe them.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
+  119 files, 0 changed.
+- `flutter analyze --no-pub`: no issues.
+- `flutter test --no-pub --timeout 120s`: 502 passed (495 before). New:
+  `test/sync_build_config_test.dart` (7).
+- A throwaway script run with `dart run -D...` read the compiled values:
+  all three gave a configuration; the origin alone gave
+  `Missing DOURSTUFF_SYNC_KEY, DOURSTUFF_SYNC_EPOCH.`; none gave no
+  backend and no problem. The script was not kept.
+- `python tool/test_backend_sign_in.py --supabase <CLI> --dart <dart.bat>`:
+  PASS with the installations built from the configuration: two
+  installations signed in to one synthetic account and converged; 2
+  refreshes on the first installation, 4 access tokens.
+
+### Not verified or not done
+
+- No APK or Windows build was made with the values, locally or in CI; CI
+  builds pass none. That `flutter build --dart-define-from-file` delivers
+  them to the app was not checked, only `dart run -D`.
+- The app does not act on the configuration: no sign-in entry point, no
+  callback routing in the main app. Everything listed as not verified in
+  the handoff below still stands, except the epoch decision.
+- No hosted project exists in this evidence; only the local stack and
+  synthetic values were used.
+- The role check reads a signed key's claims without verifying it. It
+  catches a wrong key pasted by mistake; the server still decides what a
+  key may do.
+
+### Next checks
+
+1. A sign-in entry point in the app behind a development flag, built
+   from `SyncBuildConfig`, with callback routing taken from
+   `development/callback_receiver`.
+2. The profile-manager activation items in the backlog.
+3. S1: the Android browser exchange and the Keystore probe.
+
+## Handoff — Phase 3.3 sync from a signed-in session, 21 December 2026
 
 Branch `claude/account-from-sign-in` from `origin/main` at `6c0f287`. No
 schema, migration or wire change. The app is still guest-only: nothing in
