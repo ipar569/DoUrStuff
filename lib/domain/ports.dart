@@ -1,4 +1,4 @@
-/// Integration contracts. No transport or OS implementation ships in phase 1.
+/// Integration contracts between the domain and the device or network.
 abstract interface class Clock {
   DateTime nowUtc();
 }
@@ -15,21 +15,31 @@ abstract interface class AuthSessionStore {
   Future<void> removeSession(String accountId);
 }
 
-final class NotificationIntent {
-  const NotificationIntent({
-    required this.logicalKey,
-    required this.atUtc,
-    required this.profileGeneration,
-  });
-  final String logicalKey;
-  final DateTime atUtc;
-  final int profileGeneration;
-}
+/// The device's notification service. Registration IDs are chosen by the
+/// caller and are private to this installation.
+abstract interface class ReminderNotifier {
+  /// Whether the OS currently lets this app show notifications.
+  Future<bool> permitted();
 
-abstract interface class NotificationScheduler {
-  /// Registration IDs and OS capabilities are private to the device adapter.
-  Future<void> reconcile(List<NotificationIntent> desired);
-  Future<void> cancelProfile(String profileId);
+  /// Asks the user where the OS has a prompt; returns the outcome.
+  Future<bool> requestPermission();
+
+  /// Registers one notification at [atUtc], replacing any with the same [id].
+  /// The payload never carries credentials or task content.
+  Future<void> schedule({
+    required int id,
+    required DateTime atUtc,
+    required String title,
+    required String body,
+    required String payload,
+  });
+
+  /// Removes a registered or already shown notification.
+  Future<void> cancel(int id);
+  Future<void> cancelAll();
+
+  /// IDs the OS still holds for later, or null when it cannot say.
+  Future<Set<int>?> pendingIds();
 }
 
 abstract interface class TimeZoneProvider {

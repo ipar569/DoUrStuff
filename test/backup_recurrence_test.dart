@@ -106,7 +106,7 @@ void main() {
   test('format v2 round-trips series, segments and occurrence state', () async {
     final json = await seeded();
     final root = jsonDecode(json) as Map<String, dynamic>;
-    expect(root['version'], 2);
+    expect(root['version'], 3);
     expect(root['counts']['series'], 2);
     final doc = BackupCodec.decode(json);
     final source = await repo.watchWorkspace().first;
@@ -296,7 +296,9 @@ void main() {
       (r['data'] as Map).remove('series');
       (r['counts'] as Map).remove('series');
       for (final task in r['data']['tasks'] as List) {
-        (task as Map).remove('occurrence');
+        (task as Map)
+          ..remove('occurrence')
+          ..remove('reminders');
       }
     });
     final doc = BackupCodec.decode(v1);

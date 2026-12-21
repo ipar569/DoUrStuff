@@ -52,6 +52,8 @@ class TaskTile extends StatelessWidget {
     required this.onOpen,
     required this.onDelete,
     this.onSkip,
+    this.onSnooze,
+    this.onClearSnooze,
   });
 
   final Task task;
@@ -63,6 +65,9 @@ class TaskTile extends StatelessWidget {
   /// Offered for an open occurrence of a repeating task.
   final VoidCallback? onSkip;
 
+  /// Offered for an open task; the due value never changes.
+  final VoidCallback? onSnooze, onClearSnooze;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -71,6 +76,8 @@ class TaskTile extends StatelessWidget {
     final done = task.status == TaskStatus.completed;
     final inactive = !task.status.isOpen;
     final overdue = task.overdue(now, (d) => d.toLocal());
+    final snoozed =
+        task.status.isOpen && (task.snoozedUntil?.isAfter(now) ?? false);
     final priorityColor = switch (task.priority) {
       TaskPriority.high => tokens.priorityHigh,
       TaskPriority.medium => tokens.priorityMedium,
@@ -170,6 +177,22 @@ class TaskTile extends StatelessWidget {
                               label: 'Repeats ${task.recurrence!.rule.label}',
                               color: tokens.muted,
                             ),
+                          if (snoozed)
+                            _Meta(
+                              icon: Icons.snooze,
+                              label:
+                                  'Snoozed until ${friendlyDue(Due.timed(instant: task.snoozedUntil!, zone: 'UTC', wallTime: ''), now, MaterialLocalizations.of(context))}',
+                              color: tokens.muted,
+                            )
+                          else if (task.reminders.isNotEmpty &&
+                              task.status.isOpen)
+                            _Meta(
+                              icon: Icons.notifications_outlined,
+                              label: task.reminders.length == 1
+                                  ? '1 reminder'
+                                  : '${task.reminders.length} reminders',
+                              color: tokens.muted,
+                            ),
                           if (task.priority != TaskPriority.none)
                             _Meta(
                               icon: Icons.flag_outlined,
@@ -214,6 +237,8 @@ class TaskTile extends StatelessWidget {
                 if (v == 'edit') onOpen();
                 if (v == 'delete') onDelete();
                 if (v == 'skip') onSkip?.call();
+                if (v == 'snooze') onSnooze?.call();
+                if (v == 'unsnooze') onClearSnooze?.call();
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: Text('Edit task')),
@@ -223,6 +248,16 @@ class TaskTile extends StatelessWidget {
                   const PopupMenuItem(
                     value: 'skip',
                     child: Text('Skip this occurrence'),
+                  ),
+                if (onSnooze != null && task.status.isOpen)
+                  const PopupMenuItem(
+                    value: 'snooze',
+                    child: Text('Snooze reminders…'),
+                  ),
+                if (onClearSnooze != null && snoozed)
+                  const PopupMenuItem(
+                    value: 'unsnooze',
+                    child: Text('Clear snooze'),
                   ),
                 const PopupMenuItem(
                   value: 'delete',

@@ -83,14 +83,14 @@ abstract interface class BackupImporter {
   Future<ImportPlan> importBackup(BackupDocument backup);
 }
 
-/// Portable backup format v2. See docs/architecture/backup-format-v2.md.
+/// Portable backup format v3. See docs/architecture/backup-format-v3.md.
 /// Version 1 files (no recurrence data) are still read.
 ///
 /// Credentials, device identity, history and sync state are never exported.
 /// Decoding validates everything and changes nothing.
 abstract final class BackupCodec {
   static const format = 'dourstuff-backup';
-  static const version = 2;
+  static const version = 3;
 
   /// Larger files are rejected before parsing.
   static const maxCharacters = 64 * 1024 * 1024;
@@ -147,6 +147,10 @@ abstract final class BackupCodec {
                       ? null
                       : time(step.completedAt!),
                 },
+            ],
+            'reminders': [
+              for (final rule in task.reminders)
+                {'id': rule.id, ...rule.toJson()},
             ],
           },
       ],
@@ -232,6 +236,7 @@ abstract final class BackupCodec {
       'data',
     });
     final v2 = fileVersion >= 2;
+    final v3 = fileVersion >= 3;
     final data = _object(top['data'], {
       'tags',
       'tasks',
@@ -327,10 +332,12 @@ abstract final class BackupCodec {
 
     final tasks = <String, Task>{};
     final stepIds = <String>{};
+    final reminderIds = <String>{};
     final slots = <String>{};
     for (final raw in data['tasks'] as List) {
       final j = _object(raw, {
         if (v2) 'occurrence',
+        if (v3) 'reminders',
         'id',
         'title',
         'description',
@@ -355,6 +362,26 @@ abstract final class BackupCodec {
               completedAt: _time(s['completed_at'], nullable: true),
             );
           }(),
+      ];
+      final reminders = [
+        if (v3)
+          for (final rawRule in j['reminders'] as List)
+            () {
+              final r = _object(rawRule, const {
+                'id',
+                'unit',
+                'value',
+                'time',
+                'zone',
+              });
+              final rule = ReminderRule.fromJson({
+                for (final e in r.entries)
+                  if (e.key != 'id') e.key: e.value,
+              }, id: _newId(r['id'], reminderIds, remember: true));
+              // Rejects a zone the bundled rules do not know.
+              TimePolicy.resolve('2000-01-01', rule.time, rule.zone);
+              return rule;
+            }(),
       ];
       TaskRecurrence? recurrence;
       if (j['occurrence'] != null) {
@@ -405,8 +432,10 @@ abstract final class BackupCodec {
         estimateMinutes: j['estimate_minutes'] as int?,
         tags: [for (final id in tagIds) tags[id]!],
         milestones: steps,
+        reminders: reminders,
       );
-      // Reuse the editor's limits for titles, description, estimate and steps.
+      // Reuse the editor's limits for titles, description, estimate, steps
+      // and reminders.
       (TaskDraft.from(task)
             ..milestones = [
               for (final s in steps)
