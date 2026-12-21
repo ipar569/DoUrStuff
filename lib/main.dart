@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 
+import 'app/account_preview.dart';
 import 'app/app.dart';
 import 'app/reminder_dialogs.dart' show localStamp;
 import 'data/local/reminder_reconciler.dart';
@@ -20,6 +21,24 @@ Future<void> main() async {
   AppDatabase? database;
   try {
     final directory = await getApplicationSupportDirectory();
+    final config = AccountPreviewConfig.fromEnvironment();
+    if (config != null) {
+      // Development only: a debug build pointed at the local test backend.
+      final preview = await AccountPreview.open(directory, config);
+      AppLifecycleListener(
+        onResume: preview.worker.resume,
+        onPause: preview.worker.suspend,
+      );
+      runApp(
+        DoUrStuffApp(
+          repository: preview.repository,
+          deviceZone: await _deviceZone(),
+          notice: preview.notice,
+        ),
+      );
+      preview.worker.resume();
+      return;
+    }
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),
     );

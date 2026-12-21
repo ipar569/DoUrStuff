@@ -6,9 +6,109 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 sync worker, 21 December 2026
+## Current handoff — Phase 3.3 account read model, 21 December 2026
 
-Branch `claude/sync-worker` from `origin/main` at `13a2101`, PR 49. Second
+Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`. Third
+sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
+backend migration or dependency change. A normal build still opens as a
+guest and is unchanged.
+
+`AccountTaskRepository` puts an account profile behind the task screen
+through the existing `TaskRepository` interface, and a debug build given
+four `--dart-define` values opens one against the local test backend with a
+sync worker. What it reads, how it chooses bases and what the preview
+refuses are in the
+[architecture notes](../architecture/phase-3-sync.md#account-read-model-and-development-preview).
+`AccountStore` gained `tasks`, `watchChanges` and
+`AccountProjection.baseOf`, and now marks its tables changed in each write
+transaction.
+
+A local account profile cannot accept a task before its first server
+snapshot, so a flag that only swapped the repository would have shown an
+empty, read-only screen. The preview therefore also starts the worker; it
+takes a fixed access token for a synthetic account in place of sign-in.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub --timeout 120s`
+  passed 476 (467 before; 9 new in `test/account_task_repository_test.dart`).
+- The new tests use real SQLite files and the in-memory server from the
+  worker tests, which accepts every operation and does not check bases.
+  They cover: an empty profile refusing a task before its snapshot; create,
+  edit of five fields and completion shown by the stream as each commits,
+  with the bases written (pending predecessor, absent, downloaded revision)
+  and every field projecting as applied; an edit based on a receipt while
+  the download is failing; a second device's stream showing a task after
+  its worker's pass with no read request, then its rename and completion
+  reaching the first; an edit of a field that changed since the editor
+  opened refused, an untouched field not blocking, and an unchanged save
+  writing nothing; tags, milestones, delete, tag and snooze calls refused
+  with nothing written; the preview accepting only a loopback `http`
+  backend and a token naming an account, without echoing the token; a save
+  starting an upload and the notice following the worker into a refused
+  session. One widget test runs the real task screen over an account
+  profile (in-memory SQLite): a task from another device appears after
+  this device's pass, a task is captured and one completed from the screen,
+  the other device receives both, and the notice text updates.
+- `python tool/local_backend.py` reported nine pinned services, eight
+  healthy healthchecks and loopback-only ports (Docker Desktop was already
+  running).
+- `python tool/test_backend_read_model.py --supabase <CLI> --dart <dart>`
+  passed. It creates one synthetic Auth user and runs
+  `tool/check_backend_read_model.dart`: two real SQLite stores, each read
+  and written only through `AccountTaskRepository`, each with a worker over
+  `SupabaseSyncTransport`, against local PostgreSQL. Client A creates a
+  task with description, estimate and due date, renames and re-prioritises
+  it and completes it before any upload; the server applied every field of
+  the three chained commands. A renames again, uploads with the download
+  failing, renames once more on the receipt, and the server applied that
+  too. Client B's stream shows every field after its first sync without a
+  read call. B reopens the task; A's stream shows it after A's pass (5
+  commands from A, 1 from B, every field applied).
+- `flutter build apk --debug` built `app-debug.apk`. It was not installed or run.
+
+### Not verified or not done
+
+- The preview has not been run in the app on Windows or Android. The entry
+  point's flag handling, the lifecycle calls (`resume` on return,
+  `suspend` on leaving) and the 10-second poll are compiled and analyzed
+  only. No launcher creates the synthetic account and starts the app; the
+  values must be supplied by hand, and how to pass the token without
+  putting it on a command line is undecided.
+- A local Windows build is still not possible on this PC (Visual Studio
+  ATL component missing); Windows compilation rests on CI.
+- Sign-in does not open an account profile. The access token is fixed for
+  the run and is not refreshed; project configuration and the server epoch
+  come from the command line.
+- Tags, milestones, saved views, deletion, restore, repeating tasks,
+  reminders and snooze are refused in the preview. The task screen still
+  offers them and shows its ordinary failure message.
+- A downloaded task shows the Unix epoch as its creation time, and
+  "Created" and "Updated" in the editor are this device's command times
+  only.
+- Conflicts, held operations and recovery states are not shown; the notice
+  gives one sentence per worker state.
+- Reading projects every task on each change. It was not measured on a
+  large profile.
+- The account in the preview is taken from the token without verifying it
+  locally.
+- Everything listed as open for the worker below still applies.
+
+### Next checks
+
+Run the preview in the app against the local backend on one platform (a
+second client can be `tool/check_backend_read_model.dart` or a second
+window) and record it. Then the remaining 3.3 items: an access token from
+sign-in, backend configuration and the server epoch without command-line
+values, and the open [activation items](../backlog.md) for the profile
+manager. Milestone 3.2's Android exchange and Keystore probe remain open
+as described below.
+
+## Handoff — Phase 3.3 sync worker, 21 December 2026
+
+Branch `claude/sync-worker` from `origin/main` at `13a2101`, PR 49 (merged
+as `4b3bcf5`). Second
 sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
 backend migration or dependency change. The app does not use the worker: it
 still opens as a guest.

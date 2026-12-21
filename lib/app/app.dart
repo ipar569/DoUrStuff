@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'task_home.dart';
@@ -17,8 +18,10 @@ class DoUrStuffApp extends StatelessWidget {
     this.backupReader,
     this.reminders,
     this.deviceZone = 'UTC',
+    this.notice,
   });
   final TaskRepository repository;
+  final ValueListenable<String>? notice;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
   final ReminderReconciler? reminders;
@@ -35,6 +38,7 @@ class DoUrStuffApp extends StatelessWidget {
       backupReader: backupReader,
       reminders: reminders,
       deviceZone: deviceZone,
+      notice: notice,
     ),
   );
 }

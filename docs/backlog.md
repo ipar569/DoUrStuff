@@ -22,10 +22,10 @@ goes in [re-plan verification](verification/replan.md).
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. Neither is connected to the app. Open: access token, project configuration and server epoch for the app, wiring the worker to sign-in and app lifecycle, account read model behind a development flag |
+| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only, checked with two clients against local PostgreSQL and in a widget test, not in a running app. Open: access token from sign-in, project configuration and server epoch for the app, starting the worker from sign-in, one run of the preview in the app on Windows or Android |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S2 (the account read model and connecting the worker to the app) and S1 (the Android exchange above), then S3 and R1.
+**Next:** S2 (a run of the preview in the app, then the access token, configuration and server epoch from sign-in) and S1 (the Android exchange above), then S3 and R1.
 
 ## Phase 1: foundation
 
@@ -72,10 +72,12 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-**Now:** milestone 3.3 first sync slice: the transport adapter (PR 48) and
-the per-profile sync worker (PR 49) are merged but not connected to the app;
-next is the account read model behind a development flag and the app-side
-token, configuration and server epoch. Milestone 3.2 still has
+**Now:** milestone 3.3 first sync slice: the transport adapter (PR 48),
+the per-profile sync worker (PR 49) and the account read model are in. A
+debug build pointed at the local test backend shows an account profile on
+the task screen; that run in the app itself has not been done. Next is that
+run, then the access token, configuration and server epoch from sign-in.
+Milestone 3.2 still has
 open: live Android browser exchange, replay and sign-out (emulator for local
 work; physical device stays a separate gate) and the profile probe with
 Android Keystore; the dormant profile lifecycle merged in PR 38. See the
