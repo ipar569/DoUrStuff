@@ -434,7 +434,8 @@ final class SignInCoordinator {
           (owner != null && session.owner != owner) ||
           session.refreshToken.isEmpty ||
           session.accessToken.isEmpty ||
-          session.accessLifetime <= Duration.zero) {
+          // No time in which it could be handed out.
+          session.accessLifetime <= accessMargin) {
         throw StateError('Invalid authenticated session.');
       }
       failure = SignInResult.storageUnavailable;
@@ -467,6 +468,7 @@ final class SignInCoordinator {
       return SignInResult.ignored;
     } catch (_) {
       if (_closed) return SignInResult.ignored;
+      if (_verified?.generation == generation) _access = null;
       _db.execute('$_clear WHERE generation=? AND phase=?', [
         generation,
         claimed,

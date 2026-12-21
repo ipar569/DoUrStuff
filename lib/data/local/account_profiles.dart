@@ -45,25 +45,40 @@ final class AccountProfiles {
   final SignInCoordinator _auth;
   AccountProfile? _current;
   Future<void> _tail = Future.value();
-  Future<SignInResult>? _renewing;
+  ({SignedInOwner lease, Future<SignInResult> result})? _renewing;
+
+  /// One refresh at a time for a lease, whoever asks: a refresh token works
+  /// once, so a second request would be refused and end the session.
+  Future<SignInResult> _renew(SignedInOwner lease) {
+    final flight = _renewing;
+    if (flight != null && flight.lease == lease) return flight.result;
+    late final ({SignedInOwner lease, Future<SignInResult> result}) mine;
+    mine = (
+      lease: lease,
+      result: _auth.refresh(lease).whenComplete(() {
+        if (identical(_renewing?.result, mine.result)) _renewing = null;
+      }),
+    );
+    _renewing = mine;
+    return mine.result;
+  }
 
   /// The access token for [lease]'s requests: the one in memory while it
   /// has time left, otherwise a renewed one. Null when the session is over
   /// or was refused; [SignInUnavailable] when the Auth server gave no
-  /// answer. Concurrent callers share one renewal, because a refresh token
-  /// can be used once.
+  /// answer.
   Future<String?> _accessToken(SignedInOwner lease) async {
     final held = _auth.accessToken(lease);
     if (held != null) return held;
-    if (!_auth.authorizes(lease)) {
+    if (_renewing?.lease != lease && !_auth.authorizes(lease)) {
       // Signed out, replaced, or already refused: nothing to renew with.
+      // If the journal moved on, give the profile up now, not at the next
+      // sign-in call. Not awaited: retiring waits for the worker, which is
+      // waiting for this answer.
+      _retireIfStale().ignore();
       return null;
     }
-    // The journal's own refresh, not [refresh]: that one may retire the
-    // profile, which waits for the worker, which is waiting for this token.
-    final result = await (_renewing ??= _auth
-        .refresh(lease)
-        .whenComplete(() => _renewing = null));
+    final result = await _renew(lease);
     _retireIfStale().ignore();
     if (result == SignInResult.unavailable) throw const SignInUnavailable();
     return result == SignInResult.committed ? _auth.accessToken(lease) : null;
@@ -90,6 +105,7 @@ final class AccountProfiles {
         // that is being given up.
         await previous._statuses?.cancel();
         await previous.worker?.close();
+        await previous._tasks.close();
         await previous._store.invalidate();
       } finally {
         await previous._store.db.close();
@@ -116,7 +132,7 @@ final class AccountProfiles {
   }
 
   Future<SignInResult> refresh(SignedInOwner lease) async {
-    final result = await _auth.refresh(lease);
+    final result = await _renew(lease);
     await _retireIfStale();
     return result;
   }
@@ -137,9 +153,17 @@ final class AccountProfiles {
   }
 
   /// Close file handles without signing out. The next instance must refresh.
-  Future<void> close() {
+  ///
+  /// Waits for a refresh in flight first. Closing the journal under it
+  /// would lose the stored token when the Auth server does not answer.
+  Future<void> close() async {
+    try {
+      await _renewing?.result;
+    } on Object {
+      // Reported to whoever asked for it.
+    }
     _auth.close();
-    return _retire();
+    await _retire();
   }
 
   void _require(SignedInOwner lease, {bool alreadyOpen = false}) {
@@ -223,6 +247,11 @@ final class AccountProfile {
   /// The profile's tasks for the task screen. Every call fails once the
   /// profile is closed, because the store's generation is then revoked.
   /// A saved command wakes [worker].
+  ///
+  /// Unlike the methods below, these calls do not read the sign-in journal
+  /// each time. If another process replaces the session, this profile's
+  /// own file stays readable and writable here until the profile is
+  /// closed: at the worker's next request, or the next sign-in call.
   AccountTaskRepository get tasks => _tasks;
 
   // The server can refuse a token this device still believes in: a wrong

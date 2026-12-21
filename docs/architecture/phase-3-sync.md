@@ -375,28 +375,41 @@ sealed, written or logged, so a new process has a session but no token
 until it refreshes.
 
 **Renewal.** The transport asks for the token before every call. When
-none is left, the profile manager refreshes through the coordinator; calls
-that arrive meanwhile wait for the same refresh, because a refresh token
-works once.
+none is left, the profile manager refreshes through the coordinator. A
+refresh token works once, so there is one refresh at a time for a lease:
+further token requests and a caller's own `AccountProfiles.refresh` wait
+for the one in flight and get its result. `close` waits for it too.
 
 | Refresh outcome | Session | Worker |
 | --- | --- | --- |
 | New tokens | Stored token replaced | Continues |
-| No answer from the Auth server (`SignInUnavailable`) | Unchanged: the same sealed record is put back | `retrying`, with backoff |
-| Refused by the Auth server | Stored token gone; the open profile stays usable offline until sign-out | `signInRequired` |
+| No answer: unreachable, timed out, a 5xx reply or HTTP 429 (`SignInUnavailable`) | Unchanged: the same sealed record is put back | `retrying`, with backoff |
+| Any other error from the Auth server, taken as a refusal | Stored token gone; the open profile stays usable offline until sign-out | `signInRequired` |
+| An answer that is not a usable session: another owner or backend, no refresh or access token, or a lifetime of a minute or less | Session ended; the profile is closed, its file kept | Closed |
 | The stored token cannot be opened, or the new one cannot be sealed | Session ended; the profile is closed, its file kept | Closed |
+| The session was signed out or replaced meanwhile | Whatever replaced it | `signInRequired`, then closed with the profile |
 
 If the server rotated the token and only its answer was lost, the next
-refresh presents a spent token and is refused, which ends in sign-in.
+refresh presents a spent token and is refused, which ends in sign-in. A
+process that dies during a refresh loses the stored token, as before:
+it is removed when the refresh starts so that it cannot be replayed.
 
 **Refused early.** If the server refuses a token the device still holds
 as good (a wrong device clock, a session revoked elsewhere), the profile
 forgets it, renews once and resumes. A second refusal stays in
 `signInRequired` until the user acts.
 
-**Closing.** Sign-out, a new sign-in and `close` stop the worker before
-the store's generation is revoked and the file is closed. After that every
-call on `tasks` fails and the worker sends nothing.
+**Closing.** Sign-out, a new sign-in and `close` stop the worker, then
+refuse further calls on `tasks` and wait for those in flight, then revoke
+the store's generation and close the file. After that every call on
+`tasks` fails and the worker sends nothing.
+
+`tasks` does not read the sign-in journal on each call, unlike the
+profile's other methods. If another process signs out or starts a new
+sign-in, the profile here is closed at the worker's next request or the
+next sign-in call in this process. Until then `tasks` still reads and
+writes this account's own file; nothing is sent, and no other account's
+file or token is involved.
 
 The device clock decides only when to stop handing out a token. The
 server's verdict on each request is what counts.

@@ -27,8 +27,10 @@ class _Clock implements Clock {
 
 class _Vault implements CredentialProtection {
   final records = <(String, String)>[];
+  var locked = false;
   @override
   Future<Uint8List> seal(String context, String secret) async {
+    if (locked) throw StateError('locked');
     records.add((context, secret));
     return Uint8List.fromList([records.length - 1]);
   }
@@ -291,9 +293,10 @@ void main() {
         SignInResult.reauthenticate,
       );
       expect(auth.retainedSession, isNull);
+      // Nor one too short-lived to ever be handed out.
       provider
         ..accessOverride = null
-        ..lifetime = Duration.zero;
+        ..lifetime = SignInCoordinator.accessMargin;
       final again = (await auth.begin(expectedOwner: x))!;
       expect(
         await auth.callback('${again.browserUrl}&code=synthetic'),
@@ -373,21 +376,92 @@ void main() {
       },
     );
 
-    test('renews an expired token once for concurrent requests', () async {
+    test('one refresh serves the worker, a second request and an explicit '
+        'refresh', () async {
       final lease = await signIn();
       final profile = await profiles.open(lease);
       expect(await sync(profile), SyncPhase.idle);
       clock.time = clock.time.add(const Duration(hours: 2));
       provider.hold = Completer();
       await profile.tasks.createTask('After expiry');
-      final direct = sync(profile);
+      final pass = sync(profile);
       await until(() => provider.refreshes == 1, 'renewal started');
+      // While it is in flight: another request for the token, and the app
+      // refreshing on its own account.
+      final second = transports.single.token();
+      final explicit = profiles.refresh(lease);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       provider.hold!.complete();
-      expect(await direct, SyncPhase.idle);
+      expect(await explicit, SignInResult.committed);
+      expect(await second, 'synthetic-access-2');
+      expect(await pass, SyncPhase.idle);
       await until(() => server.receipts.length == 1, 'uploaded with new token');
       expect(provider.refreshes, 1);
       expect(transports.single.used.last, 'synthetic-access-2');
       expect(profiles.retainedSession, lease);
+    });
+
+    test('closing during an unanswered renewal keeps the session', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider
+        ..hold = Completer()
+        ..unanswered = true;
+      profile.worker!.resume();
+      await until(() => provider.refreshes == 1, 'renewal started');
+      final closing = profiles.close();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider.hold!.complete();
+      await closing;
+      provider
+        ..hold = null
+        ..unanswered = false;
+      profiles = start();
+      expect(profiles.retainedSession, lease);
+      expect(await profiles.refresh(lease), SignInResult.committed);
+      expect(await sync(await profiles.open(lease)), SyncPhase.idle);
+    });
+
+    test('a session replaced by another process closes the profile at the '
+        'worker\'s next request', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      final other = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+      );
+      addTearDown(other.close);
+      await other.begin();
+      final calls = server.calls.length;
+      profile.worker!.resume();
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.closed,
+        'worker closed',
+      );
+      expect(server.calls, hasLength(calls));
+      expect(provider.refreshes, 0);
+      await expectLater(profile.tasks.readWorkspace(), throwsA(anything));
+    });
+
+    test('a token that cannot be stored ends the session and closes the '
+        'profile', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      vault.locked = true;
+      profile.worker!.resume();
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.closed,
+        'worker closed',
+      );
+      expect(profiles.retainedSession, isNull);
     });
 
     test('offline when the token runs out: retries, session kept', () async {

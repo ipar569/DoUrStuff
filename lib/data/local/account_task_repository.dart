@@ -41,7 +41,33 @@ final class AccountTaskRepository implements TaskRepository {
 
   static SyncEntity _entity(String id) => SyncEntity(SyncEntityKind.task, [id]);
 
-  Future<Workspace> readWorkspace() async {
+  final _inFlight = <Future<void>>{};
+  var _closed = false;
+
+  /// Every call that touches the file goes through here, so [close] can
+  /// refuse new ones and wait for the rest.
+  Future<T> _gate<T>(Future<T> Function() action) {
+    if (_closed) return Future.error(StateError('Profile closed.'));
+    final result = action();
+    late final Future<void> done;
+    done = result
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() => _inFlight.remove(done));
+    _inFlight.add(done);
+    return result;
+  }
+
+  /// Refuses further calls and completes when those in flight have ended.
+  /// The owner calls this before closing the file: a transaction cut off by
+  /// the close fails in the database isolate, where nothing can catch it.
+  Future<void> close() async {
+    _closed = true;
+    await Future.wait(_inFlight.toList());
+  }
+
+  Future<Workspace> readWorkspace() => _gate(_readWorkspace);
+
+  Future<Workspace> _readWorkspace() async {
     final tasks =
         [
           for (final view in await _store.tasks())
@@ -150,6 +176,12 @@ final class AccountTaskRepository implements TaskRepository {
 
   @override
   Future<Task> saveTask(
+    TaskDraft draft, {
+    Task? base,
+    RecurrenceScope scope = RecurrenceScope.thisOccurrence,
+  }) => _gate(() => _saveTask(draft, base: base, scope: scope));
+
+  Future<Task> _saveTask(
     TaskDraft draft, {
     Task? base,
     RecurrenceScope scope = RecurrenceScope.thisOccurrence,
@@ -269,7 +301,10 @@ final class AccountTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<void> setCompleted(String id, {required bool completed}) async {
+  Future<void> setCompleted(String id, {required bool completed}) =>
+      _gate(() => _setCompleted(id, completed: completed));
+
+  Future<void> _setCompleted(String id, {required bool completed}) async {
     final now = clock.nowUtc();
     final entity = _entity(id);
     final changed = await _store.db.transaction(() async {

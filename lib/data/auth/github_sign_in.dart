@@ -40,6 +40,10 @@ final class GithubSignIn implements SignInProvider {
     } on AuthRetryableFetchException {
       // No answer, or a gateway error: the token was not refused.
       throw const SignInUnavailable();
+    } on AuthException catch (error) {
+      // Rate limited: asked to wait, not refused.
+      if (error.statusCode == '429') throw const SignInUnavailable();
+      throw StateError('GitHub authentication request failed.');
     } catch (_) {
       throw StateError('GitHub authentication request failed.');
     } finally {

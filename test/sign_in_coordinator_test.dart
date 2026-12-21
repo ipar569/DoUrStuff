@@ -446,9 +446,11 @@ void main() {
   test('SDK refresh tells no answer apart from a refusal', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final origin = Uri.parse('http://127.0.0.1:${server.port}');
+    addTearDown(() => server.close(force: true));
+    var status = 400;
     server.listen((request) async {
       await request.drain<void>();
-      request.response.statusCode = 400;
+      request.response.statusCode = status;
       request.response.headers.contentType = ContentType.json;
       request.response.write(
         jsonEncode({
@@ -460,6 +462,12 @@ void main() {
     });
     final sdk = GithubSignIn(origin, 'synthetic-key');
     await expectLater(sdk.refresh('synthetic-refresh'), throwsStateError);
+    // Asked to wait is not a refusal either.
+    status = 429;
+    await expectLater(
+      sdk.refresh('synthetic-refresh'),
+      throwsA(isA<SignInUnavailable>()),
+    );
     await server.close(force: true);
     await expectLater(
       sdk.refresh('synthetic-refresh'),
