@@ -22,9 +22,10 @@ goes in [re-plan verification](verification/replan.md).
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
 | S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
+| S2 first sync slice (3.3) | In progress. Transport adapter merged (PR 48): two SQLite clients converge through it against local PostgreSQL. Open: access token, project configuration and server epoch for the app, foreground worker, account read model behind a development flag |
+| S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S1 (the Android exchange above), then S2, S3 and R1.
+**Next:** S2 (foreground worker, then the read model) and S1 (the Android exchange above), then S3 and R1.
 
 ## Phase 1: foundation
 
@@ -71,10 +72,11 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-**Now:** milestone 3.2 account storage and identity. Next actions: live Android
-browser exchange, replay and sign-out (emulator for local work; physical device
-stays a separate gate) and the profile probe with Android Keystore; the dormant
-profile lifecycle merged in PR 38. See the
+**Now:** milestone 3.3 first sync slice: the transport adapter merged in
+PR 48; next is the per-profile foreground worker. Milestone 3.2 still has
+open: live Android browser exchange, replay and sign-out (emulator for local
+work; physical device stays a separate gate) and the profile probe with
+Android Keystore; the dormant profile lifecycle merged in PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
 [delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
@@ -499,7 +501,7 @@ retains offline edits through sign-out and account switches. The guest app
 remains unchanged. A Windows DPAPI probe covers cancellation and reopening
 across processes. Next, verify live Android sign-in on a secure physical
 test device and exercise the lifecycle with Android Keystore.
-See the [profile handoff](verification/phase-3.md#current-handoff--phase-32-profile-isolation-20-december-2026).
+See the [profile handoff](verification/phase-3.md#handoff--phase-32-profile-isolation-20-december-2026).
 
 Required before the profile manager is activated (21 December review of
 PR 38):

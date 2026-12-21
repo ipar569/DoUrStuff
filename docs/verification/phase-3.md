@@ -6,7 +6,66 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.2 profile isolation, 20 December 2026
+## Current handoff — Phase 3.3 transport adapter, 21 December 2026
+
+Branch `claude/sync-slice` from `origin/main` at `6a375d3`, PR 48. First
+sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
+backend migration or dependency change. The app does not use the adapter:
+it still opens as a guest.
+
+`SupabaseSyncTransport` implements `AccountSyncTransport` over HTTPS with
+`dart:io`; its outcome mapping is in the
+[architecture notes](../architecture/phase-3-sync.md#transport-adapter).
+The port gained the five calls that negotiate both the history and
+resolution extensions, which is the form `AccountStore` stages and applies.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub` passed 434
+  (421 before; 13 new in `test/supabase_sync_transport_test.dart`). Those
+  tests use a loopback HTTP server: request shape and headers, each
+  function name and extension flag, status mapping, bounded `Retry-After`,
+  an unfollowed redirect with no credentials forwarded, cut-short, foreign
+  and oversized bodies, timeout, refused connection, and rejected backend
+  URLs.
+- Docker Desktop was started for this run. `python tool/local_backend.py`
+  reported nine pinned services, eight healthy healthchecks and
+  loopback-only ports.
+- `python tool/test_backend_transport.py --supabase <CLI> --dart <dart>`
+  passed. It creates one synthetic Auth user and runs
+  `tool/check_backend_transport.dart`, which drives two real SQLite account
+  stores through the adapter against local PostgreSQL: client A registers,
+  installs a snapshot, creates a task and uploads it with the first answer
+  discarded and the retry returning identical receipts; client B registers
+  as a second device, installs a snapshot that already holds the task,
+  renames and completes it; both download and end with the same title,
+  status and revision (3 commands, 3 pull pages, revision 3) and no
+  recovery. A call with an invalid token returned `authenticationRequired`.
+  The synthetic session reaches the Dart process only through its
+  environment.
+
+### Not verified or not done
+
+- The check plays the part of the worker by hand: there is no worker,
+  retry schedule, restart handling or crash-after-commit test yet.
+- A hosted Supabase project, TLS, real rate limiting and real latency.
+- The adapter on Android (the tests and the check ran on Windows).
+- The harness supplies the server epoch and the session. Where the app
+  gets an access token, the project URL and client key, and the server
+  epoch is still to be built.
+- The backend harness is not part of CI; CI runs the 13 loopback tests.
+
+### Next checks
+
+Milestone 3.3 continues with the per-profile foreground worker (pending
+batch selection, retry and restart, dropped response and crash after
+commit), then the account read model behind a development flag. The open
+[activation items](../backlog.md) for the profile manager come first where
+the worker depends on them. Milestone 3.2's Android exchange and Keystore
+probe remain open as described in the next section.
+
+## Handoff — Phase 3.2 profile isolation, 20 December 2026
 
 Based on [PR 37](https://github.com/ipar569/DoUrStuff/pull/37) merge
 `c203092449df4ccff63eefb0aa435d11dba051f6`. The new

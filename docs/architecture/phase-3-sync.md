@@ -167,6 +167,37 @@ Deletion dominates visibility without silently discarding concurrent edits.
 Conflict resolution follows the same local command/outbox path and checks the
 current field versions again.
 
+## Transport adapter
+
+`SupabaseSyncTransport` (`lib/data/sync`) implements the domain port
+`AccountSyncTransport`. It is the only code that knows the provider's URL
+layout and headers. It posts `{"request": …}` to
+`<backend>/rest/v1/rpc/sync_<name>` with the project's public client key and
+the caller's access token, and returns the protocol's reply types. It keeps
+no state, stores nothing and logs nothing.
+
+| Outcome | Reply |
+| --- | --- |
+| HTTP 200 with a protocol reply | That reply, success or failure, decoded by the shared codecs |
+| No access token | `authenticationRequired`; nothing is sent |
+| HTTP 401 or 403 | `authenticationRequired` |
+| HTTP 429 | `rateLimited`, with `Retry-After` in seconds when given (at most one day) |
+| Timeout, connection failure, HTTP 408 or 5xx, body cut short or over 4 MiB | `unavailable`: the request may have committed, so the same payload is retried |
+| Any other status, a redirect, or JSON that is not this protocol | `unsupportedProtocol`: repeating the request cannot help |
+
+Redirects are never followed and environment proxies are not used, so the
+token only reaches the configured host. The backend must be `https`, or
+`http` on the loopback interface for the local test stack. An error body is
+never interpreted. A request that cannot be encoded throws before anything
+is sent. The first resolution contract (`resolveConflict`) has no server
+function and is answered locally as `unsupportedProtocol`.
+
+The adapter is not connected to the app. Still to come in milestone 3.3: a
+short-lived access token from sign-in (the stored session keeps only the
+refresh token), the project URL and client key as build configuration, how
+a new installation learns the server epoch, the foreground worker, and the
+account read model.
+
 ## Boundaries that the diagrams preserve
 
 - **Local durability:** network calls never occur inside SQLite transactions.
