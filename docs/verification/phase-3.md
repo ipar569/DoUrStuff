@@ -9,7 +9,8 @@ is in the [Phase 3 archive](phase-3-archive.md).
 ## Current handoff — Phase 3.3 build configuration, 21 December 2026
 
 Branch `claude/sync-build-configuration` from `origin/main` at `e15dd28`.
-No schema, migration or wire change. The app is still guest-only.
+No schema, migration or wire change. The app is still guest-only, apart
+from the debug-only development preview.
 
 The user decided on 21 December that an installation learns the server
 epoch from build configuration, not from a new server call.
@@ -58,7 +59,12 @@ epoch from build configuration, not from a new server call.
 
 - No APK or Windows build was made with the values, locally or in CI; CI
   builds pass none. That `flutter build --dart-define-from-file` delivers
-  them to the app was not checked, only `dart run -D`.
+  them to the app was not checked, only `dart run -D`. In particular, a
+  debug build with the three values and no preview token reaching guest
+  startup was never built or launched; it rests on the test of the
+  preview's reader and on reading `lib/main.dart`.
+- A debug build with the preview token but without all three other
+  values still fails at start, as before. Development only.
 - The app does not act on the configuration: no sign-in entry point, no
   callback routing in the main app. Everything listed as not verified in
   the handoff below still stands, except the epoch decision.
