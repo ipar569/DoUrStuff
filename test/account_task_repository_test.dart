@@ -380,6 +380,37 @@ void main() {
           serverEpoch: epoch,
         );
 
+    test('only the token asks for the preview', () {
+      const url = 'http://127.0.0.1:54321', key = 'local-publishable-key';
+      // A build's ordinary sync values, without a token: no preview.
+      expect(
+        AccountPreviewConfig.read(url: url, key: key, token: '', epoch: epoch),
+        isNull,
+      );
+      expect(
+        AccountPreviewConfig.read(url: '', key: '', token: '', epoch: ''),
+        isNull,
+      );
+      expect(
+        AccountPreviewConfig.read(
+          url: url,
+          key: key,
+          token: fakeToken(),
+          epoch: epoch,
+        )!.owner,
+        owner,
+      );
+      expect(
+        () => AccountPreviewConfig.read(
+          url: url,
+          key: '',
+          token: fakeToken(),
+          epoch: epoch,
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('accepts only a local backend and a token naming an account', () {
       expect(config().owner, owner);
       expect(config(url: 'http://localhost:54321').owner, owner);

@@ -205,9 +205,10 @@ The Android emulator reaches the local stack through `adb reverse`, not its
 
 Only the [development preview](#account-read-model-and-development-preview)
 constructs the adapter in the app. The access token comes from the
-[signed-in session](#sync-from-a-signed-in-session). Still to come in
-milestone 3.3: the project URL and client key as build configuration, and
-how a new installation learns the server epoch.
+[signed-in session](#sync-from-a-signed-in-session); the project origin,
+client key and server epoch come from the
+[build configuration](#build-configuration). Still to come in milestone
+3.3: a sign-in entry point in the app.
 
 ## Sync worker
 
@@ -413,6 +414,45 @@ file or token is involved.
 
 The device clock decides only when to stop handing out a token. The
 server's verdict on each request is what counts.
+
+### Build configuration
+
+`SyncBuildConfig` holds the backend a build names: project origin,
+publishable key and server epoch, compiled in as `DOURSTUFF_SYNC_URL`,
+`DOURSTUFF_SYNC_KEY` and `DOURSTUFF_SYNC_EPOCH`
+([how to pass them](../runbooks/setup.md#sync-backend-values)). From it come
+the sign-in adapter and the sync configuration the profile manager takes,
+so both always address the same backend.
+
+| Values in the build | Result |
+| --- | --- |
+| None | No backend; guest |
+| Some missing | No backend; guest. The problem names the missing ones |
+| Origin not `https` (or not `http` on 127.0.0.1), or with a path, query, fragment or user | No backend; guest |
+| Key with characters a header cannot carry, a secret key, or a signed key whose role is not `anon` | No backend; guest |
+| Epoch not a lowercase UUID | No backend; guest |
+| All three usable | A configuration |
+
+The epoch is build configuration because the server refuses device
+registration under any other epoch and no client call reveals it. A build
+made for a backend that was since restored under a new epoch is refused
+at registration; it cannot join the new history by accident. The cost is
+that such a restore needs a new build.
+
+`lib/main.dart` reads the configuration at start and reports a problem by
+value name only. It does not act on it: the app has no sign-in entry
+point and runs as a guest in every build, apart from the debug-only
+[development preview](#account-read-model-and-development-preview). The
+preview uses the same three names and is asked for by its fourth value,
+the access token: a debug build with the three values and no token is an
+ordinary guest build. Before this change such a build failed at start.
+
+This replaces one line of the
+[accepted design](../proposals/2026-10-03-offline-first-architecture.md),
+which expected the example to hold `SYNC_ENABLED`, `SUPABASE_URL` and the
+publishable key. There is no enabling switch: the three values together
+are the switch. The server epoch was added by the user's decision of 21
+December 2026.
 
 ## Boundaries that the diagrams preserve
 

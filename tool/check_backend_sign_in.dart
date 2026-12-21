@@ -12,6 +12,7 @@ import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/data/sync/supabase_sync_transport.dart';
+import 'package:dourstuff/data/sync/sync_build_config.dart';
 import 'package:dourstuff/domain/ports.dart';
 import 'package:dourstuff/domain/sign_in.dart';
 import 'package:gotrue/gotrue.dart';
@@ -94,13 +95,14 @@ final class MovableClock implements Clock {
 }
 
 final class Installation {
-  Installation(this.directory, this.backend, this.key, this.epoch);
+  Installation(this.directory, this.config);
   final Directory directory;
-  final Uri backend;
-  final String key, epoch;
+
+  /// The same values a build would carry, read the way a build reads them.
+  final SyncBuildConfig config;
   final vault = MemoryVault();
   final clock = MovableClock();
-  late final provider = LocalSignIn(backend, key);
+  late final provider = LocalSignIn(config.backend, config.publishableKey);
   late AccountProfiles profiles;
   final _transports = <SupabaseSyncTransport>[];
 
@@ -111,14 +113,10 @@ final class Installation {
     redirect,
     clock: clock,
     sync: (
-      serverEpoch: epoch,
+      serverEpoch: config.serverEpoch,
       pollInterval: null,
       transport: (token) {
-        final transport = SupabaseSyncTransport(
-          backend: backend,
-          publishableKey: key,
-          accessToken: token,
-        );
+        final transport = config.transport(token);
         _transports.add(transport);
         return transport;
       },
@@ -156,18 +154,21 @@ Future<List<String>> titles(AccountProfile profile) async =>
 
 Future<void> main(List<String> args) async {
   if (args.length != 1) throw ArgumentError('Expected a work directory.');
-  final backend = Uri.parse(env('DOURSTUFF_SYNC_URL'));
+  final read = SyncBuildConfig.read(
+    url: env(SyncBuildConfig.urlName),
+    key: env(SyncBuildConfig.keyName),
+    epoch: env(SyncBuildConfig.epochName),
+  );
+  final config = read.config;
+  if (config == null) throw ArgumentError(read.problem);
   // This writes synthetic tasks, so it only ever talks to the local stack.
-  if (backend.scheme != 'http' || backend.host != '127.0.0.1') {
+  if (config.backend.scheme != 'http' || config.backend.host != '127.0.0.1') {
     throw ArgumentError('Only the local test backend is allowed.');
   }
   final owner = env('DOURSTUFF_SYNC_OWNER');
-  Future<Installation> installation(String name) async => Installation(
-    await Directory('${args.single}/$name').create(),
-    backend,
-    env('DOURSTUFF_SYNC_KEY'),
-    env('DOURSTUFF_SYNC_EPOCH'),
-  )..start();
+  Future<Installation> installation(String name) async =>
+      Installation(await Directory('${args.single}/$name').create(), config)
+        ..start();
   final a = await installation('a'), b = await installation('b');
   try {
     var first = await a.signIn();
