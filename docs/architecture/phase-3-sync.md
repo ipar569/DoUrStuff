@@ -345,6 +345,11 @@ adapter. Release and profile builds ignore the values.
   never shows content, error text or the token.
 - Backup, restore and reminders are not offered in the preview.
 
+`python tool/run_account_preview.py start --device <adb serial>` creates a
+synthetic account, builds the debug package with the four values, forwards
+the backend port with `adb reverse`, installs and launches it. `peer`
+acts as a second device and `stop` deletes the account and the session.
+
 Not done: sign-in does not open this path, the guest profile and the
 account profile cannot be switched at run time, and recovery states only
 show a sentence.
