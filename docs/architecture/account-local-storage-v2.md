@@ -21,8 +21,10 @@ redirect. A callback URI cannot select a task database.
 Each managed account uses `profiles/<profile ID>/tasks.sqlite`. Its profile
 ID is `account-<SHA-256 of the UTF-8 backend URI>-<owner UUID>`. The digest
 is a path-safe namespace. It provides no encryption. The same ID must match
-the file's existing metadata before store binding. An existing file with
-missing identity requires recovery. Unscoped test stores and the guest file
+the file's existing metadata on the native SQLite connection before backup
+or migration, and again inside the store transaction. Any existing owner in
+`account_state` must match too. An existing file with missing identity
+requires recovery. Unscoped test stores and the guest file
 stay separate. There is no automatic adoption or schema change.
 
 File operations run in order. A switch detaches the previous handle before

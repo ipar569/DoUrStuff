@@ -16,12 +16,20 @@ identity and credential adapters. The development receiver and shipping
 guest entry point do not activate account profiles. SQLite stays at v3.
 No wire protocol, backend migration or production changes.
 
-Eight new tests in `test/sign_in_coordinator_test.dart` cover cold refresh,
+Eleven new tests in `test/sign_in_coordinator_test.dart` cover cold refresh,
 pending edits across X/Y switches, unchanged guest bytes, tokenless offline
 work, cross-connection revocation, late disposal, missing or copied identity,
 cancelled callbacks and sign-out racing a queued open. The deliberate
 two-instance test emits Drift's debug warning about multiple instances.
 Each file connection uses its own native executor.
+
+Independent review found that a foreign legacy file could be backed up and
+migrated before store binding rejected it. The native connection now checks
+identity first. Tests compare bytes, directory contents, version and retained
+rows for a guest v1 file, a v2 file with the wrong owner and an empty file.
+The first run expected direct StateErrors. Drift wraps setup failures in
+DriftRemoteException. After correcting the matcher all 26 coordinator tests
+passed, including the new pre-migration cases.
 
 ### Local checks
 
@@ -30,7 +38,7 @@ Each file connection uses its own native executor.
   `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
   and `flutter analyze` passed. Lockfile and generated sources unchanged.
 - `flutter test --no-pub --concurrency=1 --reporter expanded test/sign_in_coordinator_test.dart test/account_store_test.dart test/account_commands_test.dart test/schema_test.dart test/domain_test.dart test/local_database_test.dart`
-  passed 89 tests. `flutter test --no-pub --reporter expanded` passed 263.
+  passed 92 tests. `flutter test --no-pub --reporter expanded` passed 266.
 - `flutter build apk --debug --no-pub` and
   `flutter build windows --release --no-pub` passed with the existing
   isolated JDK 21 settings. Android warned that the installed tools read
@@ -46,6 +54,25 @@ Each file connection uses its own native executor.
   acknowledgement and four pull pages. These harnesses exercise the storage
   and server contracts separately from the new profile manager.
 
+- 21 December, after merging `main` (through PR 46) into this branch: the
+  format check and `flutter analyze --no-pub` passed, the six-file account
+  run above passed 92 tests and `flutter test --no-pub` passed 402. The
+  Windows build was not repeated on this PC: since PR 46 it needs the Visual
+  Studio C++ ATL component, which is not installed. The hosted `windows` job
+  builds it and runs the probe modes below.
+
+### Synthetic native profile probe
+
+The alternate target `tool/credential_record_probe.dart` adds two modes.
+Run `profile-seed` and `profile-reopen` in separate processes in the same
+fresh fixture using the [native probe procedure](#native-recovery-evidence).
+The first cancels a login, rejects its stale callback, completes a new
+synthetic login, installs an empty snapshot and commits an offline task.
+The second rejects a cold open with retained metadata, refreshes through
+the native vault, checks the pending operation digest, signs out and
+rejects the old handle. Only synthetic inputs are used. No browser or
+backend is involved in these two modes.
+
 ### Next checks
 
 No physical Android device was available through ADB. The
@@ -54,8 +81,10 @@ verified expiry and an ignored denial. Windows warm exchange passed earlier.
 Use a secure physical Android test device with a working synthetic GitHub
 session for the [receiver checks](native-callback-routing.md#maintained-development-receiver).
 Verify one correlated exchange, ignored replay, sign-out and a cleared slot.
-Independently exercise restart, cancellation, stale callbacks and pending
-edit preservation in an isolated development target using the new manager.
+Repeat the synthetic profile probe with Android Keystore in a disposable
+test installation separate from any real guest data. Keep the browser and
+synthetic results distinct. Exercise offline edits and X/Y isolation during
+native profile changes before connecting account data to the task UI.
 Keep guest activation unchanged. Packaged Windows, native account projection,
 workers, two-device acceptance and Phase 4 remain pending.
 

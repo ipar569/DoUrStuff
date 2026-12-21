@@ -35,7 +35,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 $fixture = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
 $exe = Resolve-Path build/windows/x64/runner/Release/dourstuff.exe
-foreach ($phase in 'seed','verify','interrupt','verify','interrupt-refresh','recover-refresh') {
+foreach ($phase in 'seed','verify','interrupt','verify','interrupt-refresh','recover-refresh','profile-seed','profile-reopen') {
     Set-Content -LiteralPath (Join-Path $fixture mode) -NoNewline -Value $phase
     $process = Start-Process $exe -ArgumentList ('"{0}"' -f $fixture.FullName) -PassThru -WindowStyle Hidden
     if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw "Failed $phase" }

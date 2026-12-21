@@ -114,12 +114,13 @@ final class AccountProfiles {
     final dir = Directory.fromUri(_root.resolve('$id/'));
     await dir.create(recursive: true);
     final file = File.fromUri(dir.uri.resolve('tasks.sqlite'));
-    final exists = await file.exists();
     _require(lease);
-    final db = AppDatabase.file(file);
+    final db = AppDatabase.file(
+      file,
+      account: (profileId: id, ownerId: lease.owner),
+    );
     try {
-      // Never stamp a pre-existing, unidentifiable database as this owner.
-      if (!exists) await db.initializeProfile(id);
+      await db.initializeProfile(id);
       final store = await db.transaction(() async {
         _require(lease);
         final opened = await AccountStore.open(

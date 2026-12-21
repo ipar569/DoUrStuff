@@ -10,11 +10,14 @@ import 'package:dourstuff/data/local/database.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/domain/ports.dart';
 import 'package:dourstuff/domain/sign_in.dart';
+import 'package:drift/isolate.dart' show DriftRemoteException;
+import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'account_commands_test.dart' show createFields;
 import 'account_store_test.dart' show id, now, manifest, page, task;
+import 'generated/schema.dart';
 
 final endpoint = Uri.parse('https://backend.invalid');
 final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
@@ -276,6 +279,65 @@ void main() {
       await create(next);
     });
 
+    final rejectedInSetup = throwsA(
+      isA<DriftRemoteException>().having(
+        (e) => e.toString(),
+        'identity check',
+        contains('profile'),
+      ),
+    );
+
+    for (final version in [0, 1, 2]) {
+      test('reject foreign v$version before backup or migration', () async {
+        final lease = await authenticate(x);
+        final target = file(x);
+        await target.parent.create(recursive: true);
+        if (version == 0) {
+          await target.create();
+        } else {
+          final fixture = await SchemaVerifier(GeneratedHelper())
+              .schemaAt(version);
+          final raw = fixture.rawDatabase;
+          try {
+            raw.execute(
+              "INSERT INTO profile_metadata VALUES(1,'guest','lineage','epoch',1)",
+            );
+            if (version == 2) {
+              raw.execute('UPDATE profile_metadata SET profile_id=?', [
+                AccountStore.profileId(x, backend: endpoint),
+              ]);
+              raw.execute(
+                'INSERT INTO account_state(singleton,owner_id,generation) VALUES(1,?,1)',
+                [y],
+              );
+            }
+            raw.execute(
+              "INSERT INTO tasks (id,title,created_at,updated_at) VALUES ('fixture','Retained task',1,1)",
+            );
+            raw.execute('VACUUM INTO ?', [target.path]);
+          } finally {
+            raw.close();
+          }
+        }
+        final original = await target.readAsBytes();
+        await expectLater(profiles.open(lease), rejectedInSetup);
+        expect(await target.readAsBytes(), original);
+        expect(target.parent.listSync().map((e) => e.path), [target.path]);
+        if (version != 0) {
+          final retained = sqlite3.open(target.path);
+          try {
+            expect(retained.userVersion, version);
+            expect(
+              retained.select('SELECT id FROM tasks').single['id'],
+              'fixture',
+            );
+          } finally {
+            retained.close();
+          }
+        }
+      });
+    }
+
     test(
       'an existing file with no identity cannot become an account',
       () async {
@@ -284,7 +346,7 @@ void main() {
         final unbound = AppDatabase.file(file(x));
         await unbound.customSelect('SELECT * FROM profile_metadata').get();
         await unbound.close();
-        await expectLater(profiles.open(lease), throwsStateError);
+        await expectLater(profiles.open(lease), rejectedInSetup);
         final db = sqlite3.open(file(x).path);
         try {
           expect(db.select('SELECT * FROM profile_metadata'), isEmpty);
@@ -324,7 +386,7 @@ void main() {
         final wrongOwner = file(y);
         await wrongOwner.parent.create(recursive: true);
         await original.copy(wrongOwner.path);
-        await expectLater(profiles.open(other), throwsStateError);
+        await expectLater(profiles.open(other), rejectedInSetup);
         await profiles.close();
         final otherDir = await directory.createTemp('other-');
         provider = _Provider(Uri.parse('https://other.invalid'));
@@ -336,7 +398,7 @@ void main() {
         );
         await copy.parent.create(recursive: true);
         await original.copy(copy.path);
-        await expectLater(profiles.open(foreign), throwsStateError);
+        await expectLater(profiles.open(foreign), rejectedInSetup);
         for (final f in [copy, wrongOwner]) {
           final db = sqlite3.open(f.path);
           try {

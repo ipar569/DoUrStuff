@@ -20,10 +20,10 @@ goes in [re-plan verification](verification/replan.md).
 | L3 reminders | Done locally (PR 46): reminders before the due value, snooze, registration with Android and Windows notifications, repair on start, backup format v3. See [reminders v1](architecture/reminders-v1.md). Open: open the task from a notification, snooze from the notification, Android 13+ permission and physical-device checks, displayed Windows toast check; sync of reminders is S4 |
 | L4 calendar, L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
-| S1 finish Phase 3.2 | In progress in draft PR 38 (separate branch) |
+| S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
 | S2 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S1 (finish Phase 3.2, draft PR 38), then S2 and L4 calendar.
+**Next:** S1 (the Android exchange above), then S2 and L4 calendar.
 
 ## Phase 1: foundation
 
@@ -72,7 +72,8 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 **Now:** milestone 3.2 account storage and identity. Next actions: live Android
 browser exchange, replay and sign-out (emulator for local work; physical device
-stays a separate gate) and the dormant profile lifecycle (draft PR 38). See the
+stays a separate gate) and the profile probe with Android Keystore; the dormant
+profile lifecycle merged in PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
 [delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
@@ -494,8 +495,9 @@ See the [browser checks](verification/phase-3.md#handoff--phase-32-browser-check
 20 December follow-up. The dormant Phase 3.2 profile manager binds a fresh
 authentication result to a backend and owner, rejects stale handles, and
 retains offline edits through sign-out and account switches. The guest app
-remains unchanged. Next, exercise this lifecycle in the development target
-and verify live Android sign-in on a secure physical test device.
+remains unchanged. A Windows DPAPI probe covers cancellation and reopening
+across processes. Next, verify live Android sign-in on a secure physical
+test device and exercise the lifecycle with Android Keystore.
 See the [profile handoff](verification/phase-3.md#current-handoff--phase-32-profile-isolation-20-december-2026).
 
 ## Phase 4: recurrence, calendar and reminders
