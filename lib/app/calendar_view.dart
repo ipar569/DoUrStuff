@@ -88,7 +88,7 @@ class _CalendarViewState extends State<CalendarView> {
         leading: Icon(Icons.repeat, color: context.tokens.muted),
         title: Text(e.task.title, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: Text(
-          'Upcoming occurrence$time · not created yet',
+          'Repeats$time · not created yet',
           style: TextStyle(color: context.tokens.muted),
         ),
         trailing: Tooltip(
@@ -107,13 +107,19 @@ class _CalendarViewState extends State<CalendarView> {
       today,
       _plus(today, agendaDays - 1),
     );
-    final overdue = [
-      for (final t in local)
-        if (t.status.isOpen)
-          if (t.due.day((d) => d.toLocal()) case final day?
-              when day.compareTo('$today') < 0)
-            (day, t),
-    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    final overdue =
+        [
+          for (final t in local)
+            if (t.status.isOpen)
+              if (t.due.day((d) => d.toLocal()) case final day?
+                  when day.compareTo('$today') < 0)
+                (day, t),
+        ]..sort((a, b) {
+          final byDay = a.$1.compareTo(b.$1);
+          if (byDay != 0) return byDay;
+          final byTitle = a.$2.title.compareTo(b.$2.title);
+          return byTitle != 0 ? byTitle : a.$2.id.compareTo(b.$2.id);
+        });
     return [
       if (overdue.isNotEmpty) ...[
         heading('Overdue · ${overdue.length}', color: context.tokens.danger),
@@ -215,7 +221,7 @@ class _CalendarViewState extends State<CalendarView> {
               .scale(1)
               .clamp(1.0, 2.0);
           final roomy = box.maxWidth / 7 >= 110 && scale <= 1.3;
-          final height = roomy ? 96.0 : 52 * scale;
+          final height = roomy ? 96 * scale : 52 * scale;
           Widget cell(CivilDate day) {
             final entries = days['$day'] ?? const <CalendarEntry>[];
             final inMonth = day.month == month.month;
@@ -226,13 +232,14 @@ class _CalendarViewState extends State<CalendarView> {
               child: Semantics(
                 button: true,
                 selected: isSelected,
+                onTap: () => setState(() => selected = day),
                 label:
                     '${l10n.formatFullDate(_local(day))}, '
                     '${count == 0
                         ? 'nothing due'
                         : count == 1
-                        ? '1 task'
-                        : '$count tasks'}',
+                        ? '1 item'
+                        : '$count items'}',
                 excludeSemantics: true,
                 child: InkWell(
                   key: ValueKey('day-$day'),

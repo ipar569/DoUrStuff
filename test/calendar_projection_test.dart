@@ -277,6 +277,34 @@ void main() {
     );
   });
 
+  test('zones a full day apart still reach the edge of the range', () {
+    // 00:30 at UTC+14 shown at UTC-11 is two civil days earlier.
+    final start = CivilDate(2027, 3, 1);
+    final daily = RecurrenceRule(frequency: RecurrenceFrequency.daily);
+    final days = CalendarProjection.days(
+      [
+        task(
+          'Dawn',
+          due: Due.timed(
+            instant: DateTime.utc(2027, 2, 28, 10, 30),
+            zone: 'Pacific/Kiritimati',
+            wallTime: '2027-03-01T00:30',
+          ),
+          recurrence: series(
+            daily,
+            start,
+            time: '00:30',
+            zone: 'Pacific/Kiritimati',
+          ),
+        ),
+      ],
+      CivilDate(2027, 3, 9),
+      CivilDate(2027, 3, 11),
+      display: (d) => d.toUtc().subtract(const Duration(hours: 11)),
+    );
+    expect(days.keys, ['2027-03-09', '2027-03-10', '2027-03-11']);
+  });
+
   test('a far range does not walk forever', () {
     final start = CivilDate(2020, 1, 1);
     final daily = RecurrenceRule(frequency: RecurrenceFrequency.daily);

@@ -18,6 +18,10 @@ no schema, journal command or backup field.
 A task is placed on its due day. A timed due value is placed on its day in
 the device's time zone, like the Today and Upcoming views. Tasks without a
 due value do not appear. Completed and cancelled tasks stay on their day.
+The agenda's **Overdue** section holds days before today only: a timed task
+due earlier today stays under today, although the task list counts it as
+overdue. A day's count in the month grid includes the lines for later
+occurrences.
 The search, filter and saved-view tools belong to the task list and are
 hidden here; the calendar always shows every dated task.
 
@@ -28,8 +32,8 @@ and deleting work as in the list.
 
 Only the current occurrence of a repeating task exists as a task
 ([recurrence v1](recurrence-v1.md)). `CalendarProjection` computes the later
-ones from the stored rule for the range on screen and shows each as an
-**Upcoming occurrence** line. Such a line:
+ones from the stored rule for the range on screen and shows each as a
+**Repeats · not created yet** line. Such a line:
 
 - is not a task: it cannot be completed, edited or deleted, has no
   reminders, and opens the current occurrence when selected;
@@ -40,7 +44,9 @@ ones from the stored rule for the range on screen and shows each as an
 - for a timed series keeps the wall time in the series' zone across DST
   changes, then is placed on its day in the device zone;
 - uses the rule's dates, so it ignores what will only be known later, such
-  as an occurrence the user moves or skips.
+  as an occurrence the user moves or skips;
+- can fall on a past day when the current occurrence is overdue, because
+  the occurrences after it have not been created.
 
 At most 5,000 slots per series are examined for one range. A daily series
 is therefore not projected more than about 13 years past its current
@@ -50,6 +56,9 @@ occurrence. A series whose zone this build does not know is not projected.
 
 - Adding a task on a chosen day from the calendar, drag to reschedule, a
   week view, and time-block scheduling (excluded from v1).
+- Caching: the range on screen is recomputed on every rebuild, and a
+  series far from its current occurrence is walked slot by slot. The 24-hour
+  time on a later-occurrence line is not localised.
 - An injectable clock: the view reads the device clock, as the rest of the
   home screen does.
 - Installed-device checks. Evidence is unit tests, widget tests and

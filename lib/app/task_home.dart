@@ -566,7 +566,9 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyN, control: true):
             captureFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): filters,
+        if (!calendar)
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              filters,
       },
       child: Scaffold(
         appBar: AppBar(

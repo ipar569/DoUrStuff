@@ -87,15 +87,15 @@ abstract final class CalendarProjection {
           add(CalendarEntry(day: slot, task: task, projected: true));
           continue;
         }
-        // A wall time in the schedule's zone can fall on the neighbouring
-        // day in the display zone, so look one day past the range.
+        // A wall time in the schedule's zone can fall up to two days away
+        // in the display zone, so look two days either side of the range.
         if ('$slot'.compareTo(last) > 0 &&
             DateTime.utc(
                   slot.year,
                   slot.month,
                   slot.day,
                 ).difference(DateTime.utc(to.year, to.month, to.day)).inDays >
-                1) {
+                2) {
           break;
         }
         if (DateTime.utc(
@@ -103,7 +103,7 @@ abstract final class CalendarProjection {
               from.month,
               from.day,
             ).difference(DateTime.utc(slot.year, slot.month, slot.day)).inDays >
-            1) {
+            2) {
           continue; // Well before the range: no need to resolve its time.
         }
         final DateTime instant;

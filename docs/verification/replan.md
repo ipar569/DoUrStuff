@@ -20,7 +20,7 @@ screen and shown as upcoming lines; they are not tasks.
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 418 passed (402 before; 16 new) |
+| `flutter test --no-pub` | 421 passed (402 before; 19 new) |
 | `flutter test --no-pub tool/render_calendar.dart` | 4 renders written to `docs/screenshots/calendar-*.png` |
 
 New tests: `test/calendar_projection_test.dart` (10: range bounds, display
@@ -31,6 +31,14 @@ neighbouring-day placement, the slot limit) and
 and opening from the agenda, upcoming occurrences becoming tasks, month
 counts, selection and navigation, return to the list, 390 px at 200% text
 without overflow). The renders were inspected at 1100 and 390 px.
+
+Independent review found two accessibility defects, both fixed with tests:
+a screen reader could read a month day but not select it, and a full day in
+the wide grid overflowed at 125 to 130% text. Also fixed from it: Ctrl+F no
+longer opens the hidden list filters, later occurrences are found when the
+series zone and device zone are more than a day apart, and the line for a
+later occurrence reads "Repeats · not created yet" because it can fall on a
+past day. Left open: no caching of the projection.
 
 Not verified or not done: any emulator or installed device; a screen
 reader; locales other than US English (first day of week comes from the

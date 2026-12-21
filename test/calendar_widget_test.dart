@@ -4,6 +4,8 @@ import 'package:dourstuff/data/local/database.dart' show AppDatabase;
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -123,23 +125,17 @@ void main() {
     await openCalendar(t);
     // Today's task, then days 7, 14, 21 and 28 as upcoming lines.
     expect(find.text('Water plants'), findsNWidgets(5));
-    expect(
-      find.text('Upcoming occurrence · not created yet'),
-      findsNWidgets(4),
-    );
+    expect(find.text('Repeats · not created yet'), findsNWidgets(4));
     expect(find.bySemanticsLabel('Complete Water plants'), findsOneWidget);
 
     // Completing today's creates the next one as a real task.
     await t.tap(find.bySemanticsLabel('Complete Water plants'));
     await t.pumpAndSettle();
-    expect(
-      find.text('Upcoming occurrence · not created yet'),
-      findsNWidgets(3),
-    );
+    expect(find.text('Repeats · not created yet'), findsNWidgets(3));
     expect((await repo.readWorkspace()).tasks, hasLength(2));
 
     // An upcoming line opens the current occurrence.
-    await t.tap(find.text('Upcoming occurrence · not created yet').first);
+    await t.tap(find.text('Repeats · not created yet').first);
     await t.pumpAndSettle();
     expect(find.text('Save task'), findsWidgets);
     await dispose(t);
@@ -167,8 +163,18 @@ void main() {
     );
     String label(CivilDate d, String count) =>
         '${l10n.formatFullDate(DateTime(d.year, d.month, d.day))}, $count';
-    expect(find.bySemanticsLabel(label(here, '2 tasks')), findsOneWidget);
+    expect(find.bySemanticsLabel(label(here, '2 items')), findsOneWidget);
 
+    // A screen reader can select the day, not only read it.
+    final handle = t.ensureSemantics();
+    expect(
+      t
+          .getSemantics(find.bySemanticsLabel(label(here, '2 items')))
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    handle.dispose();
     await t.tap(find.byKey(ValueKey('day-$here')));
     await t.pumpAndSettle();
     await reveal(t, find.bySemanticsLabel('Complete Mid-month'));
@@ -182,7 +188,7 @@ void main() {
       find.text(l10n.formatMonthYear(DateTime(next.year, next.month))),
       findsOneWidget,
     );
-    expect(find.bySemanticsLabel(label(next, '1 task')), findsOneWidget);
+    expect(find.bySemanticsLabel(label(next, '1 item')), findsOneWidget);
     // The first of a month that is not the current one is selected.
     expect(find.text('Nothing due on this day.'), findsOneWidget);
 
@@ -192,6 +198,50 @@ void main() {
       find.text(l10n.formatMonthYear(DateTime(now.year, now.month))),
       findsOneWidget,
     );
+    expect(find.textContaining('Today · '), findsOneWidget);
+    await dispose(t);
+  });
+
+  testWidgets('a full day in the wide month grid fits at 130 percent text', (
+    t,
+  ) async {
+    final now = DateTime.now();
+    final here = CivilDate(now.year, now.month, 15);
+    for (final title in ['One', 'Two', 'Three', 'Four']) {
+      await repo.saveTask(TaskDraft(title: title, due: Due.date(here)));
+    }
+    t.view.physicalSize = const Size(1400, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(1400, 1600),
+            textScaler: TextScaler.linear(1.3),
+          ),
+          child: TaskHome(repository: repo),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await openCalendar(t);
+    await t.tap(find.text('Month'));
+    await t.pumpAndSettle();
+    expect(find.text('+2 more'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await dispose(t);
+  });
+
+  testWidgets('Ctrl+F does not open the hidden list filters', (t) async {
+    await pump(t, wide);
+    await openCalendar(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.control);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.control);
+    await t.pumpAndSettle();
     expect(find.textContaining('Today · '), findsOneWidget);
     await dispose(t);
   });
