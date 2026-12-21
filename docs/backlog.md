@@ -527,6 +527,9 @@ PR 38):
   token, so the attempt can be repeated; a refused one still destroys it.
 - Add tests for a newer-schema file and for a matching profile with an empty
   `account_state` on the account path.
+- Bound the Auth request, so `AccountProfiles.close` cannot wait on a
+  stalled renewal; close the profile's transport with it; test sign-out
+  and a new sign-in during a renewal (21 December review of PR 52).
 
 ## Phase 4: recurrence, calendar and reminders
 

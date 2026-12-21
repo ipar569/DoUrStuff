@@ -83,6 +83,12 @@ schema, migration or wire change. The app is still guest-only: nothing in
   during a renewal is reported as a refused session, not an outage.
 - The transport built for a profile is not closed with it; the sync
   configuration has no hook for that yet.
+- `AccountProfiles.close` waits for a renewal in flight with no time
+  limit of its own, and the Auth client sets none: a stalled connection
+  holds the close until the operating system gives up. A refresh started
+  in the instant after that wait is not waited for.
+- An HTTP 429 with an empty body is still taken as a refusal. After a
+  profile closes, a watched task stream gets an error, not an end.
 - Not tested: sign-out or a new sign-in while a renewal is held, and two
   profile managers on one journal renewing at once.
 - A token outliving its lifetime on the real clock (one hour) was not
@@ -104,7 +110,8 @@ run in three printed an unhandled "database has already been closed"
 error from the database isolate: a task read begun while the profile was
 being closed. The task repository now refuses calls once closing starts
 and closing waits for those in flight; five repeats of the three affected
-test files and the full suite printed none.
+test files and the full suite printed none. The review of those changes
+found no defect; its remaining points are in the list above.
 
 ### Next checks
 
