@@ -33,6 +33,47 @@ final class AccountProjection {
   final Map<String, Object?> values;
   final Map<String, String> pendingSources;
   final bool visible;
+
+  /// The base for a new local edit of [group]: exactly what this projection
+  /// shows. A value that an operation of this device supplied names that
+  /// operation, or its receipt once the server accepted it; otherwise the
+  /// downloaded revision; otherwise the field is absent. Nothing is inferred.
+  FieldBase baseOf(String group) {
+    final source = pendingSources[group];
+    if (source != null) {
+      // A default-view preference can take its value from the deletion of
+      // the view, an operation on another entity. That has no base here.
+      final proposal = proposals
+          .where((p) => p.operation.operationId == source)
+          .firstOrNull;
+      if (proposal == null) {
+        throw StateError('No base: the value comes from another entity.');
+      }
+      final receipt = proposal.acceptedFields[group];
+      return receipt != null
+          ? ObservedBase(receipt.revision, receipt.value)
+          : PredecessorBase(source, proposal.operation.sequence, values[group]);
+    }
+    final field = accepted?.fields[group];
+    return field == null
+        ? const AbsentBase()
+        : ObservedBase(field.revision, field.value);
+  }
+}
+
+/// One task as the account read model sees it. The times are this device's
+/// own command provenance: when it created the task, if it did, and when it
+/// last changed it. Both are absent for a task it has only downloaded.
+final class AccountTaskView {
+  const AccountTaskView(
+    this.id,
+    this.projection,
+    this.createdHere,
+    this.lastLocalCommand,
+  );
+  final String id;
+  final AccountProjection projection;
+  final DateTime? createdHere, lastLocalCommand;
 }
 
 final class AccountProposal {
@@ -185,6 +226,77 @@ final class AccountStore {
     }
     return state;
   }
+
+  /// Accepted state or local operations changed. Delivered after commit.
+  void _touched() =>
+      db.markTablesUpdated({db.accountOperations, db.accountRecords});
+
+  /// Fires after every committed change to what [tasks] reads.
+  Stream<void> watchChanges() => db
+      .tableUpdates(
+        TableUpdateQuery.onAllTables([db.accountOperations, db.accountRecords]),
+      )
+      .map((_) {});
+
+  /// Every task this profile knows, downloaded or created here, including
+  /// ones that are deleted or not yet visible; or just the task [only].
+  /// One read transaction.
+  Future<List<AccountTaskView>> tasks({String? only}) =>
+      db.transaction(() async {
+        await _guard();
+        final wanted = only == null
+            ? null
+            : SyncEntity(SyncEntityKind.task, [only]).identity;
+        final rows = await db
+            .customSelect(
+              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+              "AND json_extract(record_json,'\$.entity.kind')='task' "
+              'UNION SELECT entity_key FROM account_operations '
+              "WHERE json_extract(envelope_json,'\$.entity.kind')='task'",
+            )
+            .get();
+        final times = {
+          for (final row
+              in await db
+                  .customSelect(
+                    'SELECT h.entity_key, MAX(h.occurred_at) AS last, '
+                    "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command')='task.create' "
+                    'THEN h.occurred_at END) AS created '
+                    'FROM account_command_history h JOIN account_operations o '
+                    'ON o.operation_id=h.operation_id GROUP BY h.entity_key',
+                  )
+                  .get())
+            row.read<String>('entity_key'): (
+              row.readNullable<int>('created'),
+              row.read<int>('last'),
+            ),
+        };
+        final cache = <(String, int?, bool), AccountProjection>{};
+        final result = <AccountTaskView>[];
+        for (final row in rows) {
+          if (wanted != null && row.read<String>('entity_key') != wanted) {
+            continue;
+          }
+          final key = jsonDecode(row.read<String>('entity_key')) as Map;
+          final entity = SyncEntity(
+            SyncEntityKind.task,
+            (key['key'] as List).cast<String>(),
+          );
+          final local = times[entity.identity];
+          DateTime? time(int? ms) => ms == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+          result.add(
+            AccountTaskView(
+              entity.key.single,
+              await _projection(entity, cache: cache),
+              time(local?.$1),
+              time(local?.$2),
+            ),
+          );
+        }
+        return List.unmodifiable(result);
+      });
 
   Future<AccountCursor?> checkpoint() => db.transaction(() async {
     final state = await _guard();
@@ -506,6 +618,7 @@ final class AccountStore {
   /// projection/history/dirty transaction; this method nests in that transaction.
   Future<void> retainOperation(String envelope) => db.transaction(() async {
     final state = await _guard();
+    _touched();
     if (utf8.encode(envelope).length > maxAccountOperationBytes) {
       throw const FormatException('Operation exceeds local envelope bound.');
     }
@@ -561,6 +674,7 @@ final class AccountStore {
   Future<void> retainApplyResult(ApplyRequest request, ApplyResult result) =>
       db.transaction(() async {
         final state = await _guard();
+        _touched();
         validateApplyReply(request, result);
         if (state.readNullable<String>('server_epoch') !=
             request.cursor.serverEpoch) {
@@ -687,6 +801,7 @@ final class AccountStore {
     RecoveryPullResult result,
   ) => db.transaction(() async {
     final state = await _guard();
+    _touched();
     validateRecoveryPullReply(request, result);
     if (state.readNullable<String>('server_epoch') !=
             request.after.serverEpoch ||
@@ -981,6 +1096,7 @@ final class AccountStore {
 
   Future<void> installSnapshot(DateTime nowUtc) => db.transaction(() async {
     final state = await _guard();
+    _touched();
     final stage = await db
         .customSelect('SELECT * FROM account_snapshot')
         .getSingle();
@@ -1877,7 +1993,12 @@ final class AccountStore {
   static void _checkHistoryOriginal(Map history, AccountOperation operation) {
     if (operation.entity.kind != SyncEntityKind.task ||
         operation.entity.key.single != history['task_id'] ||
-        !['task.create', 'task.status'].contains(operation.command) ||
+        // As the codec and the server: an edit may carry the status group.
+        ![
+          'task.create',
+          'task.status',
+          'task.edit',
+        ].contains(operation.command) ||
         !operation.patches.containsKey('status_group') ||
         _json(operation.patches['status_group']!.value) !=
             _json((history['status'] as Map)['value'])) {

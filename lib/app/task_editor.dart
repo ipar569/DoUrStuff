@@ -883,6 +883,8 @@ class _NameDialogState extends State<_NameDialog> {
       if (mounted) Navigator.pop(context, controller.text);
     } on ArgumentError catch (e) {
       if (mounted) setState(() => error = e.message.toString());
+    } on UnsupportedError catch (e) {
+      if (mounted) setState(() => error = e.message ?? 'Not available.');
     } catch (_) {
       if (mounted) {
         setState(

@@ -6,9 +6,156 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 sync worker, 21 December 2026
+## Current handoff — Phase 3.3 account read model, 21 December 2026
 
-Branch `claude/sync-worker` from `origin/main` at `13a2101`, PR 49. Second
+Branch `claude/account-read-model` from `origin/main` at `4b3bcf5`, PR 50.
+Third
+sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
+backend migration or dependency change. A normal build still opens as a
+guest and is unchanged.
+
+`AccountTaskRepository` puts an account profile behind the task screen
+through the existing `TaskRepository` interface, and a debug build given
+four `--dart-define` values opens one against the local test backend with a
+sync worker. What it reads, how it chooses bases and what the preview
+refuses are in the
+[architecture notes](../architecture/phase-3-sync.md#account-read-model-and-development-preview).
+`AccountStore` gained `tasks`, `watchChanges` and
+`AccountProjection.baseOf`, and now marks its tables changed in each write
+transaction.
+
+One fault in existing code was found and fixed: `AccountStore` refused a
+download whose status history came from this device's own `task.edit`
+(it allowed only `task.create` and `task.status`), although the protocol,
+the codec and the server allow an edit to carry the status group. A device
+that saved status together with another field then stopped in `blocked`.
+The backend check found it; the in-memory test server now sends status
+history, and the assertions added for it fail without the fix.
+
+A local account profile cannot accept a task before its first server
+snapshot, so a flag that only swapped the repository would have shown an
+empty, read-only screen. The preview therefore also starts the worker; it
+takes a fixed access token for a synthetic account in place of sign-in.
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze --no-pub` passed. `flutter test --no-pub --timeout 120s`
+  passed 476 (467 before; 9 new in `test/account_task_repository_test.dart`).
+- The new tests use real SQLite files and the in-memory server from the
+  worker tests, which accepts every operation and does not check bases. It
+  now sends a status history event with each status change, as the server
+  does.
+  They cover: an empty profile refusing a task before its snapshot; create,
+  edit of five fields and completion shown by the stream as each commits,
+  with the bases written (pending predecessor, absent, downloaded revision)
+  and every field projecting as applied; an edit based on a receipt while
+  the download is failing; a second device's stream showing a task after
+  its worker's pass with no read request, then its rename and completion
+  reaching the first; an edit of a field that changed since the editor
+  opened refused, an untouched field not blocking, an unchanged save
+  writing nothing, and status with another field saved as one edit and
+  downloaded again; tags, milestones, repeat, delete, tag and snooze calls
+  refused with nothing written; a downloaded task edited here keeping no
+  creation time; the preview accepting only a loopback `http` backend
+  (`127.0.0.1`, `localhost`, `::1`) and a token naming an account, without
+  echoing the token; a save starting an upload without rewriting the
+  notice, the notice saying paused after `suspend`, and following the
+  worker into a refused session. One widget test runs the real task screen over an account
+  profile (in-memory SQLite): a task from another device appears after
+  this device's pass, a task is captured and one completed from the screen,
+  the other device receives both, and the notice text updates.
+- `python tool/local_backend.py` reported nine pinned services, eight
+  healthy healthchecks and loopback-only ports (Docker Desktop was already
+  running).
+- `python tool/test_backend_read_model.py --supabase <CLI> --dart <dart>`
+  passed. It creates one synthetic Auth user and runs
+  `tool/check_backend_read_model.dart`: two real SQLite stores, each read
+  and written only through `AccountTaskRepository`, each with a worker over
+  `SupabaseSyncTransport`, against local PostgreSQL. Client A creates a
+  task with description, estimate and due date, renames and re-prioritises
+  it and completes it before any upload; the server applied every field of
+  the three chained commands. A renames again, uploads with the download
+  failing, renames once more on the receipt, and the server applied that
+  too. Client B's stream shows every field after its first sync without a
+  read call. B reopens the task and changes its notes in one edit; A's
+  stream shows both after A's pass (5 commands from A, 1 from B, every
+  field applied). Rerun after the review changes, together with
+  `tool/test_backend_worker.py`; both passed.
+- The independent review found no blocking defect. Changed after it: the
+  notice no longer says synced for a suspended worker or rewrites itself
+  on every background pass, and says that a change the server did not
+  accept is not shown; refused actions show that they are not available
+  instead of asking to try again; an unusable preview configuration is
+  printed to the debug console (without the token); the worker is resumed
+  and suspended on show and hide, not on focus; `baseOf` names its error
+  when a value comes from another entity; an untouched title with outer
+  spaces is no longer proposed; creation time is taken only from a
+  creation on this device; one task is re-read after a save, not all.
+  A second review of those changes found a leftover diagnostic step in
+  the backend check that asserted a second pass instead of the first; it
+  was removed and the check rerun, and passed.
+- `flutter build apk --debug` built `app-debug.apk`. It was not installed or run.
+
+### Not verified or not done
+
+- The preview has not been run in the app on Windows or Android. The entry
+  point's flag handling, the lifecycle calls (`resume` when shown,
+  `suspend` when hidden) and the 10-second poll are compiled and analyzed
+  only. No launcher creates the synthetic account and starts the app; the
+  values must be supplied by hand, and how to pass the token without
+  putting it on a command line is undecided.
+- A local Windows build is still not possible on this PC (Visual Studio
+  ATL component missing); Windows compilation rests on CI.
+- Sign-in does not open an account profile. The access token is fixed for
+  the run and is not refreshed; project configuration and the server epoch
+  come from the command line.
+- Tags, milestones, saved views, deletion, restore, repeating tasks,
+  reminders and snooze are refused in the preview. The task screen still
+  offers them and shows its ordinary failure message.
+- A downloaded task shows the Unix epoch as its creation time, and
+  "Created" and "Updated" in the editor are this device's command times
+  only.
+- Conflicts, held operations and recovery states are not shown; the notice
+  gives one sentence per worker state. An edit the server answers with a
+  conflict disappears from the list with no other sign. No test covers a
+  conflict or equivalent outcome through the read model.
+- The test server sends status history only with downloads, always with
+  the original operation. A snapshot that carries such history, and
+  history whose operation the server no longer retains, are not exercised
+  through the read model.
+- The store's status-history fix is covered through the worker and the
+  backend check, not by a test of `applyPull` on its own.
+- A task whose values this build cannot read is left out of the list
+  without a count. The guest wording ("Saved on this device", the sync
+  dialog in the app bar) still shows in the preview. Two spellings of the
+  same backend address open different preview files.
+- The notice is not a live region, so a change of sync state is not
+  announced to a screen reader. A failure while opening the preview
+  profile shows the storage-failure screen with no message; only an
+  unusable configuration is printed.
+- `baseOf` for a default-view preference whose value comes from a view
+  deletion throws; nothing calls it for preferences yet.
+- Reading projects every task on each change. It was not measured on a
+  large profile.
+- The account in the preview is taken from the token without verifying it
+  locally.
+- Everything listed as open for the worker below still applies.
+
+### Next checks
+
+Run the preview in the app against the local backend on one platform (a
+second client can be `tool/check_backend_read_model.dart` or a second
+window) and record it. Then the remaining 3.3 items: an access token from
+sign-in, backend configuration and the server epoch without command-line
+values, and the open [activation items](../backlog.md) for the profile
+manager. Milestone 3.2's Android exchange and Keystore probe remain open
+as described below.
+
+## Handoff — Phase 3.3 sync worker, 21 December 2026
+
+Branch `claude/sync-worker` from `origin/main` at `13a2101`, PR 49 (merged
+as `4b3bcf5`). Second
 sub-item of milestone 3.3 (re-plan track S2). No schema, wire protocol,
 backend migration or dependency change. The app does not use the worker: it
 still opens as a guest.

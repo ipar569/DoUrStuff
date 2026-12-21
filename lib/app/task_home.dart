@@ -3,6 +3,7 @@ import 'reminder_dialogs.dart';
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,8 +25,12 @@ class TaskHome extends StatefulWidget {
     this.backupReader,
     this.reminders,
     this.deviceZone = 'UTC',
+    this.notice,
   });
   final TaskRepository repository;
+
+  /// Shown above the task list while a development preview is open.
+  final ValueListenable<String>? notice;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
 
@@ -143,6 +148,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     try {
       await action();
       message(success);
+    } on UnsupportedError catch (e) {
+      message(e.message ?? 'Not available.');
     } catch (_) {
       message('Change could not be saved. Please try again.');
     }
@@ -316,6 +323,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           success: 'Tasks restored.',
         ),
       );
+    } on UnsupportedError catch (e) {
+      message(e.message ?? 'Not available.');
     } catch (_) {
       message('Delete could not be saved. Nothing was deleted.');
     }
@@ -661,6 +670,17 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                                   style: TextStyle(color: tokens.muted),
                                 ),
                                 const SizedBox(height: 24),
+                                if (widget.notice != null) ...[
+                                  ValueListenableBuilder<String>(
+                                    valueListenable: widget.notice!,
+                                    builder: (context, text, _) => Text(
+                                      text,
+                                      key: const ValueKey('notice'),
+                                      style: TextStyle(color: tokens.muted),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                ],
                                 captureForm(),
                                 const SizedBox(height: 24),
                                 if (!calendar) ...[

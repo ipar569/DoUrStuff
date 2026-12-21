@@ -25,6 +25,9 @@ final class FakeServer implements AccountSyncTransport {
   final receipts = <String, OperationReceipt>{};
   final shadows = <String, ShadowRecord>{};
   final log = <RevisionGroup>[];
+
+  /// Status history by revision, sent with the revision as the server does.
+  final history = <int, StatusHistoryEvent>{};
   final calls = <String>[];
   final batches = <List<int>>[];
   final pagesRead = <int>[];
@@ -123,6 +126,22 @@ final class FakeServer implements AccountSyncTransport {
             },
           );
           shadows[operation.entity.identity] = record;
+          final status = operation.patches['status_group'];
+          if (status != null &&
+              canonicalSyncJson(before?.fields['status_group']?.value) !=
+                  canonicalSyncJson(status.value)) {
+            history[revision] = StatusHistoryEvent(
+              operationId: operation.operationId,
+              taskId: operation.entity.key.single,
+              revision: revision,
+              previousStatus: before?.fields['status_group'],
+              status: record.fields['status_group']!,
+              fields: record.fields,
+              provenance: operation.provenance,
+              recordedAtUtc: now,
+              operation: operation,
+            );
+          }
           log.add(
             RevisionGroup(revision: revision, records: [record], recovery: []),
           );
@@ -171,7 +190,10 @@ final class FakeServer implements AccountSyncTransport {
               through: (serverEpoch: serverEpoch, revision: through),
               committedHighWater: revision,
               hasMore: through < revision,
-              groups: [for (final g in groups) HistoryRevisionGroup(g, [])],
+              groups: [
+                for (final g in groups)
+                  HistoryRevisionGroup(g, [?history[g.revision]]),
+              ],
             ),
             [for (final _ in groups) const []],
           ),

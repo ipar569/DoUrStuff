@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 
+import 'app/account_preview.dart';
 import 'app/app.dart';
 import 'app/reminder_dialogs.dart' show localStamp;
 import 'data/local/reminder_reconciler.dart';
@@ -20,6 +21,33 @@ Future<void> main() async {
   AppDatabase? database;
   try {
     final directory = await getApplicationSupportDirectory();
+    final AccountPreviewConfig? config;
+    try {
+      config = AccountPreviewConfig.fromEnvironment();
+    } on Object catch (error) {
+      // Debug builds only; these messages never carry the token.
+      debugPrint('Account preview not started: $error');
+      rethrow;
+    }
+    if (config != null) {
+      // Development only: a debug build pointed at the local test backend.
+      final preview = await AccountPreview.open(directory, config);
+      AppLifecycleListener(
+        // Shown and hidden, not focus: regaining focus on a desktop must
+        // not cut a retry delay short.
+        onShow: preview.worker.resume,
+        onHide: preview.worker.suspend,
+      );
+      runApp(
+        DoUrStuffApp(
+          repository: preview.repository,
+          deviceZone: await _deviceZone(),
+          notice: preview.notice,
+        ),
+      );
+      preview.worker.resume();
+      return;
+    }
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),
     );

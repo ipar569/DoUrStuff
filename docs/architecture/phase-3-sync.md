@@ -203,16 +203,18 @@ function and is answered locally as `unsupportedProtocol`.
 The Android emulator reaches the local stack through `adb reverse`, not its
 `10.0.2.2` host alias: plain `http` stays limited to loopback.
 
-The adapter is not connected to the app. Still to come in milestone 3.3: a
+Only the [development preview](#account-read-model-and-development-preview)
+constructs the adapter in the app. Still to come in milestone 3.3: a
 short-lived access token from sign-in (the stored session keeps only the
-refresh token), the project URL and client key as build configuration, how
-a new installation learns the server epoch, and the account read model.
+refresh token), the project URL and client key as build configuration, and
+how a new installation learns the server epoch.
 
 ## Sync worker
 
 `AccountSyncWorker` (`lib/data/sync`) keeps one open `AccountStore` in step
-with the server through the `AccountSyncTransport` port. It is not connected
-to the app: nothing constructs it outside tests and the local harness.
+with the server through the `AccountSyncTransport` port. In the app only the
+[development preview](#account-read-model-and-development-preview)
+constructs it; sign-in does not start one yet.
 
 One pass does, in order:
 
@@ -288,6 +290,64 @@ Still unchecked from the transport work:
   accepted" as database errors. They are expected to arrive as HTTP 5xx and
   so as `unavailable`, which would retry without end. The statuses PostgREST
   gives them have not been checked against the local stack.
+
+## Account read model and development preview
+
+`AccountTaskRepository` (`lib/data/local`) implements the same
+`TaskRepository` interface the task screen already uses, over one
+`AccountStore`. The screen needs no account-specific code.
+
+- **Reads.** `AccountStore.tasks` projects every task the profile knows in
+  one read transaction: accepted state with this device's own operations
+  laid over it. Only visible tasks are shown. The store marks its tables
+  changed inside each write transaction (a local command, an upload
+  result, a download, a snapshot install), and the workspace stream reads
+  again after the commit. A download therefore reaches the screen without a
+  refresh action.
+- **Writes.** Each save is one local account command. Only the fields the
+  user changed are proposed. The base of each is what the projection showed
+  (`AccountProjection.baseOf`): the pending operation of this device that
+  supplied the value, that operation's receipt once the server accepted
+  it, otherwise the downloaded revision, otherwise absent. If a changed
+  field no longer shows what the editor opened with, the save is refused
+  and the draft kept, as in the guest editor.
+- **Scope.** Title, description, priority, estimate, due and status. Tags,
+  milestones, saved views, deletion, repeating tasks, reminders and snooze
+  are refused with an error; nothing is dropped silently. A task this
+  device has only downloaded has no creation time, because the protocol
+  does not replicate one; it is shown as the Unix epoch.
+- **No task before the first snapshot.** The store refuses a command until
+  a snapshot is installed, so a profile that has never reached the server
+  shows an empty list and cannot capture.
+
+The development preview (`lib/app/account_preview.dart`) is the only way
+the app opens an account profile today. A debug build started with all
+four of `--dart-define=DOURSTUFF_SYNC_URL`, `DOURSTUFF_SYNC_KEY`,
+`DOURSTUFF_SYNC_TOKEN` and `DOURSTUFF_SYNC_EPOCH` opens that account's
+profile in place of the guest profile, with a worker over the transport
+adapter. Release and profile builds ignore the values.
+
+- The backend must be plain `http` on the loopback interface, so only the
+  local test stack qualifies and a real account's token is of no use.
+- The account is read from the token's `sub` claim without verifying the
+  token. The server verifies it on every call and serves only that
+  account. The token is fixed for the run; when it expires the worker
+  stops in `signInRequired` and the notice says to restart.
+- The file lives under `development-preview/` in the app support
+  directory, apart from the `profiles/` roots that sign-in uses.
+- A save calls the worker's `kick`. The app being shown calls `resume`,
+  being hidden calls `suspend`; regaining focus alone does neither, so it
+  cannot cut a retry delay short. The preview polls every 10 seconds.
+- A notice above the task list states that this is a preview, what is not
+  available, and the worker's state in words. It says "last sync
+  completed" only after a completed pass, "paused" while suspended, and
+  does not change for background passes that follow a completed one. It
+  never shows content, error text or the token.
+- Backup, restore and reminders are not offered in the preview.
+
+Not done: sign-in does not open this path, the guest profile and the
+account profile cannot be switched at run time, and recovery states only
+show a sentence.
 
 ## Boundaries that the diagrams preserve
 
