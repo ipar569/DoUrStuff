@@ -1,11 +1,46 @@
-# Account SQLite storage — updated 21 November 2026
+# Account SQLite storage — updated 20 December 2026
 
 SQLite v2 adds separate account tables alongside every unchanged guest v1 table.
 SQLite v3 adds local account command history and reminder-dirty intent. The
 bounded command API supports task create/edit/status/delete/restore and milestone
 create/edit/delete, milestone ordering, tags, task/tag memberships, saved
-views and the shared default view. App activation, auth, transport, adoption and worker remain
-disabled/unimplemented. The filename is retained to preserve existing links.
+views and the shared default view. Sign-in and profile management remain
+isolated from the guest app. Transport, adoption and workers are pending.
+The filename is retained to preserve existing links.
+
+## Authenticated profile lifecycle
+
+[AccountProfiles](../../lib/data/local/account_profiles.dart) owns the
+installation's sign-in coordinator and at most one open account handle.
+Callers carry the owner and generation from sign-in. After a restart the
+retained journal can supply a refresh input, but the new coordinator must
+successfully exchange or refresh before it can open a file. The in-memory
+proof must still agree with the journal's owner, generation, backend and
+redirect. A callback URI cannot select a task database.
+
+Each managed account uses `profiles/<profile ID>/tasks.sqlite`. Its profile
+ID is `account-<SHA-256 of the UTF-8 backend URI>-<owner UUID>`. The digest
+is a path-safe namespace. It provides no encryption. The same ID must match
+the file's existing metadata on the native SQLite connection before backup
+or migration, and again inside the store transaction. Any existing owner in
+`account_state` must match too. An existing file with missing identity
+requires recovery. Unscoped test stores and the guest file
+stay separate. There is no automatic adoption or schema change.
+
+File operations run in order. A switch detaches the previous handle before
+waiting for pending work, conditionally advances its store generation and
+closes its database. An old connection cannot invalidate a newer generation.
+The handle rechecks authorization within the local transaction and before
+delivering a result. If a switch overlaps SQLite commit, the edit may already
+be durable in the old file. Retry there with the original command UUID.
+There is no distributed transaction between the journal and task files.
+
+A refresh claim destroys the old token. While refresh is running, or if the
+provider throws, the existing handle may continue local reads and edits.
+The tokenless `refreshing` slot cannot open a profile, accept snapshot work
+or refresh again. Sign-out clears it. Owner or backend mismatch and failed
+credential protection revoke access. No browser or network work occurs
+inside a task transaction. Installed-native and two-device checks remain open.
 
 ## Local command transactions (v3)
 
@@ -176,7 +211,7 @@ recreating the database. The retained v1 snapshot/helper remain unchanged. Every
 legacy row survives, including opaque envelope bytes, IDs, sequences, metadata,
 tombstones, history, reminder intent, reserved sync tables and import mappings.
 
-An account store requires profile ID `account-<owner UUID>`. Each open increments
+Unscoped storage fixtures use profile ID `account-<owner UUID>`. Each open increments
 a persisted generation; every read/write checks profile/owner/generation inside
 its transaction. This rejects delayed callbacks from earlier instances, but is
 not authentication or restored-backup detection. Fresh account binding refuses

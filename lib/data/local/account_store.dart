@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -60,23 +61,34 @@ final class AccountProposal {
 /// Local-only foundation. No transport, auth or guest command path calls this.
 /// Every operation checks a persisted profile generation inside its transaction.
 final class AccountStore {
-  AccountStore._(this.db, this.ownerId, this.generation);
+  AccountStore._(this.db, this.ownerId, this.generation, this._profileId);
   final AppDatabase db;
   final String ownerId;
   final int generation;
+  final String _profileId;
   static const maxSnapshotBytes = 64 * 1024 * 1024;
+
+  /// Unscoped IDs are retained only for existing storage fixtures. Never
+  /// adopt their data into a backend by matching just the owner UUID.
+  static String profileId(String ownerId, {Uri? backend}) {
+    SyncEntity(SyncEntityKind.task, [ownerId]); // Strict UUID validation.
+    if (backend == null) return 'account-$ownerId';
+    final scope = sha256.convert(utf8.encode(backend.toString()));
+    return 'account-$scope-$ownerId';
+  }
 
   /// A new lease invalidates callbacks from previous instances, including after
   /// reopen. This is not account authentication or restored-backup detection.
   static Future<AccountStore> open(
     AppDatabase db,
-    String ownerId,
-  ) => db.transaction(() async {
-    SyncEntity(SyncEntityKind.task, [ownerId]); // Strict UUID validation.
+    String ownerId, {
+    Uri? backend,
+  }) => db.transaction(() async {
+    final expected = profileId(ownerId, backend: backend);
     final profile = await db
         .customSelect('SELECT * FROM profile_metadata')
         .getSingle();
-    if (profile.read<String>('profile_id') != 'account-$ownerId') {
+    if (profile.read<String>('profile_id') != expected) {
       throw StateError('Account profile mismatch.');
     }
     final states = await db.customSelect('SELECT * FROM account_state').get();
@@ -109,7 +121,7 @@ final class AccountStore {
         'INSERT INTO account_state(singleton,owner_id,generation) VALUES(1,?,1)',
         [ownerId],
       );
-      return AccountStore._(db, ownerId, 1);
+      return AccountStore._(db, ownerId, 1, expected);
     }
     if (states.single.read<String>('owner_id') != ownerId) {
       throw StateError('Account owner mismatch.');
@@ -119,8 +131,16 @@ final class AccountStore {
       'UPDATE account_state SET generation=? WHERE singleton=1',
       [next],
     );
-    return AccountStore._(db, ownerId, next);
+    return AccountStore._(db, ownerId, next, expected);
   });
+
+  /// Never revoke a newer instance that opened this file during teardown.
+  Future<void> invalidate() => db.customStatement(
+    'UPDATE account_state SET generation=generation+1 '
+    'WHERE singleton=1 AND owner_id=? AND generation=? '
+    'AND EXISTS (SELECT 1 FROM profile_metadata WHERE profile_id=?)',
+    [ownerId, generation, _profileId],
+  );
 
   Future<QueryRow> _guard() async {
     final profile = await db
@@ -129,7 +149,7 @@ final class AccountStore {
     final state = await db
         .customSelect('SELECT * FROM account_state')
         .getSingle();
-    if (profile.read<String>('profile_id') != 'account-$ownerId' ||
+    if (profile.read<String>('profile_id') != _profileId ||
         state.read<String>('owner_id') != ownerId ||
         state.read<int>('generation') != generation) {
       throw StateError('Stale account callback.');

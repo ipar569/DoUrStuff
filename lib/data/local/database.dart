@@ -30,13 +30,48 @@ void prepareSqlite(sqlite.Database database, String? backupPath) {
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
-  factory AppDatabase.file(File file) {
+  factory AppDatabase.file(
+    File file, {
+    ({String profileId, String ownerId})? account,
+  }) {
+    final existing = account != null && file.existsSync();
     final backup =
         '${file.path}.backup-${DateTime.now().microsecondsSinceEpoch}';
     return AppDatabase(
       NativeDatabase.createInBackground(
         file,
-        setup: (database) => prepareSqlite(database, backup),
+        setup: (database) {
+          // Check on the connection that would back up and migrate the file.
+          // Only an entirely new database may lack immutable metadata.
+          if (account != null) {
+            final version = database.userVersion;
+            if (version == 0) {
+              if (existing ||
+                  database
+                      .select('SELECT 1 FROM sqlite_master LIMIT 1')
+                      .isNotEmpty) {
+                throw StateError('Unidentified profile database.');
+              }
+            } else {
+              final rows = database.select(
+                'SELECT profile_id FROM profile_metadata',
+              );
+              if (rows.length != 1 ||
+                  rows.single['profile_id'] != account.profileId) {
+                throw StateError('Database belongs to a different profile.');
+              }
+              if (version >= 2 && version <= localSchemaVersion) {
+                final owners = database.select(
+                  'SELECT owner_id FROM account_state',
+                );
+                if (owners.any((row) => row['owner_id'] != account.ownerId)) {
+                  throw StateError('Account profile owner mismatch.');
+                }
+              }
+            }
+          }
+          prepareSqlite(database, backup);
+        },
       ),
     );
   }

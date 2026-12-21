@@ -6,7 +6,94 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.2 browser checks, 20 December 2026
+## Current handoff — Phase 3.2 profile isolation, 20 December 2026
+
+Based on [PR 37](https://github.com/ipar569/DoUrStuff/pull/37) merge
+`c203092449df4ccff63eefb0aa435d11dba051f6`. The new
+[profile lifecycle](../architecture/account-local-storage-v2.md#authenticated-profile-lifecycle)
+is exercised through host tests with real SQLite files and synthetic
+identity and credential adapters. The development receiver and shipping
+guest entry point do not activate account profiles. SQLite stays at v3.
+No wire protocol, backend migration or production changes.
+
+Eleven new tests in `test/sign_in_coordinator_test.dart` cover cold refresh,
+pending edits across X/Y switches, unchanged guest bytes, tokenless offline
+work, cross-connection revocation, late disposal, missing or copied identity,
+cancelled callbacks and sign-out racing a queued open. The deliberate
+two-instance test emits Drift's debug warning about multiple instances.
+Each file connection uses its own native executor.
+
+Independent review found that a foreign legacy file could be backed up and
+migrated before store binding rejected it. The native connection now checks
+identity first. Tests compare bytes, directory contents, version and retained
+rows for a guest v1 file, a v2 file with the wrong owner and an empty file.
+The first run expected direct StateErrors. Drift wraps setup failures in
+DriftRemoteException. After correcting the matcher all 26 coordinator tests
+passed, including the new pre-migration cases.
+
+### Local checks
+
+- Flutter 3.47.6, Dart 3.13.5. `flutter pub get --enforce-lockfile`,
+  `dart run build_runner build`,
+  `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+  and `flutter analyze` passed. Lockfile and generated sources unchanged.
+- `flutter test --no-pub --concurrency=1 --reporter expanded test/sign_in_coordinator_test.dart test/account_store_test.dart test/account_commands_test.dart test/schema_test.dart test/domain_test.dart test/local_database_test.dart`
+  passed 92 tests. `flutter test --no-pub --reporter expanded` passed 266.
+- `flutter build apk --debug --no-pub` and
+  `flutter build windows --release --no-pub` passed with the existing
+  isolated JDK 21 settings. Android warned that the installed tools read
+  SDK XML through v3 and encountered v4. Neither build tests the new manager.
+- `python tool/local_backend.py --start` verified all nine pinned local
+  services and loopback bindings. For each of `foundation`, `apply` and
+  `snapshots` in order, ran
+  `python tool/test_backend_<suite>.py --supabase .tools/supabase/supabase.exe --wire-output .tools/profile38-<suite>.json`
+  and `dart run tool/check_backend_wire.dart .tools/profile38-<suite>.json`.
+  Passed 8, 11 and 14 integration groups and 10, 32 and 84 decoded replies.
+- `python tool/test_backend_local_commands.py --supabase .tools/supabase/supabase.exe --dart .tools/flutter/bin/dart.bat --scenario chain --output .tools/profile38-chain.json`
+  passed seven SQLite commands, real PostgreSQL receipts, duplicate
+  acknowledgement and four pull pages. These harnesses exercise the storage
+  and server contracts separately from the new profile manager.
+
+- 21 December, after merging `main` (through PR 46) into this branch: the
+  format check and `flutter analyze --no-pub` passed, the six-file account
+  run above passed 92 tests and `flutter test --no-pub` passed 402. The
+  Windows build was not repeated on this PC: since PR 46 it needs the Visual
+  Studio C++ ATL component, which is not installed. The hosted `windows` job
+  builds it and runs the probe modes below.
+
+- 21 December independent review of `86d5b34`: nothing blocking. It ran the
+  26 coordinator tests. Its follow-ups, all required before activation, are
+  listed in the [backlog](../backlog.md). The setup-failure matcher in the
+  tests now requires one of the three exact identity messages.
+
+### Synthetic native profile probe
+
+The alternate target `tool/credential_record_probe.dart` adds two modes.
+Run `profile-seed` and `profile-reopen` in separate processes in the same
+fresh fixture using the [native probe procedure](#native-recovery-evidence).
+The first cancels a login, rejects its stale callback, completes a new
+synthetic login, installs an empty snapshot and commits an offline task.
+The second rejects a cold open with retained metadata, refreshes through
+the native vault, checks the pending operation digest, signs out and
+rejects the old handle. Only synthetic inputs are used. No browser or
+backend is involved in these two modes.
+
+### Next checks
+
+No physical Android device was available through ADB. The
+[last emulator attempt](https://github.com/ipar569/DoUrStuff/pull/37#issuecomment-7882491521)
+verified expiry and an ignored denial. Windows warm exchange passed earlier.
+Use a secure physical Android test device with a working synthetic GitHub
+session for the [receiver checks](native-callback-routing.md#maintained-development-receiver).
+Verify one correlated exchange, ignored replay, sign-out and a cleared slot.
+Repeat the synthetic profile probe with Android Keystore in a disposable
+test installation separate from any real guest data. Keep the browser and
+synthetic results distinct. Exercise offline edits and X/Y isolation during
+native profile changes before connecting account data to the task UI.
+Keep guest activation unchanged. Packaged Windows, native account projection,
+workers, two-device acceptance and Phase 4 remain pending.
+
+## Handoff — Phase 3.2 browser checks, 20 December 2026
 
 [PR 36](https://github.com/ipar569/DoUrStuff/pull/36) merged at
 `b1daae88d88c566d04d8bc4b5b83cd0abbb02fcf` after independent review of

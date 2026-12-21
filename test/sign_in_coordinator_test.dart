@@ -4,16 +4,20 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/account_store.dart';
 import 'package:dourstuff/data/local/database.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/domain/ports.dart';
 import 'package:dourstuff/domain/sign_in.dart';
+import 'package:drift/isolate.dart' show DriftRemoteException;
+import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'account_commands_test.dart' show createFields;
 import 'account_store_test.dart' show id, now, manifest, page, task;
+import 'generated/schema.dart';
 
 final endpoint = Uri.parse('https://backend.invalid');
 final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
@@ -47,12 +51,16 @@ class _Vault implements CredentialProtection {
 }
 
 class _Provider implements SignInProvider {
+  _Provider([Uri? origin])
+    : backend = origin ?? endpoint,
+      issuer = origin ?? endpoint;
   @override
-  final Uri backend = endpoint;
+  final Uri backend;
   int calls = 0;
   String owner = x;
   String? returnedOwner;
-  Uri issuer = endpoint;
+  Uri issuer;
+  bool offline = false;
   Completer<void>? started;
   Completer<void>? release;
 
@@ -83,6 +91,7 @@ class _Provider implements SignInProvider {
   @override
   Future<VerifiedSession> refresh(String refreshToken) {
     expect(refreshToken, 'synthetic-refresh-$owner');
+    if (offline) throw const SocketException('offline');
     return _reply();
   }
 }
@@ -120,6 +129,296 @@ void main() {
   tearDown(() async {
     auth.close();
     await directory.delete(recursive: true);
+  });
+
+  group('authenticated profiles', () {
+    late AccountProfiles profiles;
+    AccountProfiles start() =>
+        AccountProfiles(directory, provider, vault, redirect);
+    setUp(() {
+      profiles = start();
+    });
+    tearDown(() => profiles.close());
+
+    Future<SignedInOwner> authenticate(String owner) async {
+      provider.owner = owner;
+      final launch = (await profiles.begin(expectedOwner: owner))!;
+      expect(await profiles.callback(callback(launch)), SignInResult.committed);
+      return profiles.retainedSession!;
+    }
+
+    File file(String owner) {
+      final profile = AccountStore.profileId(owner, backend: provider.backend);
+      return File.fromUri(
+        directory.uri.resolve('profiles/$profile/tasks.sqlite'),
+      );
+    }
+
+    Future<void> bootstrap(AccountProfile profile) async {
+      final m = manifest(count: 0);
+      await profile.beginSnapshot(m, now);
+      await profile.stagePage(page(m, records: []), now);
+      await profile.installSnapshot(now);
+    }
+
+    Future<String> create(AccountProfile profile) async =>
+        (await profile.commitCommand(
+          operationId: id(10),
+          entity: task,
+          command: 'task.create',
+          patches: createFields(),
+          occurredAtUtc: now,
+        )).payloadIdentity;
+
+    test(
+      'retained metadata cannot open a file until this instance refreshes',
+      () async {
+        final lease = await authenticate(x);
+        await profiles.close();
+        profiles = start();
+        expect(profiles.retainedSession, lease);
+        await expectLater(profiles.open(lease), throwsStateError);
+        expect(file(x).existsSync(), isFalse);
+        expect(await profiles.refresh(lease), SignInResult.committed);
+        final first = await profiles.open(lease);
+        expect(await profiles.open(lease), same(first));
+        await bootstrap(first);
+        final original = await create(first);
+        await profiles.close();
+        await expectLater(first.projection(task), throwsStateError);
+        profiles = start();
+        await expectLater(profiles.open(lease), throwsStateError);
+        expect(await profiles.refresh(lease), SignInResult.committed);
+        final reopened = await profiles.open(lease);
+        expect(await create(reopened), original);
+        expect((await reopened.projection(task)).proposals, hasLength(1));
+      },
+    );
+
+    test(
+      'switch, stale queued work, guest isolation and retained X edits',
+      () async {
+        final guest = File.fromUri(
+          directory.uri.resolve('profiles/guest/tasks.sqlite'),
+        );
+        await guest.create(recursive: true);
+        final db = AppDatabase.file(guest);
+        await db.initializeProfile('guest');
+        await db.close();
+        final before = await guest.readAsBytes();
+        final lease = await authenticate(x);
+        final first = await profiles.open(lease);
+        await bootstrap(first);
+        final original = await create(first);
+        final delayed = first.projection(task);
+        final switching = authenticate(y);
+        await expectLater(delayed, throwsStateError);
+        final other = await switching;
+        final second = await profiles.open(other);
+        expect(await second.checkpoint(), isNull);
+        expect((await second.projection(task)).proposals, isEmpty);
+        await expectLater(create(first), throwsStateError);
+        await expectLater(profiles.open(lease), throwsStateError);
+        expect(await profiles.signOut(lease.generation), isFalse);
+        expect(await profiles.signOut(other.generation), isTrue);
+        await expectLater(second.checkpoint(), throwsStateError);
+        final returned = await profiles.open(await authenticate(x));
+        final pending = (await returned.projection(task)).proposals.single;
+        expect(pending.operation.payloadIdentity, original);
+        expect(pending.transportState, 'pending');
+        expect(await guest.readAsBytes(), before);
+      },
+    );
+
+    test(
+      'failed refresh permits only existing offline work until sign-out',
+      () async {
+        final lease = await authenticate(x);
+        final profile = await profiles.open(lease);
+        await bootstrap(profile);
+        provider.offline = true;
+        expect(await profiles.refresh(lease), SignInResult.reauthenticate);
+        expect(profiles.retainedSession, isNull);
+        await expectLater(profiles.open(lease), throwsStateError);
+        await expectLater(bootstrap(profile), throwsStateError);
+        final pending = await create(profile);
+        expect(await profiles.signOut(lease.generation), isTrue);
+        await expectLater(profile.projection(task), throwsStateError);
+        provider.offline = false;
+        final next = await profiles.open(await authenticate(x));
+        expect(await create(next), pending);
+      },
+    );
+
+    test('cross-connection sign-out and same-owner replacement revoke old authority', () async {
+      final lease = await authenticate(x);
+      final first = await profiles.open(lease);
+      expect(auth.signOut(lease.generation), isTrue);
+      await expectLater(first.checkpoint(), throwsStateError);
+      final replacement = await login(x);
+      await expectLater(profiles.open(replacement), throwsStateError);
+      await expectLater(first.checkpoint(), throwsStateError);
+      expect(await profiles.refresh(replacement), SignInResult.committed);
+      final next = await profiles.open(replacement);
+      expect(await next.checkpoint(), isNull);
+      await expectLater(first.checkpoint(), throwsStateError);
+    });
+
+    test('late disposal cannot invalidate a newer store generation', () async {
+      final lease = await authenticate(x);
+      final first = await profiles.open(lease);
+      await bootstrap(first);
+      final second = start();
+      addTearDown(second.close);
+      expect(await second.refresh(lease), SignInResult.committed);
+      final next = await second.open(lease);
+      await expectLater(first.checkpoint(), throwsStateError);
+      await expectLater(profiles.open(lease), throwsStateError);
+      await profiles.close();
+      expect((await next.checkpoint())?.revision, 5);
+      await create(next);
+    });
+
+    final rejectedInSetup = throwsA(
+      isA<DriftRemoteException>().having(
+        (e) => e.toString(),
+        'identity check',
+        anyOf(
+          contains('Unidentified profile database.'),
+          contains('Database belongs to a different profile.'),
+          contains('Account profile owner mismatch.'),
+        ),
+      ),
+    );
+
+    for (final version in [0, 1, 2]) {
+      test('reject foreign v$version before backup or migration', () async {
+        final lease = await authenticate(x);
+        final target = file(x);
+        await target.parent.create(recursive: true);
+        if (version == 0) {
+          await target.create();
+        } else {
+          final fixture = await SchemaVerifier(GeneratedHelper())
+              .schemaAt(version);
+          final raw = fixture.rawDatabase;
+          try {
+            raw.execute(
+              "INSERT INTO profile_metadata VALUES(1,'guest','lineage','epoch',1)",
+            );
+            if (version == 2) {
+              raw.execute('UPDATE profile_metadata SET profile_id=?', [
+                AccountStore.profileId(x, backend: endpoint),
+              ]);
+              raw.execute(
+                'INSERT INTO account_state(singleton,owner_id,generation) VALUES(1,?,1)',
+                [y],
+              );
+            }
+            raw.execute(
+              "INSERT INTO tasks (id,title,created_at,updated_at) VALUES ('fixture','Retained task',1,1)",
+            );
+            raw.execute('VACUUM INTO ?', [target.path]);
+          } finally {
+            raw.close();
+          }
+        }
+        final original = await target.readAsBytes();
+        await expectLater(profiles.open(lease), rejectedInSetup);
+        expect(await target.readAsBytes(), original);
+        expect(target.parent.listSync().map((e) => e.path), [target.path]);
+        if (version != 0) {
+          final retained = sqlite3.open(target.path);
+          try {
+            expect(retained.userVersion, version);
+            expect(
+              retained.select('SELECT id FROM tasks').single['id'],
+              'fixture',
+            );
+          } finally {
+            retained.close();
+          }
+        }
+      });
+    }
+
+    test(
+      'an existing file with no identity cannot become an account',
+      () async {
+        final lease = await authenticate(x);
+        await file(x).parent.create(recursive: true);
+        final unbound = AppDatabase.file(file(x));
+        await unbound.customSelect('SELECT * FROM profile_metadata').get();
+        await unbound.close();
+        await expectLater(profiles.open(lease), rejectedInSetup);
+        final db = sqlite3.open(file(x).path);
+        try {
+          expect(db.select('SELECT * FROM profile_metadata'), isEmpty);
+          expect(db.select('SELECT * FROM account_state'), isEmpty);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    test(
+      'sign-out during open and cancellation never publish a stale handle',
+      () async {
+        final lease = await authenticate(x);
+        final pending = profiles.open(lease);
+        final out = profiles.signOut(lease.generation);
+        await expectLater(pending, throwsStateError);
+        expect(await out, isTrue);
+        final next = (await profiles.begin(expectedOwner: y))!;
+        expect(profiles.cancel(next.generation), isTrue);
+        expect(await profiles.callback(callback(next)), SignInResult.ignored);
+        expect(profiles.retainedSession, isNull);
+        expect(file(y).existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'copied owner and backend files are rejected without reassignment',
+      () async {
+        final lease = await authenticate(x);
+        final first = await profiles.open(lease);
+        await bootstrap(first);
+        await create(first);
+        await profiles.signOut(lease.generation);
+        final original = file(x);
+        final other = await authenticate(y);
+        final wrongOwner = file(y);
+        await wrongOwner.parent.create(recursive: true);
+        await original.copy(wrongOwner.path);
+        await expectLater(profiles.open(other), rejectedInSetup);
+        await profiles.close();
+        final otherDir = await directory.createTemp('other-');
+        provider = _Provider(Uri.parse('https://other.invalid'));
+        profiles = AccountProfiles(otherDir, provider, vault, redirect);
+        final foreign = await authenticate(x);
+        final path = AccountStore.profileId(x, backend: provider.backend);
+        final copy = File.fromUri(
+          otherDir.uri.resolve('profiles/$path/tasks.sqlite'),
+        );
+        await copy.parent.create(recursive: true);
+        await original.copy(copy.path);
+        await expectLater(profiles.open(foreign), rejectedInSetup);
+        for (final f in [copy, wrongOwner]) {
+          final db = sqlite3.open(f.path);
+          try {
+            expect(
+              db
+                  .select('SELECT profile_id FROM profile_metadata')
+                  .single['profile_id'],
+              AccountStore.profileId(x, backend: endpoint),
+            );
+            expect(db.select('SELECT * FROM account_operations'), hasLength(1));
+          } finally {
+            db.close();
+          }
+        }
+      },
+    );
   });
 
   test(

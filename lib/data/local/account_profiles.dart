@@ -1,0 +1,208 @@
+import 'dart:io';
+
+import '../../domain/account_sync.dart';
+import '../../domain/account_sync_rpc.dart';
+import '../../domain/sign_in.dart';
+import 'account_store.dart';
+import 'database.dart' show AppDatabase;
+import 'sign_in_coordinator.dart';
+
+/// Dormant installation owner. The guest entry point does not construct this.
+/// The journal and profile root are always taken from the same installation.
+final class AccountProfiles {
+  AccountProfiles(
+    Directory installation,
+    SignInProvider provider,
+    CredentialProtection vault,
+    Uri redirect,
+  ) : _root = installation.absolute.uri.resolve('profiles/'),
+      _auth = SignInCoordinator.open(installation, provider, vault, redirect);
+
+  final Uri _root;
+  final SignInCoordinator _auth;
+  AccountProfile? _current;
+  Future<void> _tail = Future.value();
+
+  SignedInOwner? get retainedSession => _auth.retainedSession;
+  String? get pendingGeneration => _auth.pendingGeneration;
+
+  // Serialize file operations and disposal, never the browser or network.
+  // A failed operation reports to its caller without poisoning the queue.
+  Future<T> _serial<T>(Future<T> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _retire() {
+    final previous = _current;
+    _current = null;
+    return _serial(() async {
+      if (previous == null) return;
+      try {
+        await previous._store.invalidate();
+      } finally {
+        await previous._store.db.close();
+      }
+    });
+  }
+
+  Future<SignInLaunch?> begin({String? expectedOwner}) async {
+    if (expectedOwner != null && !isAccountUuid(expectedOwner)) {
+      throw ArgumentError('Invalid expected account.');
+    }
+    final launch = _auth.begin(expectedOwner: expectedOwner);
+    final (attempt, _) = await (launch, _retire()).wait;
+    return attempt != null && _auth.pendingGeneration == attempt.generation
+        ? attempt
+        : null;
+  }
+
+  bool cancel(String generation) => _auth.cancel(generation);
+  Future<SignInResult> callback(String raw) async {
+    final result = await _auth.callback(raw);
+    await _retireIfStale();
+    return result;
+  }
+
+  Future<SignInResult> refresh(SignedInOwner lease) async {
+    final result = await _auth.refresh(lease);
+    await _retireIfStale();
+    return result;
+  }
+
+  // Another receiver may have begun a different login in the same journal.
+  Future<void> _retireIfStale() async {
+    final current = _current;
+    if (current != null &&
+        !_auth.authorizes(current.session, alreadyOpen: true)) {
+      await _retire();
+    }
+  }
+
+  Future<bool> signOut(String generation) async {
+    final cleared = _auth.signOut(generation);
+    if (cleared || _current?.session.generation == generation) await _retire();
+    return cleared;
+  }
+
+  /// Close file handles without signing out. The next instance must refresh.
+  Future<void> close() {
+    _auth.close();
+    return _retire();
+  }
+
+  void _require(SignedInOwner lease, {bool alreadyOpen = false}) {
+    if (!_auth.authorizes(lease, alreadyOpen: alreadyOpen)) {
+      throw StateError('Profile requires current authentication.');
+    }
+  }
+
+  /// The caller must carry the exact lease from the completed operation.
+  /// A delayed X open cannot silently select the current Y instead.
+  Future<AccountProfile> open(SignedInOwner lease) => _serial(() async {
+    _require(lease);
+    final current = _current;
+    if (current != null) {
+      if (current.session != lease) throw StateError('Profile still in use.');
+      await current._store.checkpoint(); // Also verify the store generation.
+      _require(lease);
+      return current;
+    }
+    final backend = _auth.backend;
+    final id = AccountStore.profileId(lease.owner, backend: backend);
+    final dir = Directory.fromUri(_root.resolve('$id/'));
+    await dir.create(recursive: true);
+    final file = File.fromUri(dir.uri.resolve('tasks.sqlite'));
+    _require(lease);
+    final db = AppDatabase.file(
+      file,
+      account: (profileId: id, ownerId: lease.owner),
+    );
+    try {
+      await db.initializeProfile(id);
+      final store = await db.transaction(() async {
+        _require(lease);
+        final opened = await AccountStore.open(
+          db,
+          lease.owner,
+          backend: backend,
+        );
+        _require(lease);
+        return opened;
+      });
+      _require(lease);
+      return _current = AccountProfile._(this, lease, store);
+    } catch (_) {
+      await db.close();
+      rethrow;
+    }
+  });
+}
+
+/// A capability for one authenticated generation. Never hand a caller the
+/// underlying database or a store that could escape the session checks.
+final class AccountProfile {
+  AccountProfile._(this._profiles, this.session, this._store);
+
+  final AccountProfiles _profiles;
+  final SignedInOwner session;
+  final AccountStore _store;
+
+  Future<T> _run<T>(Future<T> Function() action, {bool local = true}) =>
+      _profiles._serial(() async {
+        void check() {
+          if (_profiles._current != this) throw StateError('Profile closed.');
+          _profiles._require(session, alreadyOpen: local);
+        }
+
+        check();
+        final result = await _store.db.transaction(() async {
+          final value = await action();
+          check();
+          return value;
+        });
+        // A switch while SQLite committed may have preserved an edit in X.
+        // Never publish its result to Y.
+        check();
+        return result;
+      });
+
+  Future<AccountProjection> projection(SyncEntity entity) =>
+      _run(() => _store.projection(entity));
+
+  Future<AccountCursor?> checkpoint() => _run(_store.checkpoint);
+
+  Future<void> beginSnapshot(SnapshotManifest manifest, DateTime nowUtc) =>
+      _run(() => _store.beginSnapshot(manifest, nowUtc), local: false);
+
+  Future<void> stagePage(RecoverySnapshotPage page, DateTime nowUtc) =>
+      _run(() => _store.stagePage(page, nowUtc), local: false);
+
+  Future<void> installSnapshot(DateTime nowUtc) =>
+      _run(() => _store.installSnapshot(nowUtc), local: false);
+
+  Future<AccountOperation> commitCommand({
+    required String operationId,
+    required SyncEntity entity,
+    required String command,
+    required Map<String, FieldPatch> patches,
+    List<OperationDependency> dependencies = const [],
+    RestorePrecondition? restore,
+    required DateTime occurredAtUtc,
+  }) {
+    final fields = Map<String, FieldPatch>.unmodifiable(patches);
+    final deps = List<OperationDependency>.unmodifiable(dependencies);
+    return _run(
+      () => _store.commitCommand(
+        operationId: operationId,
+        entity: entity,
+        command: command,
+        patches: fields,
+        dependencies: deps,
+        restore: restore,
+        occurredAtUtc: occurredAtUtc,
+      ),
+    );
+  }
+}

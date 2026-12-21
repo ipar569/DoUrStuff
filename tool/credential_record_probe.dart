@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dourstuff/data/auth/native_credential_protection.dart';
+import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/account_store.dart';
 import 'package:dourstuff/data/local/database.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
@@ -71,68 +72,154 @@ Future<void> expectUnavailable(Future<Object> call) async {
   throw StateError('Unexpected access.');
 }
 
+({
+  DateTime now,
+  SnapshotManifest manifest,
+  RecoverySnapshotPage page,
+  Map<String, FieldPatch> patches,
+})
+syntheticEdit() {
+  final now = DateTime.now().toUtc();
+  final at = (serverEpoch: id(3), revision: 0);
+  final m = SnapshotManifest(
+    token: id(4),
+    at: at,
+    expiresAtUtc: now.add(const Duration(hours: 1)),
+    pageCount: 1,
+    recordCount: 0,
+    deviceHighWaters: {},
+  );
+  return (
+    now: now,
+    manifest: m,
+    page: RecoverySnapshotPage(
+      HistorySnapshotPage(
+        SnapshotPage(
+          token: m.token,
+          at: at,
+          page: 0,
+          isLast: true,
+          records: [],
+          recovery: [],
+        ),
+        [],
+      ),
+      [],
+    ),
+    patches: <String, FieldPatch>{
+      'title': FieldPatch(const AbsentBase(), 'Pending synthetic edit'),
+      'status_group': FieldPatch(const AbsentBase(), {
+        'status': 'todo',
+        'completed_at': null,
+      }),
+      'priority': FieldPatch(const AbsentBase(), 'none'),
+      'existence': FieldPatch(const AbsentBase(), true),
+    },
+  );
+}
+
+String pendingDigest(AccountProjection projection) {
+  final pending = projection.proposals.single;
+  check(pending.transportState == 'pending');
+  return sha256
+      .convert(utf8.encode(pending.operation.payloadIdentity))
+      .toString();
+}
+
 Future<String> pendingIdentity(File file, {required bool create}) async {
   final db = AppDatabase.file(file);
   try {
     if (create) await db.initializeProfile('account-$owner');
     final store = await AccountStore.open(db, owner);
     if (create) {
-      final now = DateTime.now().toUtc();
-      final at = (serverEpoch: id(3), revision: 0);
-      final m = SnapshotManifest(
-        token: id(4),
-        at: at,
-        expiresAtUtc: now.add(const Duration(hours: 1)),
-        pageCount: 1,
-        recordCount: 0,
-        deviceHighWaters: {},
-      );
-      await store.beginSnapshot(m, now);
-      await store.stagePage(
-        RecoverySnapshotPage(
-          HistorySnapshotPage(
-            SnapshotPage(
-              token: m.token,
-              at: at,
-              page: 0,
-              isLast: true,
-              records: [],
-              recovery: [],
-            ),
-            [],
-          ),
-          [],
-        ),
-        now,
-      );
-      await store.installSnapshot(now);
+      final fixture = syntheticEdit();
+      await store.beginSnapshot(fixture.manifest, fixture.now);
+      await store.stagePage(fixture.page, fixture.now);
+      await store.installSnapshot(fixture.now);
       await store.commitCommand(
         operationId: id(5),
         entity: task,
         command: 'task.create',
-        occurredAtUtc: now,
-        patches: {
-          'title': FieldPatch(const AbsentBase(), 'Pending synthetic edit'),
-          'status_group': FieldPatch(const AbsentBase(), {
-            'status': 'todo',
-            'completed_at': null,
-          }),
-          'priority': FieldPatch(const AbsentBase(), 'none'),
-          'existence': FieldPatch(const AbsentBase(), true),
-        },
+        occurredAtUtc: fixture.now,
+        patches: fixture.patches,
       );
     }
-    final pending = (await store.projection(task)).proposals.single;
-    check(pending.transportState == 'pending');
-    return sha256
-        .convert(utf8.encode(pending.operation.payloadIdentity))
-        .toString();
+    return pendingDigest(await store.projection(task));
   } finally {
     await db.close();
   }
 }
 
+Future<void> expectRevoked(Future<Object?> call) async {
+  try {
+    await call;
+  } on StateError {
+    return;
+  }
+  throw StateError('Stale profile access.');
+}
+
+Future<void> exerciseProfile(Directory dir, bool seed) async {
+  final root = Directory.fromUri(dir.uri.resolve('lifecycle/'));
+  check(root.existsSync() != seed);
+  if (seed) await root.create();
+  final digest = File.fromUri(root.uri.resolve('identity'));
+  final profiles = AccountProfiles(
+    root,
+    _Provider(),
+    vault,
+    Uri.parse('app.dourstuff.probe://auth/callback'),
+  );
+  try {
+    if (seed) {
+      final cancelled = (await profiles.begin())!;
+      check(profiles.cancel(cancelled.generation));
+      final fresh = (await profiles.begin(expectedOwner: owner))!;
+      check(
+        await profiles.callback('${cancelled.browserUrl}&code=fixture') ==
+            SignInResult.ignored,
+      );
+      check(
+        await profiles.callback('${fresh.browserUrl}&code=fixture') ==
+            SignInResult.committed,
+      );
+      final profile = await profiles.open(profiles.retainedSession!);
+      final fixture = syntheticEdit();
+      await profile.beginSnapshot(fixture.manifest, fixture.now);
+      await profile.stagePage(fixture.page, fixture.now);
+      await profile.installSnapshot(fixture.now);
+      await profile.commitCommand(
+        operationId: id(5),
+        entity: task,
+        command: 'task.create',
+        patches: fixture.patches,
+        occurredAtUtc: fixture.now,
+      );
+      digest.writeAsStringSync(
+        pendingDigest(await profile.projection(task)),
+        flush: true,
+      );
+    } else {
+      final lease = profiles.retainedSession!;
+      await expectRevoked(profiles.open(lease));
+      check(await profiles.refresh(lease) == SignInResult.committed);
+      final profile = await profiles.open(lease);
+      check(
+        pendingDigest(await profile.projection(task)) ==
+            digest.readAsStringSync(),
+      );
+      check(await profiles.signOut(lease.generation));
+      await expectRevoked(profile.projection(task));
+    }
+  } finally {
+    await profiles.close();
+  }
+}
+
 Future<void> run(Directory dir, String mode) async {
+  if (mode == 'profile-seed' || mode == 'profile-reopen') {
+    return exerciseProfile(dir, mode == 'profile-seed');
+  }
   File file(String name) => File.fromUri(dir.uri.resolve(name));
   final provider = _Provider();
   final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
