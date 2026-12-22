@@ -34,7 +34,8 @@ schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
   request waiting for a renewal is released when the profile is given up,
   so sign-out and a new sign-in during a renewal do not wait for the Auth
   server, and the late renewal is ignored. A refresh past the bound stays
-  claimed until it is answered and is not sent twice (review of PR 54).
+  claimed until it is answered, or for at most ten times the bound, and
+  is not sent twice (review of PR 54).
 - **Review of PR 54.** Besides the late refresh: a profile closed by
   another process is given up in turn with the other sign-in steps, and
   only if it is still the one shown; the screen swap does not wait for a
@@ -55,14 +56,16 @@ schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
   121 files, 0 changed.
 - `flutter analyze --no-pub`: no issues.
-- `flutter test --no-pub --timeout 120s`: 522 passed (504 before). New:
+- `flutter test --no-pub --timeout 120s`: 524 passed (504 before). New:
   `test/account_sign_in_test.dart` (12: the flag, sign-in and callback,
   ignored links, refusal, no browser, restart online and offline,
   sign-out order, signed out by another process, hidden app, the task
-  screen swapping profiles, no account control in the guest app) and 6 in
+  screen swapping profiles, no account control in the guest app) and 8 in
   `test/account_profile_sync_test.dart` (a refresh past the bound answered
   late and not sent twice, a late "no answer" and closing during a late
-  refresh keeping the token, an unanswered exchange, close bounded during
+  refresh keeping the token, the cap on a refresh that never settles, the
+  worker offline rather than signed out during a late renewal, an
+  unanswered exchange, close bounded during
   a stalled renewal, sign-out and a new sign-in during a renewal). With
   the release removed, the last two time out.
 - `python tool/test_backend_sign_in.py --supabase <CLI> --dart <dart.bat>`:
@@ -109,6 +112,10 @@ the local URL, the local publishable key and the epoch; no token.
 - A profile given up by another process closes its file before the task
   screen swaps to the guest profile, so the screen can show the closed
   profile's error for a frame. Sign-out and a new sign-in swap first.
+- Not covered by a test: a worker that stops on its own because another
+  process replaced the account file (`StaleAccountProfile`), the case
+  `AccountProfiles.retire` is for; a late refresh that is refused or that
+  answers after sign-out (handled by the same claim checks as before).
 
 ### Next checks
 

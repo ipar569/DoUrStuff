@@ -318,6 +318,30 @@ void main() {
       expect(provider.refreshes, 3);
     });
 
+    test('a refresh that never settles gives the token back after the '
+        'cap', () async {
+      final lease = await login();
+      auth.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: const Duration(milliseconds: 20),
+      );
+      provider.hold = Completer(); // Never answered.
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(provider.refreshes, 1);
+      provider.hold = null;
+      // Ten times the bound.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(auth.retainedSession, lease);
+      expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 2);
+    });
+
     test('an exchange that is never answered needs a new sign-in', () async {
       auth.close();
       auth = SignInCoordinator.open(
@@ -517,6 +541,34 @@ void main() {
       expect(profiles.retainedSession, lease);
       expect(await profiles.refresh(lease), SignInResult.committed);
       expect(await sync(await profiles.open(lease)), SyncPhase.idle);
+    });
+
+    test('while a renewal is past the bound, sync is offline, not signed '
+        'out', () async {
+      await profiles.close();
+      profiles = start(authTimeout: const Duration(milliseconds: 50));
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      final late = provider.hold = Completer();
+      await profile.tasks.createTask('During a late renewal');
+      expect(await sync(profile), SyncPhase.retrying);
+      // A second request for a token is not a second renewal.
+      await expectLater(
+        transports.single.token(),
+        throwsA(isA<SignInUnavailable>()),
+      );
+      expect(provider.refreshes, 1);
+      expect(profiles.retainedSession, lease);
+      provider.hold = null;
+      late.complete();
+      await until(
+        () => transports.single.used.contains('synthetic-access-2'),
+        'synced with the late token',
+      );
+      await until(() => server.receipts.length == 1, 'uploaded');
+      expect(provider.refreshes, 1);
     });
 
     test('closing waits for a stalled renewal no longer than the Auth '

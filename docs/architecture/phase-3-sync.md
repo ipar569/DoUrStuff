@@ -388,8 +388,11 @@ answered as unanswered, but the request is not abandoned: the slot stays
 claimed until the Auth server answers, and no second refresh is sent
 meanwhile (it would present a token the server may be rotating). A late
 answer is stored as usual; a late "no answer" puts the sealed record
-back. Closing the coordinator meanwhile also puts it back: that answer is
-lost, and if the server did rotate, the next refresh is refused. An
+back. Closing the coordinator meanwhile also puts it back, and so does a
+cap of ten times the bound (5 minutes), since the provider request itself
+has no timeout and a stalled connection may never fail: that answer is
+lost, and if the server did rotate, the next refresh is refused. Meanwhile
+the worker reports `retrying`, not `signInRequired`. An
 exchange that takes longer fails like a refused one, since its code works
 once. Preparing a sign-in that takes longer fails. So `close`, which
 waits for a refresh in flight, waits at most that long.

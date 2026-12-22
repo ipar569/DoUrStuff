@@ -57,9 +57,25 @@ final class SignInCoordinator {
   final _claims = <String, Uint8List>{};
 
   /// Generations whose refresh outlived [_authTimeout] and is still with
-  /// the Auth server. Until it settles nobody sends another: the server may
-  /// be rotating the token, and the old one would then be refused.
-  final _late = <String>{};
+  /// the Auth server, each with the mark of that refresh. Until it settles
+  /// nobody sends another: the server may be rotating the token, and the
+  /// old one would then be refused. After [_lateCap] the token it was sent
+  /// with is put back, as on close: a connection that never fails must not
+  /// hold the session for good.
+  final _late = <String, Object>{};
+  Duration get _lateCap => _authTimeout * 10;
+
+  /// Puts back the sealed token [generation]'s refresh was claimed with,
+  /// while the slot is still claimed. Its answer, if any, is then lost.
+  void _putBack(String generation) {
+    final sealed = _claims.remove(generation);
+    if (sealed == null || _closed) return;
+    _db.execute(
+      "UPDATE auth_slot SET phase='active',secret=? "
+      "WHERE generation=? AND phase='refreshing'",
+      [sealed, generation],
+    );
+  }
 
   /// The access token of [_verified], with the instant it stops being
   /// handed out. Memory only.
@@ -136,12 +152,10 @@ final class SignInCoordinator {
     if (_closed) return;
     // A refresh still in flight loses its answer: keep the token it was
     // sent with, as for any refresh that went unanswered.
-    for (final MapEntry(key: generation, value: sealed) in _claims.entries) {
-      _db.execute(
-        "UPDATE auth_slot SET phase='active',secret=? "
-        "WHERE generation=? AND phase='refreshing'",
-        [sealed, generation],
-      );
+    try {
+      _claims.keys.toList().forEach(_putBack);
+    } on Object {
+      // Not put back: lost like an unanswered refresh. Closing goes on.
     }
     _claims.clear();
     _late.clear();
@@ -234,7 +248,7 @@ final class SignInCoordinator {
         .where(
           (row) =>
               row['phase'] == 'active' ||
-              _late.contains(row['generation'] as String),
+              _late.containsKey(row['generation'] as String),
         )
         .toList();
     if (rows.isEmpty) return null;
@@ -404,15 +418,27 @@ final class SignInCoordinator {
   /// stored when it comes, and until then no second refresh is sent.
   Future<SignInResult> refresh(SignedInOwner lease) {
     final generation = lease.generation;
-    if (_late.contains(generation)) {
+    if (_late.containsKey(generation)) {
       return Future.value(SignInResult.unavailable);
     }
     final settled = _redeem(generation, null, refreshOwner: lease.owner);
     return settled.timeout(
       _authTimeout,
       onTimeout: () {
-        _late.add(generation);
-        settled.whenComplete(() => _late.remove(generation)).ignore();
+        final mark = Object();
+        _late[generation] = mark;
+        late final Timer cap;
+        void end() {
+          cap.cancel();
+          if (identical(_late[generation], mark)) _late.remove(generation);
+        }
+
+        cap = Timer(_lateCap, () {
+          if (!identical(_late[generation], mark)) return;
+          _putBack(generation);
+          end();
+        });
+        settled.whenComplete(end).ignore();
         return SignInResult.unavailable;
       },
     );
@@ -447,11 +473,13 @@ final class SignInCoordinator {
       _db.execute('ROLLBACK');
       rethrow;
     }
-    if (!exchange) _claims[generation] = row['secret'] as Uint8List;
+    final sealed = row['secret'] as Uint8List;
+    if (!exchange) _claims[generation] = sealed;
     try {
       return await _settle(generation, code, row, claimed);
     } finally {
-      if (!exchange) _claims.remove(generation);
+      // Unless put back meanwhile and claimed again by a newer refresh.
+      if (identical(_claims[generation], sealed)) _claims.remove(generation);
     }
   }
 
