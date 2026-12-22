@@ -16,7 +16,7 @@ import '../../domain/sign_in.dart' show SignInUnavailable;
 /// Every outcome is a [SyncReply]. A call that did not get a usable answer
 /// returns [SyncFailureCode.unavailable]: the server may still have committed
 /// the request, so the caller retries the same payload (see [SyncFailure]).
-final class SupabaseSyncTransport implements AccountSyncTransport {
+final class SupabaseSyncTransport implements ClosableSyncTransport {
   /// [backend] is the project URL. It must be `https`, or `http` on the
   /// loopback interface for the local test stack. [publishableKey] is the
   /// project's public client key, never a service key.
@@ -70,6 +70,7 @@ final class SupabaseSyncTransport implements AccountSyncTransport {
   }
 
   /// Releases the connections. Calls in flight fail as unavailable.
+  @override
   void close() => _client.close(force: true);
 
   Future<SyncReply<R>> _call<Q, R>(

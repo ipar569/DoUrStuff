@@ -31,6 +31,7 @@ final class AccountProfiles {
     Uri redirect, {
     this._sync,
     Clock clock = const SystemClock(),
+    Duration authTimeout = SignInCoordinator.defaultAuthTimeout,
   }) : _root = installation.absolute.uri.resolve('profiles/'),
        _auth = SignInCoordinator.open(
          installation,
@@ -38,6 +39,7 @@ final class AccountProfiles {
          vault,
          redirect,
          clock: clock,
+         authTimeout: authTimeout,
        );
 
   final Uri _root;
@@ -70,7 +72,10 @@ final class AccountProfiles {
   Future<String?> _accessToken(SignedInOwner lease) async {
     final held = _auth.accessToken(lease);
     if (held != null) return held;
-    if (_renewing?.lease != lease && !_auth.authorizes(lease)) {
+    // A refresh in flight, here or still with the Auth server past the
+    // bound, leaves the slot claimed: the session has not ended.
+    if (_renewing?.lease != lease &&
+        !_auth.authorizes(lease, alreadyOpen: true)) {
       // Signed out, replaced, or already refused: nothing to renew with.
       // If the journal moved on, give the profile up now, not at the next
       // sign-in call. Not awaited: retiring waits for the worker, which is
@@ -98,13 +103,19 @@ final class AccountProfiles {
   Future<void> _retire() {
     final previous = _current;
     _current = null;
+    // A request waiting for a renewal gets no token now, so giving the
+    // profile up never waits for the Auth server.
+    previous?._release();
     return _serial(() async {
       if (previous == null) return;
       try {
         // Stop the network side first: no reply is applied to a store
-        // that is being given up.
+        // that is being given up. Closing the worker first means a reply
+        // cut off with the connections is not stored either.
         await previous._statuses?.cancel();
-        await previous.worker?.close();
+        final stopping = previous.worker?.close();
+        previous._transport?.close();
+        await stopping;
         await previous._tasks.close();
         await previous._store.invalidate();
       } finally {
@@ -146,6 +157,11 @@ final class AccountProfiles {
     }
   }
 
+  /// Gives [profile] up when it is still the open one, for one whose worker
+  /// stopped on its own. Does not sign out; a later [open] opens it anew.
+  Future<void> retire(AccountProfile profile) =>
+      identical(_current, profile) ? _retire() : Future.value();
+
   Future<bool> signOut(String generation) async {
     final cleared = _auth.signOut(generation);
     if (cleared || _current?.session.generation == generation) await _retire();
@@ -154,8 +170,9 @@ final class AccountProfiles {
 
   /// Close file handles without signing out. The next instance must refresh.
   ///
-  /// Waits for a refresh in flight first. Closing the journal under it
-  /// would lose the stored token when the Auth server does not answer.
+  /// Waits for a refresh in flight first, which the Auth request bound
+  /// limits. Closing the journal under it would lose the stored token when
+  /// the Auth server does not answer.
   Future<void> close() async {
     try {
       await _renewing?.result;
@@ -217,15 +234,24 @@ final class AccountProfiles {
 /// A capability for one authenticated generation. Never hand a caller the
 /// underlying database or a store that could escape the session checks.
 final class AccountProfile {
-  AccountProfile._(this._profiles, this.session, this._store, AccountSync? sync)
-    : worker = sync == null
-          ? null
-          : AccountSyncWorker(
-              store: _store,
-              transport: sync.transport(() => _profiles._accessToken(session)),
-              serverEpoch: sync.serverEpoch,
-              pollInterval: sync.pollInterval,
-            ) {
+  AccountProfile._(
+    this._profiles,
+    this.session,
+    this._store,
+    AccountSync? sync,
+  ) {
+    if (sync != null) {
+      final transport = sync.transport(_token);
+      _transport = transport is ClosableSyncTransport ? transport : null;
+      this.worker = AccountSyncWorker(
+        store: _store,
+        transport: transport,
+        serverEpoch: sync.serverEpoch,
+        pollInterval: sync.pollInterval,
+      );
+    } else {
+      this.worker = null;
+    }
     final worker = this.worker;
     _tasks = AccountTaskRepository(_store, onCommitted: worker?.kick);
     _statuses = worker?.statuses.listen(_onStatus);
@@ -236,13 +262,26 @@ final class AccountProfile {
   final AccountStore _store;
   late final AccountTaskRepository _tasks;
   StreamSubscription<SyncStatus>? _statuses;
+  ClosableSyncTransport? _transport;
+  final _released = Completer<String?>();
   var _renewedAfterRefusal = false;
 
   /// Keeps this profile in step with the server once [AccountSyncWorker.resume]
   /// is called. Null when the installation has no sync configuration. Its
   /// requests carry this session's access token; it is closed when the
-  /// profile is: on sign-out, a new sign-in, or [AccountProfiles.close].
-  final AccountSyncWorker? worker;
+  /// profile is: on sign-out, a new sign-in, or [AccountProfiles.close],
+  /// and the transport's connections with it.
+  late final AccountSyncWorker? worker;
+
+  /// The session's access token, or null once the profile is given up,
+  /// even while a renewal it waits for is still running.
+  Future<String?> _token() => _released.isCompleted
+      ? Future.value(null)
+      : Future.any([_profiles._accessToken(session), _released.future]);
+
+  void _release() {
+    if (!_released.isCompleted) _released.complete(null);
+  }
 
   /// The profile's tasks for the task screen. Every call fails once the
   /// profile is closed, because the store's generation is then revoked.

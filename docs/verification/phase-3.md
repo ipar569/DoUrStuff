@@ -6,7 +6,130 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 build configuration, 21 December 2026
+## Current handoff — Phase 3.3 development sign-in, 22 December 2026
+
+Branch `claude/account-sign-in` (PR 54) from `origin/main` at `520743c`. No
+schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
+`url_launcher` 6.3.3, the versions the development receiver already uses.
+
+### What changed
+
+- **Development sign-in.** A debug build with
+  `DOURSTUFF_DEVELOPMENT_SIGN_IN=true` and a usable `SyncBuildConfig` has
+  an account button in the task screen. It signs in with GitHub through
+  `AccountProfiles`, opens the account profile on the task screen through
+  its read model and worker, resumes and suspends the worker when the app
+  is shown and hidden, reopens the account at start after renewing the
+  session, and signs out back to the guest profile. Any other build is the
+  guest app. See [development sign-in](../architecture/phase-3-sync.md#development-sign-in).
+- **Callback routing in the app.** `app_links` delivers the callback,
+  including a cold start's. The debug Android manifest declares the
+  existing development redirect `app.dourstuff.probe://auth/callback`.
+  The Windows runner forwards a launch whose only argument is that
+  callback to the window already open of the same executable, as the
+  receiver does; other launches start as before.
+- **Profile-manager activation items** from the 21 December review of PR 52:
+  every Auth request is bounded (30 s by default), so `close` cannot wait
+  on a stalled renewal; the profile's transport is closed with it; a
+  request waiting for a renewal is released when the profile is given up,
+  so sign-out and a new sign-in during a renewal do not wait for the Auth
+  server, and the late renewal is ignored. A refresh past the bound stays
+  claimed until it is answered, or for at most ten times the bound, and
+  is not sent twice (review of PR 54).
+- **Review of PR 54.** Besides the late refresh: a profile closed by
+  another process is given up in turn with the other sign-in steps, and
+  only if it is still the one shown; the screen swap does not wait for a
+  frame while the app is hidden; the Windows forwarding event is named per
+  executable; while a session is kept offline the menu offers Try again
+  and Sign out, not a new sign-in that would end it.
+- **Test fixture.** `FakeServer` issues snapshots that expire a day after
+  its own time, which was fixed at 21 December. Tests whose workers read
+  the real clock started failing at 00:00 UTC on 22 December, on `main`
+  too (11 in `test/account_profile_sync_test.dart` were seen failing on
+  unchanged code). Those tests now start the fake server at the real time.
+- `tool/run_development_sign_in.py` builds, installs and launches the
+  sign-in build on an emulator against the local stack, and can stand in
+  for the GitHub page (below).
+
+### Local checks
+
+- `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
+  121 files, 0 changed.
+- `flutter analyze --no-pub`: no issues.
+- `flutter test --no-pub --timeout 120s`: 525 passed (504 before). New:
+  `test/account_sign_in_test.dart` (12: the flag, sign-in and callback,
+  ignored links, refusal, no browser, restart online and offline,
+  sign-out order, signed out by another process, hidden app, the task
+  screen swapping profiles, no account control in the guest app) and 9 in
+  `test/account_profile_sync_test.dart` (a refresh past the bound answered
+  late and not sent twice, a late "no answer" and closing during a late
+  refresh keeping the token, the cap on a refresh that never settles, a
+  refresh settling after the cap leaving a newer one alone (fails with its
+  claim check removed), the
+  worker offline rather than signed out during a late renewal, an
+  unanswered exchange, close bounded during
+  a stalled renewal, sign-out and a new sign-in during a renewal). With
+  the release removed, the last two time out.
+- `python tool/test_backend_sign_in.py --supabase <CLI> --dart <dart.bat>`:
+  PASS, two installations converged; 2 refreshes, 4 access tokens.
+
+### Emulator run, 22 December
+
+Run on the PR's first head (`e890d51`), before the review fixes above.
+
+Android 11 x86_64 emulator `DoUrStuff_API_30_x64`, debug build from
+`python tool/run_development_sign_in.py start` against the local stack
+(`127.0.0.1:54321` through `adb reverse`). The build carried the flag,
+the local URL, the local publishable key and the epoch; no token.
+
+| Step | Observed |
+| --- | --- |
+| Guest start | The existing guest task shown, with the account button |
+| Sign-in without a screen lock | Refused at the Keystore check (`isDeviceSecure`); the app stayed on the guest profile with a message. With the user's approval a throwaway PIN was then set, and cleared at the end |
+| Sign-in | A sealed verifier was stored and Chrome opened the local authorize URL, which sent it on to github.com. The emulator has no internet, so the GitHub page did not load. Chrome's first-run terms were accepted with the user's approval, statistics unticked, sync declined |
+| Stand-in for GitHub | `complete` read the GitHub tab's `state`, took the PKCE challenge and redirect from the local Auth server's flow record, had the server issue a code through a magic link to a new synthetic user, and opened the resulting callback with an implicit VIEW intent |
+| Callback | The app exchanged the code with the local Auth server, opened an empty account profile and showed "Last sync completed" |
+| Upload | A task added in the app reached the server: one device, one receipt, one task row with that title for the synthetic owner. The guest task appears nowhere on the server |
+| Cold restart | After force-stop, the app renewed the session and reopened the account with its task |
+| Sign-out | The guest profile and its task shown again; journal `guest,1,1,1`; the account's file kept under `development-sign-in/profiles/` |
+| Replay | A second sign-in (new synthetic user, empty profile); the same callback delivered again 8 s later was ignored: still signed in, journal `active` |
+| Cleanup | Signed out (`guest,1,1,1`), synthetic users deleted, port mapping removed, PIN cleared |
+
+### Not verified or not done
+
+- The GitHub page itself: the magic link stood in for it. A real GitHub
+  exchange in the app, on Android or Windows, is still S1.
+- Windows: the runner change and the `app_links` and `url_launcher`
+  plugins were not built here (the local Windows build fails for missing
+  VS C++ ATL); CI builds Windows. No Windows routing or sign-in was run.
+- The first-instance election on Windows is only for callback launches;
+  two ordinary launches still open two windows, as before.
+- An offline cold start shows the guest profile and offers **Try again**;
+  opening the account offline is still undecided (backlog).
+- No physical device, no packaged build, no two-device run with sign-in.
+- A debug build without the flag also declares the development redirect
+  in its manifest and turns off Flutter's own deep-link handling; the app
+  does not listen for it, and with the receiver installed too Android asks
+  which app opens the link.
+- A profile given up by another process closes its file before the task
+  screen swaps to the guest profile, so the screen can show the closed
+  profile's error for a frame. Sign-out and a new sign-in swap first.
+- Not covered by a test: a worker that stops on its own because another
+  process replaced the account file (`StaleAccountProfile`), the case
+  `AccountProfiles.retire` is for; a late refresh that is refused or that
+  answers after sign-out (handled by the same claim checks as before).
+
+### Next checks
+
+1. S1: the real GitHub exchange on the Android emulator with replay and
+   sign-out, now in the app itself (needs the synthetic GitHub account in
+   the emulator's browser and internet on the emulator), and the Keystore
+   probe.
+2. A two-installation run with development sign-in (emulator and a
+   second client) against the local stack.
+3. The remaining activation items in the backlog.
+
+## Handoff — Phase 3.3 build configuration, 21 December 2026
 
 Branch `claude/sync-build-configuration` from `origin/main` at `e15dd28`.
 No schema, migration or wire change. The app is still guest-only, apart

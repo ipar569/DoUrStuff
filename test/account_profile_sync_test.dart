@@ -71,9 +71,13 @@ class _Provider implements SignInProvider {
   Future<PreparedSignIn> prepareGithub(Uri target) async =>
       PreparedSignIn(target, 'synthetic-verifier');
 
+  Completer<void>? exchangeHold;
+
   @override
-  Future<VerifiedSession> exchange(String code, String verifier) async =>
-      _issue();
+  Future<VerifiedSession> exchange(String code, String verifier) async {
+    await exchangeHold?.future;
+    return _issue();
+  }
 
   @override
   Future<VerifiedSession> refresh(String refreshToken) async {
@@ -88,12 +92,16 @@ class _Provider implements SignInProvider {
 /// What the real adapter does with the token source, in front of the
 /// in-memory server: no token is a refused session, no answer from the Auth
 /// server is an outage, and the server can refuse a token it is shown.
-final class _Authenticated implements AccountSyncTransport {
+final class _Authenticated implements ClosableSyncTransport {
   _Authenticated(this.server, this.token);
   final FakeServer server;
   final Future<String?> Function() token;
   final used = <String>[];
   final rejected = <String>{};
+  var closed = false;
+
+  @override
+  void close() => closed = true;
 
   Future<SyncReply<T>> _with<T>(Future<SyncReply<T>> Function() call) async {
     final String? value;
@@ -149,24 +157,26 @@ void main() {
   late AccountProfiles profiles;
   final transports = <_Authenticated>[];
 
-  AccountProfiles start({bool sync = true}) => AccountProfiles(
-    directory,
-    provider,
-    vault,
-    redirect,
-    clock: clock,
-    sync: !sync
-        ? null
-        : (
-            serverEpoch: epoch,
-            pollInterval: null,
-            transport: (token) {
-              final transport = _Authenticated(server, token);
-              transports.add(transport);
-              return transport;
-            },
-          ),
-  );
+  AccountProfiles start({bool sync = true, Duration? authTimeout}) =>
+      AccountProfiles(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: authTimeout ?? SignInCoordinator.defaultAuthTimeout,
+        sync: !sync
+            ? null
+            : (
+                serverEpoch: epoch,
+                pollInterval: null,
+                transport: (token) {
+                  final transport = _Authenticated(server, token);
+                  transports.add(transport);
+                  return transport;
+                },
+              ),
+      );
 
   Future<SignedInOwner> signIn([String? owner]) async {
     provider.owner = owner ?? x;
@@ -193,7 +203,9 @@ void main() {
     vault = _Vault();
     clock = _Clock();
     provider = _Provider();
-    server = FakeServer();
+    // Workers that read the real clock need a server at the real time: its
+    // snapshots expire a day after the server's own time.
+    server = FakeServer()..now = DateTime.now().toUtc();
     transports.clear();
     profiles = start();
   });
@@ -242,6 +254,147 @@ void main() {
         expect(auth.accessToken(lease), 'synthetic-access-2');
       },
     );
+
+    test('a refresh the Auth server never answers is unanswered after the '
+        'bound, and the session is kept', () async {
+      final lease = await login();
+      auth.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: const Duration(milliseconds: 50),
+      );
+      final late = provider.hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(auth.retainedSession, lease);
+      // Still with the server, which may be rotating the token: nothing
+      // is sent again until it answers.
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(provider.refreshes, 1);
+      provider.hold = null;
+      late.complete();
+      await until(() => auth.accessToken(lease) != null, 'late answer');
+      expect(auth.accessToken(lease), 'synthetic-access-2');
+      expect(auth.retainedSession, lease);
+      expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 2);
+    });
+
+    test('a late "no answer" puts the token back, and closing during a '
+        'late refresh keeps it too', () async {
+      final lease = await login();
+      Future<void> reopen() async {
+        auth.close();
+        auth = SignInCoordinator.open(
+          directory,
+          provider,
+          vault,
+          redirect,
+          clock: clock,
+          authTimeout: const Duration(milliseconds: 50),
+        );
+      }
+
+      await reopen();
+      final unanswered = provider.hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      provider.unanswered = true;
+      unanswered.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider
+        ..unanswered = false
+        ..hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      // Sent: the late answer had put the token back.
+      expect(provider.refreshes, 2);
+      // Closing loses the answer: the token it was sent with is kept.
+      await reopen();
+      provider.hold = null;
+      expect(auth.retainedSession, lease);
+      expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 3);
+    });
+
+    test('a refresh that never settles gives the token back after the '
+        'cap', () async {
+      final lease = await login();
+      auth.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: const Duration(milliseconds: 20),
+      );
+      provider.hold = Completer(); // Never answered.
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(provider.refreshes, 1);
+      provider.hold = null;
+      // Ten times the bound.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(auth.retainedSession, lease);
+      expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 2);
+    });
+
+    test(
+      'a refresh that settles after the cap leaves a newer one alone',
+      () async {
+        final lease = await login();
+        auth.close();
+        auth = SignInCoordinator.open(
+          directory,
+          provider,
+          vault,
+          redirect,
+          clock: clock,
+          authTimeout: const Duration(milliseconds: 20),
+        );
+        final first = provider.hold = Completer();
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        // The cap gave the token back; a newer refresh claims it.
+        final second = provider.hold = Completer();
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(provider.refreshes, 2);
+        // The first one now ends without an answer: it must not put its
+        // token back over the newer claim.
+        provider.unanswered = true;
+        first.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(provider.refreshes, 2, reason: 'never sent a third time');
+        provider.unanswered = false;
+        second.complete();
+        await until(() => auth.accessToken(lease) != null, 'newer answer');
+        expect(auth.accessToken(lease), 'synthetic-access-2');
+      },
+    );
+
+    test('an exchange that is never answered needs a new sign-in', () async {
+      auth.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: const Duration(milliseconds: 50),
+      );
+      provider.exchangeHold = Completer();
+      final launch = (await auth.begin(expectedOwner: x))!;
+      expect(
+        await auth.callback('${launch.browserUrl}&code=synthetic'),
+        SignInResult.reauthenticate,
+      );
+      expect(auth.retainedSession, isNull);
+      expect(auth.pendingGeneration, isNull);
+    });
 
     test('is never written: not in the journal, not sealed', () async {
       provider.accessOverride = 'synthetic-access-marker';
@@ -424,6 +577,111 @@ void main() {
       expect(await sync(await profiles.open(lease)), SyncPhase.idle);
     });
 
+    test('while a renewal is past the bound, sync is offline, not signed '
+        'out', () async {
+      await profiles.close();
+      profiles = start(authTimeout: const Duration(milliseconds: 50));
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      final late = provider.hold = Completer();
+      await profile.tasks.createTask('During a late renewal');
+      expect(await sync(profile), SyncPhase.retrying);
+      // A second request for a token is not a second renewal.
+      await expectLater(
+        transports.single.token(),
+        throwsA(isA<SignInUnavailable>()),
+      );
+      expect(provider.refreshes, 1);
+      expect(profiles.retainedSession, lease);
+      provider.hold = null;
+      late.complete();
+      await until(
+        () => transports.single.used.contains('synthetic-access-2'),
+        'synced with the late token',
+      );
+      await until(() => server.receipts.length == 1, 'uploaded');
+      expect(provider.refreshes, 1);
+    });
+
+    test('closing waits for a stalled renewal no longer than the Auth '
+        'request bound', () async {
+      await profiles.close();
+      profiles = start(authTimeout: const Duration(milliseconds: 100));
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.hold = Completer(); // Never answered.
+      profile.worker!.resume();
+      await until(() => provider.refreshes == 1, 'renewal started');
+      await profiles.close().timeout(const Duration(seconds: 5));
+      expect(transports.single.closed, isTrue);
+      provider.hold = null;
+      profiles = start();
+      expect(profiles.retainedSession, lease);
+      expect(await profiles.refresh(lease), SignInResult.committed);
+    });
+
+    test('sign-out during a renewal closes the profile without waiting for '
+        'the Auth server', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.hold = Completer();
+      profile.worker!.resume();
+      await until(() => provider.refreshes == 1, 'renewal started');
+      expect(
+        await profiles
+            .signOut(lease.generation)
+            .timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      expect(transports.single.closed, isTrue);
+      await expectLater(profile.tasks.readWorkspace(), throwsA(anything));
+      // The renewal answers after the sign-out: nothing is kept from it.
+      provider.hold!.complete();
+      await until(() => provider.issued == 2, 'renewal answered');
+      await Future<void>.delayed(Duration.zero);
+      expect(profiles.retainedSession, isNull);
+      expect(await profiles.refresh(lease), SignInResult.ignored);
+      await expectLater(profiles.open(lease), throwsStateError);
+    });
+
+    test('a new sign-in during a renewal starts at once and the late renewal '
+        'is ignored', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      clock.time = clock.time.add(const Duration(hours: 2));
+      provider.hold = Completer();
+      profile.worker!.resume();
+      await until(() => provider.refreshes == 1, 'renewal started');
+      final launch = (await profiles
+          .begin(expectedOwner: x)
+          .timeout(const Duration(seconds: 5)))!;
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      expect(transports.single.closed, isTrue);
+      final hold = provider.hold!;
+      provider.hold = null;
+      hold.complete();
+      await until(() => provider.issued == 2, 'late renewal answered');
+      await Future<void>.delayed(Duration.zero);
+      expect(profiles.retainedSession, isNull);
+      expect(profiles.pendingGeneration, launch.generation);
+      expect(
+        await profiles.callback('${launch.browserUrl}&code=synthetic'),
+        SignInResult.committed,
+      );
+      final next = profiles.retainedSession!;
+      expect(next.generation, launch.generation);
+      expect(await sync(await profiles.open(next)), SyncPhase.idle);
+      expect(transports.last.used.toSet(), {'synthetic-access-3'});
+    });
+
     test('a session replaced by another process closes the profile at the '
         'worker\'s next request', () async {
       final lease = await signIn();
@@ -547,7 +805,7 @@ void main() {
       await until(() => server.receipts.length == 1, 'uploaded');
       await first.worker!.settled();
 
-      server = FakeServer();
+      server = FakeServer()..now = DateTime.now().toUtc();
       final second = await profiles.open(await signIn(y));
       expect(first.worker!.status.phase, SyncPhase.closed);
       expect(await sync(second), SyncPhase.idle);

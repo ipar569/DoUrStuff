@@ -419,6 +419,12 @@ abstract interface class AccountSyncTransport {
   );
 }
 
+/// A transport holding connections that are released when the profile
+/// it serves is closed. Calls in flight then fail as unavailable.
+abstract interface class ClosableSyncTransport implements AccountSyncTransport {
+  void close();
+}
+
 /// History extension v1 retains operation identity even when the original
 /// payload is unknown. Provenance never determines replication order.
 final class StatusHistoryEvent {

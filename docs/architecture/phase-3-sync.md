@@ -357,7 +357,8 @@ show a sentence.
 
 ## Sync from a signed-in session
 
-Not used by the app yet. `AccountProfiles` (`lib/data/local`) can be given
+Used by the app only through [development sign-in](#development-sign-in).
+`AccountProfiles` (`lib/data/local`) can be given
 a sync configuration: the server epoch, a function that builds the
 transport around an access-token source, and the poll interval. A profile
 opened for a verified lease then carries:
@@ -381,6 +382,23 @@ refresh token works once, so there is one refresh at a time for a lease:
 further token requests and a caller's own `AccountProfiles.refresh` wait
 for the one in flight and get its result. `close` waits for it too.
 
+**Bound.** Every Auth request has a bound, 30 seconds by default
+(`SignInCoordinator.defaultAuthTimeout`). A refresh that takes longer is
+answered as unanswered, but the request is not abandoned: the slot stays
+claimed until the Auth server answers, and no second refresh is sent
+meanwhile (it would present a token the server may be rotating). A late
+answer is stored as usual; a late "no answer" puts the sealed record
+back. Closing the coordinator meanwhile also puts it back, and so does a
+cap of ten times the bound (5 minutes), since the provider request itself
+has no timeout and a stalled connection may never fail: that answer is
+lost, and if the server did rotate, the next refresh is refused. A refresh
+writes the slot only while the claim is still its own, so one that settles
+after the cap cannot overwrite a newer refresh. Meanwhile
+the worker reports `retrying`, not `signInRequired`. An
+exchange that takes longer fails like a refused one, since its code works
+once. Preparing a sign-in that takes longer fails. So `close`, which
+waits for a refresh in flight, waits at most that long.
+
 | Refresh outcome | Session | Worker |
 | --- | --- | --- |
 | New tokens | Stored token replaced | Continues |
@@ -400,10 +418,16 @@ as good (a wrong device clock, a session revoked elsewhere), the profile
 forgets it, renews once and resumes. A second refusal stays in
 `signInRequired` until the user acts.
 
-**Closing.** Sign-out, a new sign-in and `close` stop the worker, then
-refuse further calls on `tasks` and wait for those in flight, then revoke
-the store's generation and close the file. After that every call on
-`tasks` fails and the worker sends nothing.
+**Closing.** Sign-out, a new sign-in and `close` stop the worker and
+close the profile's transport, so a call in flight is cut off and its
+reply is not stored. A request waiting for a renewal gets no token at
+once, so sign-out and a new sign-in never wait for the Auth server; the
+renewal finishes on its own and is ignored, because the journal has moved
+on. Then further calls on `tasks` are refused, those in flight finish,
+the store's generation is revoked and the file is closed. After that
+every call on `tasks` fails and the worker sends nothing. A transport
+holding connections implements `ClosableSyncTransport`; the Supabase
+adapter does.
 
 `tasks` does not read the sign-in journal on each call, unlike the
 profile's other methods. If another process signs out or starts a new
@@ -440,8 +464,9 @@ at registration; it cannot join the new history by accident. The cost is
 that such a restore needs a new build.
 
 `lib/main.dart` reads the configuration at start and reports a problem by
-value name only. It does not act on it: the app has no sign-in entry
-point and runs as a guest in every build, apart from the debug-only
+value name only. Only a debug build that also carries the development
+flag acts on it ([development sign-in](#development-sign-in)); every other
+build runs as a guest, apart from the debug-only
 [development preview](#account-read-model-and-development-preview). The
 preview uses the same three names and is asked for by its fourth value,
 the access token: a debug build with the three values and no token is an
@@ -453,6 +478,44 @@ which expected the example to hold `SYNC_ENABLED`, `SUPABASE_URL` and the
 publishable key. There is no enabling switch: the three values together
 are the switch. The server epoch was added by the user's decision of 21
 December 2026.
+
+### Development sign-in
+
+A debug build started with `DOURSTUFF_DEVELOPMENT_SIGN_IN=true` and a
+usable build configuration offers sign-in. A release or profile build, a
+build without the flag, or one without the configuration is the guest app:
+no account control, no sign-in record, no account profile.
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| `DevelopmentSignIn` | `lib/app/account_sign_in.dart` | Decides from the build whether sign-in is offered |
+| `AccountSession` | same file | One step at a time: sign-in, callback, reopen at start, sign-out; resumes and suspends the worker when the app is shown and hidden |
+| `AccountMenu` | same file | The account button in the task screen's app bar |
+| `DoUrStuffApp` | `lib/app/app.dart` | Shows the guest profile, or the open account profile's tasks with its status line; a new screen per profile |
+| Callback | `lib/main.dart`, `android/app/src/debug/AndroidManifest.xml`, `windows/runner/main.cpp` | Links reach the session through `app_links`, the cold-start link included |
+
+The sign-in record and account files live under `development-sign-in/` in
+the app support directory, apart from the guest profile and the preview.
+The redirect is the existing development one,
+`app.dourstuff.probe://auth/callback`, which the local Auth server already
+allows with a correlated `attempt`. Only debug Android builds declare it.
+On Windows a launch whose only argument is that callback goes to the
+window already open (the first instance signals readiness through a named
+event) and exits; every other launch starts as before. The scheme must be
+registered for the executable by hand, as in the
+[receiver procedure](../verification/native-callback-routing.md).
+
+The guest profile is never read or uploaded. The account profile has its
+own file and starts empty; the status line says that the device's earlier
+tasks stay on the device. Sign-out shows the guest profile first, then
+closes the account; its file stays. At start a kept session is renewed
+before the account opens, so a start without a connection shows the guest
+profile with **Try again** in the account menu. Backup and reminders stay
+with the guest profile. The account profile has the read model's scope:
+scalar task fields only.
+
+The credential store needs a screen lock on Android: without one, sign-in
+cannot start and says so.
 
 ## Boundaries that the diagrams preserve
 

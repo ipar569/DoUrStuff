@@ -1,12 +1,15 @@
 import 'dart:io';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 
 import 'app/account_preview.dart';
+import 'app/account_sign_in.dart';
 import 'app/app.dart';
 import 'app/reminder_dialogs.dart' show localStamp;
 import 'data/local/reminder_reconciler.dart';
@@ -20,6 +23,7 @@ import 'data/sync/sync_build_config.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AppDatabase? database;
+  AccountSession? account;
   try {
     final directory = await getApplicationSupportDirectory();
     final AccountPreviewConfig? config;
@@ -49,12 +53,26 @@ Future<void> main() async {
       preview.worker.resume();
       return;
     }
-    // The backend this build names, if any. Sign-in is not offered yet, so
-    // every build still runs as a guest; an unusable value is reported by
-    // name only and never stops the app.
+    // The backend this build names, if any. Only a debug build with the
+    // development sign-in flag offers sign-in; every other build runs as a
+    // guest. An unusable value is reported by name only and never stops
+    // the app.
     final sync = SyncBuildConfig.fromEnvironment();
     if (sync.problem != null) {
       debugPrint('Sync not configured: ${sync.problem}');
+    }
+    final signIn = DevelopmentSignIn.fromEnvironment(sync);
+    if (signIn != null) {
+      try {
+        account = AccountSession.open(
+          directory,
+          signIn,
+          launch: (url) => launchUrl(url, mode: LaunchMode.externalApplication),
+        );
+      } on Object catch (error) {
+        // Never a token: the sign-in record holds none in the clear.
+        debugPrint('Development sign-in not started: $error');
+      }
     }
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),
@@ -84,9 +102,24 @@ Future<void> main() async {
                     ? 'Due ${localStamp(task.due.instant!)}'
                     : 'Reminder',
               ),
+        account: account,
       ),
     );
+    if (account != null) {
+      final session = account;
+      AppLifecycleListener(
+        // Shown and hidden, as in the preview.
+        onShow: () => session.shown(true),
+        onHide: () => session.shown(false),
+      );
+      session.restore().ignore();
+      // Also delivers the link a cold start was opened with.
+      AppLinks().stringLinkStream.listen(
+        (raw) => session.handleLink(raw).ignore(),
+      );
+    }
   } catch (_) {
+    await account?.close();
     await database?.close();
     runApp(const StorageFailureApp());
   }

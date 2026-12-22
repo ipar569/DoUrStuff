@@ -51,7 +51,9 @@ void main() {
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('account-read-model-');
-    server = FakeServer();
+    // Workers that read the real clock need a server at the real time: its
+    // snapshots expire a day after the server's own time.
+    server = FakeServer()..now = DateTime.now().toUtc();
     clock.now = start;
   });
   tearDown(() async {
@@ -498,7 +500,7 @@ void main() {
   testWidgets('the task screen shows an account profile and its notice', (
     tester,
   ) async {
-    final server = FakeServer();
+    final server = FakeServer()..now = DateTime.now().toUtc();
     Future<(AccountStore, AccountSyncWorker)> open() async {
       final db = AppDatabase(
         NativeDatabase.memory(setup: (db) => prepareSqlite(db, null)),
