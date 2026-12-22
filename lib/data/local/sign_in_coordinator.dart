@@ -52,6 +52,15 @@ final class SignInCoordinator {
   bool _closed = false;
   SignedInOwner? _verified;
 
+  /// The sealed refresh token each refresh in flight was claimed with, by
+  /// generation. Closing puts it back: the answer is lost then.
+  final _claims = <String, Uint8List>{};
+
+  /// Generations whose refresh outlived [_authTimeout] and is still with
+  /// the Auth server. Until it settles nobody sends another: the server may
+  /// be rotating the token, and the old one would then be refused.
+  final _late = <String>{};
+
   /// The access token of [_verified], with the instant it stops being
   /// handed out. Memory only.
   ({String token, int until})? _access;
@@ -125,6 +134,17 @@ final class SignInCoordinator {
 
   void close() {
     if (_closed) return;
+    // A refresh still in flight loses its answer: keep the token it was
+    // sent with, as for any refresh that went unanswered.
+    for (final MapEntry(key: generation, value: sealed) in _claims.entries) {
+      _db.execute(
+        "UPDATE auth_slot SET phase='active',secret=? "
+        "WHERE generation=? AND phase='refreshing'",
+        [sealed, generation],
+      );
+    }
+    _claims.clear();
+    _late.clear();
     _closed = true;
     _verified = null;
     _access = null;
@@ -205,10 +225,18 @@ final class SignInCoordinator {
   /// refresh successfully before using this identity to reopen an account DB.
   SignedInOwner? get retainedSession {
     if (_closed) return null;
-    final rows = _db.select(
-      "SELECT generation,owner FROM auth_slot "
-      "WHERE phase='active'",
-    );
+    // A refresh past the bound still holds the session: it has not ended.
+    final rows = _db
+        .select(
+          "SELECT generation,owner,phase FROM auth_slot "
+          "WHERE phase IN ('active','refreshing')",
+        )
+        .where(
+          (row) =>
+              row['phase'] == 'active' ||
+              _late.contains(row['generation'] as String),
+        )
+        .toList();
     if (rows.isEmpty) return null;
     return (
       generation: rows.single['generation'] as String,
@@ -371,8 +399,24 @@ final class SignInCoordinator {
     return _redeem(generation, code);
   }
 
-  Future<SignInResult> refresh(SignedInOwner lease) =>
-      _redeem(lease.generation, null, refreshOwner: lease.owner);
+  /// Answered within [_authTimeout]: [SignInResult.unavailable] once it
+  /// passes. The request itself is not abandoned. Its answer is still
+  /// stored when it comes, and until then no second refresh is sent.
+  Future<SignInResult> refresh(SignedInOwner lease) {
+    final generation = lease.generation;
+    if (_late.contains(generation)) {
+      return Future.value(SignInResult.unavailable);
+    }
+    final settled = _redeem(generation, null, refreshOwner: lease.owner);
+    return settled.timeout(
+      _authTimeout,
+      onTimeout: () {
+        _late.add(generation);
+        settled.whenComplete(() => _late.remove(generation)).ignore();
+        return SignInResult.unavailable;
+      },
+    );
+  }
 
   Future<SignInResult> _redeem(
     String generation,
@@ -403,6 +447,21 @@ final class SignInCoordinator {
       _db.execute('ROLLBACK');
       rethrow;
     }
+    if (!exchange) _claims[generation] = row['secret'] as Uint8List;
+    try {
+      return await _settle(generation, code, row, claimed);
+    } finally {
+      if (!exchange) _claims.remove(generation);
+    }
+  }
+
+  Future<SignInResult> _settle(
+    String generation,
+    String? code,
+    Row row,
+    String claimed,
+  ) async {
+    final exchange = code != null;
     final owner = row['owner'] as String?;
     var failure = SignInResult.storageUnavailable;
     try {
@@ -419,12 +478,8 @@ final class SignInCoordinator {
         session = await _provider.exchange(code, secret).timeout(_authTimeout);
       } else {
         try {
-          session = await _provider
-              .refresh(secret)
-              .timeout(
-                _authTimeout,
-                onTimeout: () => throw const SignInUnavailable(),
-              );
+          // Not bounded here: see [refresh].
+          session = await _provider.refresh(secret);
         } on SignInUnavailable {
           // Nothing was refused. Put the same sealed record back, so being
           // offline when a token runs out does not end the session. If the

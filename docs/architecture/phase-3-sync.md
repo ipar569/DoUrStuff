@@ -384,7 +384,12 @@ for the one in flight and get its result. `close` waits for it too.
 
 **Bound.** Every Auth request has a bound, 30 seconds by default
 (`SignInCoordinator.defaultAuthTimeout`). A refresh that takes longer is
-treated as unanswered: the sealed record is put back, as for an outage. An
+answered as unanswered, but the request is not abandoned: the slot stays
+claimed until the Auth server answers, and no second refresh is sent
+meanwhile (it would present a token the server may be rotating). A late
+answer is stored as usual; a late "no answer" puts the sealed record
+back. Closing the coordinator meanwhile also puts it back: that answer is
+lost, and if the server did rotate, the next refresh is refused. An
 exchange that takes longer fails like a refused one, since its code works
 once. Preparing a sign-in that takes longer fails. So `close`, which
 waits for a refresh in flight, waits at most that long.

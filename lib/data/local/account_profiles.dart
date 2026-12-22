@@ -72,7 +72,10 @@ final class AccountProfiles {
   Future<String?> _accessToken(SignedInOwner lease) async {
     final held = _auth.accessToken(lease);
     if (held != null) return held;
-    if (_renewing?.lease != lease && !_auth.authorizes(lease)) {
+    // A refresh in flight, here or still with the Auth server past the
+    // bound, leaves the slot claimed: the session has not ended.
+    if (_renewing?.lease != lease &&
+        !_auth.authorizes(lease, alreadyOpen: true)) {
       // Signed out, replaced, or already refused: nothing to renew with.
       // If the journal moved on, give the profile up now, not at the next
       // sign-in call. Not awaited: retiring waits for the worker, which is
@@ -153,6 +156,11 @@ final class AccountProfiles {
       await _retire();
     }
   }
+
+  /// Gives [profile] up when it is still the open one, for one whose worker
+  /// stopped on its own. Does not sign out; a later [open] opens it anew.
+  Future<void> retire(AccountProfile profile) =>
+      identical(_current, profile) ? _retire() : Future.value();
 
   Future<bool> signOut(String generation) async {
     final cleared = _auth.signOut(generation);

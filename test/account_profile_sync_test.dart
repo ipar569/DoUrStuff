@@ -267,11 +267,55 @@ void main() {
         clock: clock,
         authTimeout: const Duration(milliseconds: 50),
       );
-      provider.hold = Completer();
+      final late = provider.hold = Completer();
       expect(await auth.refresh(lease), SignInResult.unavailable);
       expect(auth.retainedSession, lease);
+      // Still with the server, which may be rotating the token: nothing
+      // is sent again until it answers.
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      expect(provider.refreshes, 1);
       provider.hold = null;
+      late.complete();
+      await until(() => auth.accessToken(lease) != null, 'late answer');
+      expect(auth.accessToken(lease), 'synthetic-access-2');
+      expect(auth.retainedSession, lease);
       expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 2);
+    });
+
+    test('a late "no answer" puts the token back, and closing during a '
+        'late refresh keeps it too', () async {
+      final lease = await login();
+      Future<void> reopen() async {
+        auth.close();
+        auth = SignInCoordinator.open(
+          directory,
+          provider,
+          vault,
+          redirect,
+          clock: clock,
+          authTimeout: const Duration(milliseconds: 50),
+        );
+      }
+
+      await reopen();
+      final unanswered = provider.hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      provider.unanswered = true;
+      unanswered.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      provider
+        ..unanswered = false
+        ..hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      // Sent: the late answer had put the token back.
+      expect(provider.refreshes, 2);
+      // Closing loses the answer: the token it was sent with is kept.
+      await reopen();
+      provider.hold = null;
+      expect(auth.retainedSession, lease);
+      expect(await auth.refresh(lease), SignInResult.committed);
+      expect(provider.refreshes, 3);
     });
 
     test('an exchange that is never answered needs a new sign-in', () async {

@@ -8,7 +8,7 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 ## Current handoff — Phase 3.3 development sign-in, 22 December 2026
 
-Branch `claude/account-sign-in` from `origin/main` at `520743c`. No
+Branch `claude/account-sign-in` (PR 54) from `origin/main` at `520743c`. No
 schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
 `url_launcher` 6.3.3, the versions the development receiver already uses.
 
@@ -26,14 +26,21 @@ schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
   including a cold start's. The debug Android manifest declares the
   existing development redirect `app.dourstuff.probe://auth/callback`.
   The Windows runner forwards a launch whose only argument is that
-  callback to the window already open, as the receiver does; other
-  launches start as before.
+  callback to the window already open of the same executable, as the
+  receiver does; other launches start as before.
 - **Profile-manager activation items** from the 21 December review of PR 52:
   every Auth request is bounded (30 s by default), so `close` cannot wait
   on a stalled renewal; the profile's transport is closed with it; a
   request waiting for a renewal is released when the profile is given up,
   so sign-out and a new sign-in during a renewal do not wait for the Auth
-  server, and the late renewal is ignored.
+  server, and the late renewal is ignored. A refresh past the bound stays
+  claimed until it is answered and is not sent twice (review of PR 54).
+- **Review of PR 54.** Besides the late refresh: a profile closed by
+  another process is given up in turn with the other sign-in steps, and
+  only if it is still the one shown; the screen swap does not wait for a
+  frame while the app is hidden; the Windows forwarding event is named per
+  executable; while a session is kept offline the menu offers Try again
+  and Sign out, not a new sign-in that would end it.
 - **Test fixture.** `FakeServer` issues snapshots that expire a day after
   its own time, which was fixed at 21 December. Tests whose workers read
   the real clock started failing at 00:00 UTC on 22 December, on `main`
@@ -48,18 +55,22 @@ schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
   121 files, 0 changed.
 - `flutter analyze --no-pub`: no issues.
-- `flutter test --no-pub --timeout 120s`: 520 passed (504 before). New:
-  `test/account_sign_in_test.dart` (11: the flag, sign-in and callback,
+- `flutter test --no-pub --timeout 120s`: 522 passed (504 before). New:
+  `test/account_sign_in_test.dart` (12: the flag, sign-in and callback,
   ignored links, refusal, no browser, restart online and offline,
-  sign-out order, hidden app, the task screen swapping profiles, no
-  account control in the guest app) and 5 in
-  `test/account_profile_sync_test.dart` (bounded refresh and exchange,
-  close bounded during a stalled renewal, sign-out and a new sign-in
-  during a renewal). With the release removed, the last two time out.
+  sign-out order, signed out by another process, hidden app, the task
+  screen swapping profiles, no account control in the guest app) and 6 in
+  `test/account_profile_sync_test.dart` (a refresh past the bound answered
+  late and not sent twice, a late "no answer" and closing during a late
+  refresh keeping the token, an unanswered exchange, close bounded during
+  a stalled renewal, sign-out and a new sign-in during a renewal). With
+  the release removed, the last two time out.
 - `python tool/test_backend_sign_in.py --supabase <CLI> --dart <dart.bat>`:
   PASS, two installations converged; 2 refreshes, 4 access tokens.
 
 ### Emulator run, 22 December
+
+Run on the PR's first head (`e890d51`), before the review fixes above.
 
 Android 11 x86_64 emulator `DoUrStuff_API_30_x64`, debug build from
 `python tool/run_development_sign_in.py start` against the local stack
@@ -92,7 +103,12 @@ the local URL, the local publishable key and the epoch; no token.
   opening the account offline is still undecided (backlog).
 - No physical device, no packaged build, no two-device run with sign-in.
 - A debug build without the flag also declares the development redirect
-  in its manifest; the app does not listen for it.
+  in its manifest and turns off Flutter's own deep-link handling; the app
+  does not listen for it, and with the receiver installed too Android asks
+  which app opens the link.
+- A profile given up by another process closes its file before the task
+  screen swaps to the guest profile, so the screen can show the closed
+  profile's error for a frame. Sign-out and a new sign-in swap first.
 
 ### Next checks
 

@@ -10,6 +10,7 @@ import 'package:dourstuff/app/app.dart';
 import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/database.dart'
     show AppDatabase, prepareSqlite;
+import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/data/sync/sync_build_config.dart';
@@ -118,12 +119,13 @@ void main() {
     late _Provider provider;
     late FakeServer server;
     late AccountSession session;
+    late AccountProfiles profiles;
     late List<Uri> launched;
     var browser = true;
 
     AccountSession start({Future<void> Function()? afterSwap}) =>
         AccountSession(
-          AccountProfiles(
+          profiles = AccountProfiles(
             directory,
             provider,
             vault,
@@ -264,6 +266,27 @@ void main() {
       session = start();
       await session.restore();
       expect(session.profile, isNull);
+    });
+
+    test('signed out by another process: the guest profile is shown and the '
+        'account is given up', () async {
+      await signIn();
+      final profile = session.profile!;
+      final other = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        DevelopmentSignIn.redirect,
+      );
+      expect(other.signOut(profile.session.generation), isTrue);
+      other.close();
+      // The fake transport asks for no token; any request for one notices.
+      expect(await profiles.refresh(profile.session), SignInResult.ignored);
+      await until(() => session.profile == null, 'guest shown');
+      await until(() => !session.busy, 'step done');
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      expect(session.guestNotice.value, contains('signed out elsewhere'));
+      expect(session.canRetry, isFalse);
     });
 
     test('hidden, the account does not sync', () async {

@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
+#include <functional>
+#include <string>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -24,17 +27,31 @@ static bool IsSignInCallback(const std::vector<std::string>& arguments) {
   return scheme == kSignInCallback;
 }
 
+// One event per executable path: the link plugin forwards only to a window
+// of the same executable, so another copy must not count as the first one.
+static std::wstring ReadyEventName() {
+  wchar_t path[MAX_PATH];
+  const DWORD length = ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+  std::wstring executable(path, length);
+  std::transform(executable.begin(), executable.end(), executable.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+  return L"Local\\DoUrStuff.SignInCallback.Ready.1." +
+         std::to_wstring(std::hash<std::wstring>{}(executable));
+}
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
   // A sign-in callback goes to the window already open, so one process owns
-  // the sign-in record and the account profile. The first instance creates
-  // the event and signals it once its window (and the link plugin) exists.
-  // Any other launch starts as before. Never resend an ambiguous delivery.
-  HANDLE ready = ::CreateEventW(nullptr, TRUE, FALSE,
-                                L"Local\\DoUrStuff.SignInCallback.Ready.1");
+  // the sign-in record and the account profile. The first instance of this
+  // executable creates the event and signals it once its window (and the
+  // link plugin) exists. Any other launch starts as before. Never resend an
+  // ambiguous delivery. Built in every mode, so release CI compiles it; only
+  // debug builds with the flag act on the link.
+  HANDLE ready =
+      ::CreateEventW(nullptr, TRUE, FALSE, ReadyEventName().c_str());
   const bool primary = ready && ::GetLastError() != ERROR_ALREADY_EXISTS;
   if (ready && !primary) {
     if (IsSignInCallback(command_line_arguments)) {

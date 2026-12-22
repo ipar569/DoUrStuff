@@ -54,7 +54,18 @@ final class AccountSession extends ChangeNotifier {
     required this._launch,
     required this._backend,
     Future<void> Function()? afterSwap,
-  }) : _afterSwap = afterSwap ?? (() => SchedulerBinding.instance.endOfFrame);
+  }) : _afterSwap = afterSwap ?? _nextFrame;
+
+  /// No frame comes while the app is hidden: the screen is drawn again
+  /// when it is shown, so giving the profile up does not wait for that.
+  static Future<void> _nextFrame() {
+    final binding = SchedulerBinding.instance;
+    if (!binding.framesEnabled) return Future.value();
+    return binding.endOfFrame.timeout(
+      const Duration(seconds: 1),
+      onTimeout: () {},
+    );
+  }
 
   /// Opens the installation's development sign-in record under [support],
   /// apart from the guest profile and the development preview. Throws when
@@ -236,18 +247,25 @@ final class AccountSession extends ChangeNotifier {
     _needsSignIn = false;
     _say('');
     accountNotice.value = describe(null, backend: _backend);
-    _statuses = opened.worker?.statuses.listen(_onStatus);
+    _statuses = opened.worker?.statuses.listen(
+      (status) => _onStatus(opened, status),
+    );
     notifyListeners();
     if (_shown) opened.worker?.resume();
   }
 
-  void _onStatus(SyncStatus status) {
+  void _onStatus(AccountProfile from, SyncStatus status) {
+    if (!identical(_profile, from)) return;
     if (status.phase == SyncPhase.closed) {
-      // Closed under us: another process replaced the session.
-      if (_profile != null) {
-        _detach().ignore();
+      // Closed under us: another process replaced the session or the
+      // account file. In turn with the other steps, and only for this
+      // profile: a newer one opened meanwhile stays.
+      _step(() async {
+        if (!identical(_profile, from)) return;
+        await _detach();
+        await _profiles.retire(from);
         _say('The account was signed out elsewhere on this device.');
-      }
+      }).ignore();
       return;
     }
     _needsSignIn = status.phase == SyncPhase.signInRequired;
@@ -343,13 +361,13 @@ class AccountMenu extends StatelessWidget {
       itemBuilder: (_) => [
         if (!signedIn && session.canRetry)
           const PopupMenuItem(value: 'retry', child: Text('Try again')),
-        if (!signedIn || session.needsSignIn)
+        // A kept session is not offered for replacement: a new sign-in
+        // while offline would end it. Sign out first to sign in anew.
+        if (signedIn ? session.needsSignIn : !session.canRetry)
           PopupMenuItem(
             value: 'sign-in',
             child: Text(
-              signedIn || session.canRetry
-                  ? 'Sign in again'
-                  : 'Sign in with GitHub (development)',
+              signedIn ? 'Sign in again' : 'Sign in with GitHub (development)',
             ),
           ),
         if (signedIn || session.canRetry)
