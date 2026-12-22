@@ -27,12 +27,12 @@ PIN was set for the Keystore check and cleared at the end.
 | Internet | The emulator's Wi-Fi and mobile data were off, so it had no default route. `svc wifi enable` and `svc data enable` restored it. The emulator was started with `-dns-server 8.8.8.8,1.1.1.1` |
 | GitHub account | The user signed in on github.com in the emulator's Chrome. By the user's choice this was their own GitHub account, not a synthetic one. Only the local stack saw it. Its local Auth user and server data were deleted afterwards, and it is not named here |
 | Two-factor | GitHub showed only its passkey page. Chrome 83 has no WebAuthn, and the page's More options menu did not open. Loading `https://github.com/sessions/two-factor/app` in the same tab gave the authenticator-code page |
-| Expired attempt | GitHub came back to local Auth's `/callback` after the app's attempt had expired. Auth answered "OAuth state has expired" and sent the browser to its site URL `127.0.0.1:3000`, which nothing serves. The app got no callback and still showed "Finish signing in with GitHub in the browser." |
+| Expired attempt | GitHub came back to local Auth's `/callback` long after the attempt began, after the two-factor detour. Local Auth's own OAuth state had expired, and it answered "OAuth state has expired" and sent the browser to its site URL `127.0.0.1:3000`, which nothing serves. The app got no callback and still showed "Finish signing in with GitHub in the browser." |
 | Sign-in | A new attempt from the account menu went straight through, because GitHub kept its session. Local Auth logged `/authorize` 302, `/callback` 302 and `/token` 200. The app showed "Signed in (development) and syncing with 127.0.0.1" and "Last sync completed". Journal `active` with a 40-byte sealed secret |
 | Upload | A task added in the app reached the server: one task row with that title for the owner. The guest task was neither on the server nor in the account view |
 | Sign-out | The guest profile and its task shown with "Signed out. These are the tasks saved on this device." Journal `guest,1,1,1` |
 | Replay | A second sign-in reopened the same account profile with its task. Its callback URL was captured from Chrome's DevTools socket (`adb forward`) into a private file and never printed. Its `attempt` matched the journal's generation. It was delivered again with an implicit VIEW intent and the app came to the front. The journal's phase, generation and sealed secret were unchanged, and local Auth got no new `/token` request (66 before, 66 after). The app stayed signed in. The file was then deleted |
-| Cleanup | Signed out (`guest,1,1,1`). `run_development_sign_in.py stop` removed the port mapping and session folder. The account's Auth user and `account_state` were deleted: no Auth users remain, and no rows for that owner remain in the 25 `sync_private` tables with an owner. PIN cleared, emulator stopped |
+| Cleanup | Signed out (`guest,1,1,1`). `run_development_sign_in.py stop` removed the port mapping and session folder. The account's Auth user and `account_state` were deleted: no Auth users remain, and no rows for that owner remain in the 25 `sync_private` tables with an owner. PIN cleared, emulator stopped. **Not cleaned:** the emulator's Chrome is still signed in to github.com with that account and holds its saved password, and the account's grant to the development OAuth app was not revoked. The user is to sign out and remove the password in the emulator (or wipe the AVD) and revoke the grant on GitHub; until then, do not reuse this AVD's Chrome for other work |
 
 ### Keystore profile probe
 
@@ -70,9 +70,15 @@ handle. Synthetic inputs only; no browser or backend.
 
 ### Next checks
 
-1. A two-installation run with development sign-in (emulator and a second
+1. Before any further browser work on `DoUrStuff_API_30_x64`: confirm the
+   user has signed out of github.com there (see Cleanup above).
+2. The in-app sign-in on Windows, needed for the 3.2 exit (the local build
+   needs the VS C++ ATL component, which needs the user's approval to
+   install; or use a CI-built artifact). With it, repeat a cold restart,
+   cancellation and sign-out with unsent edits in the app.
+3. A two-installation run with development sign-in (emulator and a second
    client) against the local stack.
-2. The remaining activation items in the backlog, then S3 and R1.
+4. The remaining activation items in the backlog, then S3 and R1.
 
 ## Handoff — Phase 3.3 development sign-in, 22 December 2026
 
