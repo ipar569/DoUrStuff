@@ -6,7 +6,75 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Phase 3.3 development sign-in, 22 December 2026
+## Current handoff — S1 GitHub sign-in on the Android emulator, 22 December 2026
+
+Branch `claude/s1-android-exchange` from `origin/main` at `669b293`.
+Evidence only: no code, schema, migration or wire change. Both runs used
+builds of `669b293` (PR 54).
+
+### GitHub exchange in the app
+
+Android 11 x86_64 emulator `DoUrStuff_API_30_x64` (Google APIs build
+`RSR1.240422.006/12134477`, Chrome 83.0.4103.106). Debug build from
+`python tool/run_development_sign_in.py start` against the local stack
+(`127.0.0.1:54321` through `adb reverse`). Local Auth had GitHub enabled
+with the development OAuth app "DoUrStuff Local Development"; its secret
+stays in the container environment. With the user's approval a throwaway
+PIN was set for the Keystore check and cleared at the end.
+
+| Step | Observed |
+| --- | --- |
+| Internet | The emulator's Wi-Fi and mobile data were off, so it had no default route. `svc wifi enable` and `svc data enable` restored it. The emulator was started with `-dns-server 8.8.8.8,1.1.1.1` |
+| GitHub account | The user signed in on github.com in the emulator's Chrome. By the user's choice this was their own GitHub account, not a synthetic one. Only the local stack saw it. Its local Auth user and server data were deleted afterwards, and it is not named here |
+| Two-factor | GitHub showed only its passkey page. Chrome 83 has no WebAuthn, and the page's More options menu did not open. Loading `https://github.com/sessions/two-factor/app` in the same tab gave the authenticator-code page |
+| Expired attempt | GitHub came back to local Auth's `/callback` after the app's attempt had expired. Auth answered "OAuth state has expired" and sent the browser to its site URL `127.0.0.1:3000`, which nothing serves. The app got no callback and still showed "Finish signing in with GitHub in the browser." |
+| Sign-in | A new attempt from the account menu went straight through, because GitHub kept its session. Local Auth logged `/authorize` 302, `/callback` 302 and `/token` 200. The app showed "Signed in (development) and syncing with 127.0.0.1" and "Last sync completed". Journal `active` with a 40-byte sealed secret |
+| Upload | A task added in the app reached the server: one task row with that title for the owner. The guest task was neither on the server nor in the account view |
+| Sign-out | The guest profile and its task shown with "Signed out. These are the tasks saved on this device." Journal `guest,1,1,1` |
+| Replay | A second sign-in reopened the same account profile with its task. Its callback URL was captured from Chrome's DevTools socket (`adb forward`) into a private file and never printed. Its `attempt` matched the journal's generation. It was delivered again with an implicit VIEW intent and the app came to the front. The journal's phase, generation and sealed secret were unchanged, and local Auth got no new `/token` request (66 before, 66 after). The app stayed signed in. The file was then deleted |
+| Cleanup | Signed out (`guest,1,1,1`). `run_development_sign_in.py stop` removed the port mapping and session folder. The account's Auth user and `account_state` were deleted: no Auth users remain, and no rows for that owner remain in the 25 `sync_private` tables with an owner. PIN cleared, emulator stopped |
+
+### Keystore profile probe
+
+Same emulator, PIN set, `dumpsys trust` `deviceLocked=0`. Built with
+`flutter build apk --debug --no-pub --target-platform android-x64 -t tool/credential_record_probe.dart`
+(APK SHA-256 `e17aa3e0c1b04f2826711a71af39c0e887110cfb1c2711a97d22d1edb9fa03c5`).
+Installed over the sign-in build, with a new
+`files/credential-record-probe`. Each phase ran in its own process using the
+[native probe procedure](#native-recovery-evidence):
+`profile-seed` gave `passed profile-seed`; after a force-stop,
+`profile-reopen` gave `passed profile-reopen`. As
+[described](#synthetic-native-profile-probe), these modes cancel a login,
+reject its stale callback, sign in, install an empty snapshot and commit an
+offline task. They then reject a cold open, refresh through the Android
+Keystore vault, match the pending operation, sign out and reject the old
+handle. Synthetic inputs only; no browser or backend.
+
+### Not verified or not done
+
+- No physical device, OEM Keystore or hardware protection level.
+- Windows: the in-app sign-in was not run (the local build lacks VS C++
+  ATL). Only the earlier warm exchange through the development receiver
+  ran on Windows.
+- This run did not repeat a cold restart with the GitHub session,
+  cancellation, or sign-out with unsent edits. The restart was seen with
+  the magic-link stand-in on `e890d51`; the coordinator tests and the probe
+  cover the rest.
+- Sign-out is local only. The session's refresh token stays valid on the
+  server until it expires. This follows the design (sign-out never waits for
+  the Auth server); revoking on the server is not built.
+- An attempt that expires while the user is still on GitHub leaves the
+  browser on an unreachable page. The app keeps its "Finish signing in"
+  notice until the next sign-in. Both are in the backlog.
+- No two-installation run with sign-in.
+
+### Next checks
+
+1. A two-installation run with development sign-in (emulator and a second
+   client) against the local stack.
+2. The remaining activation items in the backlog, then S3 and R1.
+
+## Handoff — Phase 3.3 development sign-in, 22 December 2026
 
 Branch `claude/account-sign-in` (PR 54) from `origin/main` at `520743c`. No
 schema, migration or wire change. New dependencies: `app_links` 7.2.2 and

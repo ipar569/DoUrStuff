@@ -21,11 +21,11 @@ goes in [re-plan verification](verification/replan.md).
 | L4 calendar | Done locally (PR 47): agenda and month views over due dates, with later occurrences of repeating tasks computed for display. See [calendar v1](architecture/calendar-v1.md). Open: add a task on a chosen day, drag to reschedule, week view, installed-device checks |
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
-| S1 finish Phase 3.2 | In progress. Dormant profile lifecycle merged (PR 38). Open: one correlated Android browser exchange with replay and sign-out, and the synthetic profile probe with Android Keystore |
-| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). Open: the real GitHub page (S1), a Windows run, a two-installation run with sign-in |
+| S1 finish Phase 3.2 | Done on the Android 11 emulator, 22 December: dormant profile lifecycle merged (PR 38); the real GitHub page in the app signed in, uploaded a task without the guest task, signed out and ignored a replayed callback; the synthetic profile probe passed with Android Keystore ([evidence](verification/phase-3.md)). Open, as separate gates: a physical device and OEM Keystore, the in-app sign-in on Windows |
+| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). On 22 December the real GitHub page ran in the app on the emulator (S1). Open: a Windows run, a two-installation run with sign-in |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** S1 (the real GitHub exchange on the Android emulator, now in the app, and the Keystore probe), a two-installation run with development sign-in, then S3 and R1.
+**Next:** a two-installation run with development sign-in, the activation items below, then S3 and R1.
 
 ## Phase 1: foundation
 
@@ -82,12 +82,12 @@ backend's origin, client key and server epoch are build configuration,
 decided by the user on 21 December; a build without them runs as a
 guest. A debug build with a development flag now signs in, shows the
 account profile on the task screen and signs out; on the emulator it ran
-against the local stack with a magic link in place of the GitHub page.
-Next is the real GitHub exchange in the app (S1).
-Milestone 3.2 still has
-open: live Android browser exchange, replay and sign-out (emulator for local
-work; physical device stays a separate gate) and the profile probe with
-Android Keystore; the dormant profile lifecycle merged in PR 38. See the
+against the local stack with a magic link in place of the GitHub page, and
+on 22 December with the real GitHub page (S1): sign-in, upload, sign-out and
+an ignored replay, plus the profile probe with Android Keystore. Next is a
+two-installation run with sign-in. Milestone 3.2 still has open a physical
+device with OEM Keystore evidence and the in-app sign-in on Windows; the
+dormant profile lifecycle merged in PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
 [delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
@@ -531,6 +531,22 @@ PR 38):
   token, so the attempt can be repeated; a refused one still destroys it.
 - Add tests for a newer-schema file and for a matching profile with an empty
   `account_state` on the account path.
+- From the S1 run (22 December): when an attempt expires while the user is
+  on GitHub, local Auth sends the browser to its site URL, which nothing
+  serves, and the app keeps "Finish signing in with GitHub in the browser."
+  until the next sign-in. Clear the notice when the attempt expires, and
+  choose a page the browser can show.
+- Decide whether sign-out also revokes the session on the server. Today it
+  is local only, by design, so the refresh token stays valid until it
+  expires.
+
+22 December S1. On the Android 11 emulator the real GitHub page signed in
+through the app against the local stack, uploaded a task without the guest
+task, signed out, and ignored a replayed callback captured from that
+sign-in. The synthetic profile probe passed `profile-seed` and
+`profile-reopen` with Android Keystore. GitHub's passkey page does not work
+in the emulator's Chrome 83; its authenticator-code page does. See the
+[S1 handoff](verification/phase-3.md).
 
 ## Phase 4: recurrence, calendar and reminders
 
