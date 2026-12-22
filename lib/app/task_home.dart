@@ -26,8 +26,13 @@ class TaskHome extends StatefulWidget {
     this.reminders,
     this.deviceZone = 'UTC',
     this.notice,
+    this.accountAction,
   });
   final TaskRepository repository;
+
+  /// The account control in the app bar, in a build with development
+  /// sign-in. Null in the guest app.
+  final Widget? accountAction;
 
   /// Shown above the task list while a development preview is open.
   final ValueListenable<String>? notice;
@@ -607,6 +612,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             ],
           ),
           actions: [
+            ?widget.accountAction,
             IconButton(
               tooltip: 'Storage information',
               icon: const Icon(Icons.cloud_off_outlined),
@@ -670,17 +676,25 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                                   style: TextStyle(color: tokens.muted),
                                 ),
                                 const SizedBox(height: 24),
-                                if (widget.notice != null) ...[
+                                if (widget.notice != null)
                                   ValueListenableBuilder<String>(
                                     valueListenable: widget.notice!,
-                                    builder: (context, text, _) => Text(
-                                      text,
-                                      key: const ValueKey('notice'),
-                                      style: TextStyle(color: tokens.muted),
-                                    ),
+                                    // Nothing to say takes no space.
+                                    builder: (context, text, _) => text.isEmpty
+                                        ? const SizedBox.shrink()
+                                        : Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 16,
+                                            ),
+                                            child: Text(
+                                              text,
+                                              key: const ValueKey('notice'),
+                                              style: TextStyle(
+                                                color: tokens.muted,
+                                              ),
+                                            ),
+                                          ),
                                   ),
-                                  const SizedBox(height: 16),
-                                ],
                                 captureForm(),
                                 const SizedBox(height: 24),
                                 if (!calendar) ...[

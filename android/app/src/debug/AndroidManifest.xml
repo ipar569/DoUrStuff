@@ -4,4 +4,18 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- Development sign-in (debug builds only): the browser returns to
+             the existing development redirect. The app reads the link
+             through app_links, so Flutter's own deep-link handler is off. -->
+        <activity android:name=".MainActivity">
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="app.dourstuff.probe" android:host="auth" android:path="/callback"/>
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

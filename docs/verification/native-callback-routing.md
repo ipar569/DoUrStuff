@@ -53,6 +53,21 @@ Expect `guest,1,1,1`. Keep the raw redirect, OAuth code, launch URL and
 credentials out of diagnostics. Remove the run's reverse mapping when
 finished. The receiver uses only its dedicated sign-in journal.
 
+## Main app with development sign-in
+
+The app itself now routes the same redirect in a debug build with
+`DOURSTUFF_DEVELOPMENT_SIGN_IN=true` and the three sync values
+([development sign-in](../architecture/phase-3-sync.md#development-sign-in)).
+Uninstall the receiver package first, or Android offers a chooser for the
+scheme. On an emulator against the local stack,
+`python tool/run_development_sign_in.py start --device SERIAL` builds,
+installs and launches it; after **Sign in with GitHub (development)**,
+`complete <session>` stands in for the GitHub page with a magic link for
+the same PKCE challenge (`--replay SECONDS` delivers the callback again),
+and `stop <session>` deletes the synthetic users. Android needs a screen
+lock for the credential store. On Windows register the scheme for the
+app's executable as below; a callback launch then goes to the open window.
+
 ## Historical disposable probe
 
 Use a disposable checkout of the revision named in the [Phase 3 handoff](phase-3.md).

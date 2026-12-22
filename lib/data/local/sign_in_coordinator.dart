@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -34,6 +35,7 @@ final class SignInCoordinator {
     this._redirect,
     this._backend,
     this._clock,
+    this._authTimeout,
   );
 
   final Database _db;
@@ -42,6 +44,11 @@ final class SignInCoordinator {
   final Uri _redirect;
   final Uri _backend;
   final Clock _clock;
+
+  /// Longest wait for one answer from the Auth server. A refresh that takes
+  /// longer counts as unanswered, so nothing that waits for a refresh (a
+  /// sync request, closing the profiles) waits on a stalled connection.
+  final Duration _authTimeout;
   bool _closed = false;
   SignedInOwner? _verified;
 
@@ -50,12 +57,16 @@ final class SignInCoordinator {
   ({String token, int until})? _access;
   static const _lifetime = Duration(minutes: 10);
 
+  /// See [_authTimeout].
+  static const defaultAuthTimeout = Duration(seconds: 30);
+
   static SignInCoordinator open(
     Directory installation,
     SignInProvider provider,
     CredentialProtection vault,
     Uri redirect, {
     Clock clock = const SystemClock(),
+    Duration authTimeout = defaultAuthTimeout,
   }) {
     final backend = provider.backend;
     if (!redirect.hasScheme ||
@@ -102,6 +113,7 @@ final class SignInCoordinator {
         redirect,
         backend,
         clock,
+        authTimeout,
       );
       coordinator._expire();
       return coordinator;
@@ -232,7 +244,9 @@ final class SignInCoordinator {
     _access = null;
     final target = _redirect.replace(queryParameters: {'attempt': generation});
     try {
-      final prepared = await _provider.prepareGithub(target);
+      final prepared = await _provider
+          .prepareGithub(target)
+          .timeout(_authTimeout);
       if (!_current(generation, 'preparing')) return null;
       if (prepared.verifier.isEmpty) throw StateError('Missing verifier.');
       final sealed = await _vault.seal(
@@ -400,10 +414,17 @@ final class SignInCoordinator {
       failure = SignInResult.reauthenticate;
       final VerifiedSession session;
       if (exchange) {
-        session = await _provider.exchange(code, secret);
+        // An exchange that takes too long fails like a refused one: the
+        // code works once, so it cannot be tried again.
+        session = await _provider.exchange(code, secret).timeout(_authTimeout);
       } else {
         try {
-          session = await _provider.refresh(secret);
+          session = await _provider
+              .refresh(secret)
+              .timeout(
+                _authTimeout,
+                onTimeout: () => throw const SignInUnavailable(),
+              );
         } on SignInUnavailable {
           // Nothing was refused. Put the same sealed record back, so being
           // offline when a token runs out does not end the session. If the
