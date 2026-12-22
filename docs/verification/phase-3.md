@@ -6,7 +6,103 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — S1 GitHub sign-in on the Android emulator, 22 December 2026
+## Current handoff — S1 in-app sign-in on Windows, 22 December 2026
+
+Branch `claude/s1-windows-sign-in` from `origin/main` at `589bd9e`.
+Evidence only: no code, schema, migration or wire change.
+
+### Setup
+
+Windows 11 Home 10.0.26300, with the user's approval to install the VS C++
+ATL component, which the local build lacked; `flutter build windows
+--release --no-pub` then succeeded. Debug build of `589bd9e` with
+`DOURSTUFF_SYNC_URL=http://127.0.0.1:54321`, the local publishable key and
+epoch, and `DOURSTUFF_DEVELOPMENT_SIGN_IN=true` (runner SHA-256
+`26e9567c7abaf0809e284518f802421b8bb807925c3a344bec68aab2d51350ff`).
+Local stack `dourstuff-local` with the development OAuth app. The
+current user's `app.dourstuff.probe` handler was pointed at this build for
+the run and restored afterwards to its earlier command. The GitHub account
+was the user's own, as in the [Android run](#handoff--s1-github-sign-in-on-the-android-emulator-22-december-2026);
+it is not named here. The user's default browser was already signed in to
+GitHub, so after the first sign-in GitHub returned without a page.
+
+The first run was started from a terminal and driven by the user. The
+second ran under `flutter run`. After its first sign-in the steps were
+called through the debug VM service: the session's own `signIn()` and
+`signOut()`, the quick-add form's own save (`capture()`) with the title
+set in its field, and, for the cancellation only,
+`AccountProfiles.begin()`, which records a pending attempt without
+opening the browser. Two temporary hooks were loaded by hot reload
+only to reach those objects and were then reverted; the built files did
+not contain them. Offline means the local API gateway container was
+stopped (`curl` exit 7 on port 54321).
+
+| Step | Observed |
+| --- | --- |
+| Sign-in | From the account menu. The browser's callback started a second process, which handed it to the open window and exited: one process remained. Local Auth logged `/callback` 302 and `/token` 200. Journal `active` with a 294-byte sealed secret |
+| Upload | A task added in the app was `acknowledged` with an applied receipt, one task row on the server. The guest profile had no tasks |
+| Cold restart | The app was closed and started again under `flutter run`. It reopened the account profile without the browser: one new `/token` 200, journal still `active` |
+| Online add | Saved and `acknowledged` (operation 2) |
+| Offline add | Saved as `pending` (operation 3) with no form error; the notice went from "Syncing." to "The backend could not be reached. Changes are kept on this device; retrying." |
+| Offline sign-out | "Signed out. These are the tasks saved on this device." Journal `guest,1,1,1`; operation 3 still `pending` in the account's file |
+| Sign-in again | With the gateway back, the same account profile opened. Operation 3 uploaded: all three `acknowledged`/`applied`, 3 task rows on the server, "Last sync completed" |
+| Cancellation | After `signOut()`, `AccountProfiles.begin()` began a sign-in without opening the browser (journal `pending`). `Start-Process` on `...?attempt=<that generation>&error=access_denied` went through the Windows handler to the open window: "Sign-in was cancelled or refused. Nothing was changed.", journal `guest,1,1,1`, no `/token` request, one process |
+| Stale callback | The same cancelled generation with a synthetic `code`: ignored. Journal, notice and `/token` count (70) unchanged |
+| Replay | After a new sign-in (`active`, `/token` 71), a callback for that active generation with a synthetic `code`: ignored. Same generation, still signed in, `/token` still 71 |
+| Cleanup | Signed out (`guest,1,1,1`), app stopped, handler restored, temporary hooks reverted. The account's Auth user and `account_state` were deleted: no Auth users remain and no rows for that owner remain in the 24 `sync_private` tables with an `owner_id` column. The local app data under `%APPDATA%\app.dourstuff` was left in place: a guest profile with one task the user added, and the signed-out account file |
+
+### Reported but not reproduced
+
+Four user reports in two runs, all on the account profile:
+
+1. First run, online, before the first successful add: twice, adding did
+   not work.
+2. First run, gateway stopped: an add and then Sign out left no trace.
+   The journal stayed `active`, the account file had no new operation,
+   and the user saw the app still signed in.
+3. Second run, gateway stopped: an add failed. The sign-out that followed
+   worked (journal `guest` at 23:00:42).
+
+What the screen showed ("Could not save", or nothing at all) was not
+recorded for any of them. That matters: the form shows only "Could not
+save" and logs nothing when the save throws, but `capture()` also returns
+without a message while an earlier save is still running, and a sign-in
+step such as sign-out waits behind any earlier step. The app was idle
+each time and synced once the gateway was back. The same steps through
+the form's own save and the session's own calls worked (table above).
+This is in the backlog.
+
+### Not verified or not done
+
+- No packaged (MSIX) or release build with sign-in; debug build only.
+- The stale and replayed callbacks used synthetic codes. The coordinator
+  checks the attempt before any network call, which the unchanged
+  `/token` counts show; a replay with a real captured code ran on Android.
+- The cancellation was a simulated denial delivered through the handler,
+  not the Cancel button on GitHub's page.
+- Sign-out is local only (as on Android): the refresh token stays valid on
+  the server until it expires.
+- On Android, cancellation and sign-out with unsent edits ran only in the
+  synthetic profile probe, not in the app.
+- No physical Android device or OEM Keystore. No two-installation run
+  with sign-in.
+
+### Next checks
+
+1. The user-reported add and sign-out failures on Windows: reproduce
+   with a person at the keyboard under `flutter run`, then find the cause.
+2. A two-installation run with development sign-in (emulator and Windows)
+   against the local stack.
+3. Android in the app: cancellation, a stale callback and sign-out with
+   unsent edits (so far only the synthetic profile probe), and a cold
+   restart with the GitHub session. Needed for the 3.2 exit.
+4. Before any further browser work on `DoUrStuff_API_30_x64`: confirm the
+   user has signed out of github.com there and removed the saved
+   password. The user's grant to the development OAuth app still stands
+   (it was used again here); revoke it on GitHub when testing ends.
+5. The remaining activation items in the backlog, then S3 and R1.
+
+## Handoff — S1 GitHub sign-in on the Android emulator, 22 December 2026
 
 Branch `claude/s1-android-exchange` from `origin/main` at `669b293`.
 Evidence only: no code, schema, migration or wire change. Both runs used
