@@ -63,6 +63,7 @@ final class SignInCoordinator {
   /// with is put back, as on close: a connection that never fails must not
   /// hold the session for good.
   final _late = <String, Object>{};
+  final _caps = <Timer>{};
   Duration get _lateCap => _authTimeout * 10;
 
   /// Puts back the sealed token [generation]'s refresh was claimed with,
@@ -159,6 +160,10 @@ final class SignInCoordinator {
     }
     _claims.clear();
     _late.clear();
+    for (final cap in _caps) {
+      cap.cancel();
+    }
+    _caps.clear();
     _closed = true;
     _verified = null;
     _access = null;
@@ -430,14 +435,21 @@ final class SignInCoordinator {
         late final Timer cap;
         void end() {
           cap.cancel();
+          _caps.remove(cap);
           if (identical(_late[generation], mark)) _late.remove(generation);
         }
 
         cap = Timer(_lateCap, () {
           if (!identical(_late[generation], mark)) return;
-          _putBack(generation);
-          end();
+          try {
+            _putBack(generation);
+          } on Object {
+            // Not put back: lost like an unanswered refresh.
+          } finally {
+            end();
+          }
         });
+        _caps.add(cap);
         settled.whenComplete(end).ignore();
         return SignInResult.unavailable;
       },
@@ -476,7 +488,15 @@ final class SignInCoordinator {
     final sealed = row['secret'] as Uint8List;
     if (!exchange) _claims[generation] = sealed;
     try {
-      return await _settle(generation, code, row, claimed);
+      // A refresh writes only while the claim is still its own: after the
+      // cap put its token back, a newer refresh may hold the same slot.
+      return await _settle(
+        generation,
+        code,
+        row,
+        claimed,
+        () => exchange || identical(_claims[generation], sealed),
+      );
     } finally {
       // Unless put back meanwhile and claimed again by a newer refresh.
       if (identical(_claims[generation], sealed)) _claims.remove(generation);
@@ -488,8 +508,10 @@ final class SignInCoordinator {
     String? code,
     Row row,
     String claimed,
+    bool Function() mine,
   ) async {
     final exchange = code != null;
+    bool held() => mine() && _current(generation, claimed);
     final owner = row['owner'] as String?;
     var failure = SignInResult.storageUnavailable;
     try {
@@ -497,7 +519,7 @@ final class SignInCoordinator {
         _context(exchange ? 'verifier' : 'session', generation, owner),
         row['secret'] as Uint8List,
       );
-      if (!_current(generation, claimed)) return SignInResult.ignored;
+      if (!held()) return SignInResult.ignored;
       failure = SignInResult.reauthenticate;
       final VerifiedSession session;
       if (exchange) {
@@ -513,7 +535,7 @@ final class SignInCoordinator {
           // offline when a token runs out does not end the session. If the
           // server did rotate the token and only its answer was lost, the
           // next refresh is refused and sign-in is asked for then.
-          if (_closed) return SignInResult.ignored;
+          if (_closed || !mine()) return SignInResult.ignored;
           _db.execute(
             "UPDATE auth_slot SET phase='active',secret=? "
             "WHERE generation=? AND phase='refreshing'",
@@ -523,16 +545,15 @@ final class SignInCoordinator {
               ? SignInResult.unavailable
               : SignInResult.ignored;
         } catch (_) {
+          if (!held()) return SignInResult.ignored;
           if (_verified?.generation == generation) _access = null;
           // The claim already destroyed the token. Keep the generation so
           // an open offline profile can still be used and signed out. A
           // claimed slot cannot authorize a reopen or another rotation.
-          return _current(generation, claimed)
-              ? SignInResult.reauthenticate
-              : SignInResult.ignored;
+          return SignInResult.reauthenticate;
         }
       }
-      if (!_current(generation, claimed)) return SignInResult.ignored;
+      if (!held()) return SignInResult.ignored;
       if (session.backend != _backend ||
           !isAccountUuid(session.owner) ||
           (owner != null && session.owner != owner) ||
@@ -549,7 +570,7 @@ final class SignInCoordinator {
         _context('session', generation, session.owner),
         session.refreshToken,
       );
-      if (_closed) return SignInResult.ignored;
+      if (_closed || !mine()) return SignInResult.ignored;
       final now = _now;
       _db.execute(
         "UPDATE auth_slot SET phase='active',owner=?,secret=?,expires=NULL "
@@ -571,7 +592,7 @@ final class SignInCoordinator {
       _expire();
       return SignInResult.ignored;
     } catch (_) {
-      if (_closed) return SignInResult.ignored;
+      if (_closed || !mine()) return SignInResult.ignored;
       if (_verified?.generation == generation) _access = null;
       _db.execute('$_clear WHERE generation=? AND phase=?', [
         generation,

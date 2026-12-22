@@ -342,6 +342,40 @@ void main() {
       expect(provider.refreshes, 2);
     });
 
+    test(
+      'a refresh that settles after the cap leaves a newer one alone',
+      () async {
+        final lease = await login();
+        auth.close();
+        auth = SignInCoordinator.open(
+          directory,
+          provider,
+          vault,
+          redirect,
+          clock: clock,
+          authTimeout: const Duration(milliseconds: 20),
+        );
+        final first = provider.hold = Completer();
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        // The cap gave the token back; a newer refresh claims it.
+        final second = provider.hold = Completer();
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(provider.refreshes, 2);
+        // The first one now ends without an answer: it must not put its
+        // token back over the newer claim.
+        provider.unanswered = true;
+        first.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(await auth.refresh(lease), SignInResult.unavailable);
+        expect(provider.refreshes, 2, reason: 'never sent a third time');
+        provider.unanswered = false;
+        second.complete();
+        await until(() => auth.accessToken(lease) != null, 'newer answer');
+        expect(auth.accessToken(lease), 'synthetic-access-2');
+      },
+    );
+
     test('an exchange that is never answered needs a new sign-in', () async {
       auth.close();
       auth = SignInCoordinator.open(

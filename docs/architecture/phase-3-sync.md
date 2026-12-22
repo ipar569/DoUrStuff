@@ -391,7 +391,9 @@ answer is stored as usual; a late "no answer" puts the sealed record
 back. Closing the coordinator meanwhile also puts it back, and so does a
 cap of ten times the bound (5 minutes), since the provider request itself
 has no timeout and a stalled connection may never fail: that answer is
-lost, and if the server did rotate, the next refresh is refused. Meanwhile
+lost, and if the server did rotate, the next refresh is refused. A refresh
+writes the slot only while the claim is still its own, so one that settles
+after the cap cannot overwrite a newer refresh. Meanwhile
 the worker reports `retrying`, not `signInRequired`. An
 exchange that takes longer fails like a refused one, since its code works
 once. Preparing a sign-in that takes longer fails. So `close`, which

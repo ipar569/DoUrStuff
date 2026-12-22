@@ -56,14 +56,16 @@ schema, migration or wire change. New dependencies: `app_links` 7.2.2 and
 - `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`:
   121 files, 0 changed.
 - `flutter analyze --no-pub`: no issues.
-- `flutter test --no-pub --timeout 120s`: 524 passed (504 before). New:
+- `flutter test --no-pub --timeout 120s`: 525 passed (504 before). New:
   `test/account_sign_in_test.dart` (12: the flag, sign-in and callback,
   ignored links, refusal, no browser, restart online and offline,
   sign-out order, signed out by another process, hidden app, the task
-  screen swapping profiles, no account control in the guest app) and 8 in
+  screen swapping profiles, no account control in the guest app) and 9 in
   `test/account_profile_sync_test.dart` (a refresh past the bound answered
   late and not sent twice, a late "no answer" and closing during a late
-  refresh keeping the token, the cap on a refresh that never settles, the
+  refresh keeping the token, the cap on a refresh that never settles, a
+  refresh settling after the cap leaving a newer one alone (fails with its
+  claim check removed), the
   worker offline rather than signed out during a late renewal, an
   unanswered exchange, close bounded during
   a stalled renewal, sign-out and a new sign-in during a renewal). With
