@@ -6,7 +6,52 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — profile manager activation fixes, 23 December 2026
+## Current handoff — expired sign-in notice, 23 December 2026
+
+Branch `claude/expired-sign-in-notice` from `origin/main` at `98210bc`. The
+activation item from the 22 December Android run, where the app kept
+"Finish signing in with GitHub in the browser." after the attempt had
+expired on GitHub:
+
+- `AccountSession` (`lib/app/account_sign_in.dart`) now replaces that notice
+  with "Sign-in took too long and was stopped. Nothing was changed. Choose
+  Sign in to try again." once the attempt is no longer pending. It checks
+  just after `SignInCoordinator.attemptLifetime` (ten minutes, now public),
+  when the app is shown again, and when a callback it does not use
+  arrives. Any other notice, a completed sign-in or closing cancels the
+  check.
+- Tests in `test/account_sign_in_test.dart`: the notice changes when the
+  time is up and a late callback is not used; it changes when the app is
+  shown after the time is up (and not before); it does not appear after a
+  completed sign-in.
+
+Local Auth still sends its own browser errors (an expired OAuth state)
+to `http://127.0.0.1:3000`, which nothing serves. Reproduced today without
+GitHub: `GET /auth/v1/callback?state=invalid&code=x` on the local stack
+answered 303 to that address with `error_code=bad_oauth_state`. Changing
+the site URL means recreating the Auth container, which the guarded local
+restart does not do; left open in the backlog with the options.
+
+Checks at the branch head: `dart format --output=none
+--set-exit-if-changed lib test tool development/callback_receiver/lib`
+changed 0 files, `flutter analyze` found no issues, `flutter test` passed
+536 tests. No schema, migration or wire change.
+
+### Not verified
+
+- Not run in the app or on a device; the ten-minute wait and a real
+  GitHub detour were not repeated.
+- On Android a timer may not fire while the app is in the background;
+  the check when the app is shown again covers that, in host tests only.
+
+### Next
+
+1. Remaining activation items: a page for local Auth's browser errors;
+   decisions on an offline cold start and on server-side revocation at
+   sign-out (the user's); the open Windows reports.
+2. S3 (3.4 remainder), then S4, S5 and R1; local tracks L5, D2, D3.
+
+## Handoff — profile manager activation fixes, 23 December 2026
 
 Branch `claude/activation-profile-fixes` from `origin/main` at `80dd77c`.
 Four of the profile manager's activation items in the

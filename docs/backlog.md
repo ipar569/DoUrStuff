@@ -95,7 +95,8 @@ checks (cancellation, stale callback, cold restart) not worth running; they
 stay covered by the synthetic probe, and the cold restart by the
 magic-link run. Later on 23 December four of the profile manager's
 activation items were fixed: atomic creation of a new account file, start
-errors, close failures and calls after `close`. Next are the remaining
+errors, close failures and calls after `close`. The sign-in notice now
+changes when an attempt runs out in the browser. Next are the remaining
 activation items below, then S3. Milestone 3.2 also has open a physical device with OEM
 Keystore evidence; the dormant profile lifecycle merged in
 PR 38. See the
@@ -540,10 +541,15 @@ and tests for a newer-schema file and an empty `account_state`. Open:
   token, so the attempt can be repeated; a refused one still destroys it.
 - From the S1 run (22 December): when an attempt expires while the user is
   on GitHub, local Auth reports its OAuth state as expired and sends the
-  browser to its site URL, which nothing serves. The app keeps "Finish
-  signing in with GitHub in the browser." until the next sign-in. Clear or
-  replace the notice when the app's attempt expires, and choose a page the
-  browser can show when Auth rejects an expired state.
+  browser to its site URL, `http://127.0.0.1:3000`, which nothing serves.
+  The app's notice now changes when its own attempt runs out (23 December).
+  Still open: a page the browser can show. The site URL is set in
+  `supabase/config.toml`, but the running Auth container keeps the value
+  it was created with, and `tool/local_backend.py` only restarts existing
+  containers, so changing it means recreating the stack (see
+  `supabase/README.md`). Pointing it at the app's redirect would hand
+  such errors back to the app; serving a page on that port is the
+  alternative.
 - Decide whether sign-out also revokes the session on the server. Today it
   is local only, so the refresh token stays valid until it expires. The
   design requires only that sign-out never waits for the Auth server;
@@ -557,6 +563,12 @@ and tests for a newer-schema file and an empty `account_state`. Open:
   the task list and sign-in steps, each sign-in step's progress, and a
   quick add ignored while an earlier save runs. Kept open until the cause
   is known or it does not recur.
+
+23 December expired sign-in notice. A sign-in waiting for the browser
+whose ten minutes run out now says it took too long, checked just after
+the ten minutes, when the app is shown and when an unused callback
+arrives. Local Auth's error page for an expired OAuth state is still
+unserved.
 
 23 December activation fixes. A new account file is created under a
 staging name and renamed once its identity is written, behind a lock file;

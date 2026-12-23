@@ -55,7 +55,11 @@ final class AccountSession extends ChangeNotifier {
     required this._launch,
     required this._backend,
     Future<void> Function()? afterSwap,
-  }) : _afterSwap = afterSwap ?? _nextFrame;
+    Duration? expiryCheck,
+  }) : _afterSwap = afterSwap ?? _nextFrame,
+       _expiryCheck =
+           expiryCheck ??
+           SignInCoordinator.attemptLifetime + const Duration(seconds: 1);
 
   /// No frame comes while the app is hidden: the screen is drawn again
   /// when it is shown, so giving the profile up does not wait for that.
@@ -101,6 +105,13 @@ final class AccountSession extends ChangeNotifier {
   /// Waits until the task screen no longer shows a profile that is about
   /// to be closed.
   final Future<void> Function() _afterSwap;
+
+  /// When to look again at a sign-in waiting for the browser: just after
+  /// the attempt's lifetime, since an attempt the Auth server gave up on
+  /// in the browser sends no callback.
+  final Duration _expiryCheck;
+  Timer? _expiry;
+  String? _waitingFor;
 
   Future<void> _tail = Future.value();
   StreamSubscription<SyncStatus>? _statuses;
@@ -159,7 +170,34 @@ final class AccountSession extends ChangeNotifier {
     return next;
   }
 
-  void _say(String text) => guestNotice.value = text;
+  void _say(String text) {
+    _expiry?.cancel();
+    _expiry = null;
+    _waitingFor = null;
+    guestNotice.value = text;
+  }
+
+  /// Shows that [generation] waits for the browser, until it completes,
+  /// ends or runs out.
+  void _waitForBrowser(String generation) {
+    _say('Finish signing in with GitHub in the browser.');
+    _waitingFor = generation;
+    _expiry = Timer(_expiryCheck, () => _checkExpired().ignore());
+  }
+
+  Future<void> _checkExpired() =>
+      _step('expiry check', () async => _noticeIfExpired());
+
+  // Within a step: the attempt is no longer pending, so no callback for it
+  // will be used.
+  void _noticeIfExpired() {
+    final waiting = _waitingFor;
+    if (waiting == null || _profiles.pendingGeneration == waiting) return;
+    _say(
+      'Sign-in took too long and was stopped. Nothing was changed. Choose '
+      'Sign in to try again.',
+    );
+  }
 
   /// At start: reopens the account signed in last time. The Auth server
   /// must renew the session first, so this needs the connection.
@@ -198,7 +236,7 @@ final class AccountSession extends ChangeNotifier {
       } else if (await _launch(attempt.browserUrl)) {
         // A fast browser can already have returned.
         if (_profiles.pendingGeneration == attempt.generation) {
-          _say('Finish signing in with GitHub in the browser.');
+          _waitForBrowser(attempt.generation);
         }
       } else {
         _profiles.cancel(attempt.generation);
@@ -230,7 +268,8 @@ final class AccountSession extends ChangeNotifier {
         _say('Sign-in could not be stored securely on this device.');
       case SignInResult.unavailable:
       case SignInResult.ignored:
-        break;
+        // A late callback for an attempt that ran out.
+        _noticeIfExpired();
     }
   });
 
@@ -247,6 +286,8 @@ final class AccountSession extends ChangeNotifier {
   /// The app was shown or hidden. A hidden app does not sync.
   void shown(bool value) {
     _shown = value;
+    // Back from the browser: the attempt may have run out meanwhile.
+    if (value && _waitingFor != null) _checkExpired().ignore();
     final worker = _profile?.worker;
     if (worker == null) return;
     value ? worker.resume() : worker.suspend();
@@ -340,6 +381,7 @@ final class AccountSession extends ChangeNotifier {
     if (_closed) return;
     await _tail;
     _closed = true;
+    _expiry?.cancel();
     await _statuses?.cancel();
     _profile = null;
     await _profiles.close();
