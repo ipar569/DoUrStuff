@@ -65,10 +65,13 @@ class _Provider implements SignInProvider {
   Duration lifetime = const Duration(hours: 1);
   Completer<void>? started;
   Completer<void>? release;
+  bool prepareFails = false;
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri target) async =>
-      PreparedSignIn(target, 'synthetic-verifier');
+  Future<PreparedSignIn> prepareGithub(Uri target) async {
+    if (prepareFails) throw const SocketException('offline');
+    return PreparedSignIn(target, 'synthetic-verifier');
+  }
 
   Future<VerifiedSession> _reply() async {
     calls++;
@@ -360,6 +363,131 @@ void main() {
         try {
           expect(db.select('SELECT * FROM profile_metadata'), isEmpty);
           expect(db.select('SELECT * FROM account_state'), isEmpty);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    test('a failed start reports its own error', () async {
+      final first = await profiles.open(await authenticate(x));
+      provider.prepareFails = true;
+      await expectLater(
+        profiles.begin(expectedOwner: y),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Could not prepare secure sign-in.',
+          ),
+        ),
+      );
+      // The previous profile was still given up.
+      await expectLater(first.checkpoint(), throwsStateError);
+      expect(profiles.pendingGeneration, isNull);
+    });
+
+    test(
+      'calls after close are refused without reaching the journal',
+      () async {
+        final lease = await authenticate(x);
+        await profiles.open(lease);
+        final closing = profiles.close();
+        expect(profiles.close(), same(closing));
+        await closing;
+        expect(profiles.retainedSession, isNull);
+        expect(profiles.pendingGeneration, isNull);
+        await expectLater(profiles.begin(), throwsStateError);
+        expect(() => profiles.cancel(lease.generation), throwsStateError);
+        await expectLater(profiles.callback('synthetic'), throwsStateError);
+        await expectLater(profiles.refresh(lease), throwsStateError);
+        await expectLater(profiles.signOut(lease.generation), throwsStateError);
+        await expectLater(profiles.open(lease), throwsStateError);
+        // The session is kept for the next instance.
+        profiles = start();
+        expect(profiles.retainedSession, lease);
+      },
+    );
+
+    test(
+      'an interrupted first open leaves nothing that blocks the next',
+      () async {
+        final lease = await authenticate(x);
+        final target = file(x);
+        await target.parent.create(recursive: true);
+        // What an interruption leaves: a staging file with tables but no
+        // identity, and its log.
+        final staging = File('${target.path}.new');
+        final partial = AppDatabase.file(staging);
+        await partial.customSelect('SELECT * FROM profile_metadata').get();
+        await partial.close();
+        await File('${staging.path}-wal').writeAsString('partial');
+        expect(target.existsSync(), isFalse);
+        final profile = await profiles.open(lease);
+        await bootstrap(profile);
+        await create(profile);
+        expect(staging.existsSync(), isFalse);
+        expect(File('${staging.path}-wal').existsSync(), isFalse);
+        await profiles.close();
+        profiles = start();
+        expect(await profiles.refresh(lease), SignInResult.committed);
+        final reopened = await profiles.open(lease);
+        expect((await reopened.projection(task)).proposals, hasLength(1));
+      },
+    );
+
+    test('a newer-schema file is refused and kept as it was', () async {
+      final lease = await authenticate(x);
+      final target = file(x);
+      await target.parent.create(recursive: true);
+      final created = AppDatabase.file(target);
+      await created.initializeProfile(
+        AccountStore.profileId(x, backend: endpoint),
+      );
+      await created.close();
+      final raw = sqlite3.open(target.path);
+      try {
+        raw.userVersion = localSchemaVersion + 1;
+      } finally {
+        raw.close();
+      }
+      final original = await target.readAsBytes();
+      await expectLater(
+        profiles.open(lease),
+        throwsA(
+          isA<DriftRemoteException>().having(
+            (e) => e.toString(),
+            'reason',
+            contains('This database needs a newer DoUrStuff version.'),
+          ),
+        ),
+      );
+      expect(await target.readAsBytes(), original);
+      // No migration backup either.
+      expect(target.parent.listSync().map((e) => e.path), [target.path]);
+    });
+
+    test(
+      'a matching profile with an empty account state is adopted as new',
+      () async {
+        final lease = await authenticate(x);
+        final target = file(x);
+        await target.parent.create(recursive: true);
+        final created = AppDatabase.file(target);
+        await created.initializeProfile(
+          AccountStore.profileId(x, backend: endpoint),
+        );
+        await created.close();
+        final profile = await profiles.open(lease);
+        expect(await profile.checkpoint(), isNull);
+        await bootstrap(profile);
+        await create(profile);
+        final db = sqlite3.open(target.path);
+        try {
+          expect(
+            db.select('SELECT owner_id FROM account_state').single['owner_id'],
+            x,
+          );
         } finally {
           db.close();
         }

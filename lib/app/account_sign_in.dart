@@ -86,6 +86,8 @@ final class AccountSession extends ChangeNotifier {
         const NativeCredentialProtection(),
         DevelopmentSignIn.redirect,
         sync: config.accountSync(pollInterval: const Duration(seconds: 30)),
+        onCloseFailure: (error, stack) =>
+            reportFailure('profile close', error, stack),
       ),
       launch: launch,
       backend: config.backend.host,

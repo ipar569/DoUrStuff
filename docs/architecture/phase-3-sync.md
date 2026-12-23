@@ -429,6 +429,24 @@ every call on `tasks` fails and the worker sends nothing. A transport
 holding connections implements `ClosableSyncTransport`; the Supabase
 adapter does.
 
+Each of these steps runs even if an earlier one fails. A failure while
+closing never fails the sign-out, sign-in or `close` that caused it: the
+journal has already changed by then. It goes to the `onCloseFailure`
+callback, which the app's debug builds write to the console as the
+error's type and place. After `close`, calls that need the journal throw
+a `StateError`, `retainedSession` and `pendingGeneration` read as null,
+and a second `close` waits for the first.
+
+**Creating the file.** The first open for an account writes the profile
+identity into `tasks.sqlite.new` in the profile's folder, closes it and
+only then renames it to `tasks.sqlite`, so an interrupted first open
+leaves no file that later opens would reject as unidentified. A lock
+file, `tasks.sqlite.create-lock`, keeps two processes from creating it
+at once; a staging file left by an interrupted attempt is deleted by the
+next one. An existing file still has to carry this profile's identity;
+one with a matching identity and no account state yet is opened as a new
+account.
+
 `tasks` does not read the sign-in journal on each call, unlike the
 profile's other methods. If another process signs out or starts a new
 sign-in, the profile here is closed at the worker's next request or the

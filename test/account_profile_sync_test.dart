@@ -99,9 +99,14 @@ final class _Authenticated implements ClosableSyncTransport {
   final used = <String>[];
   final rejected = <String>{};
   var closed = false;
+  Object? closeError;
 
   @override
-  void close() => closed = true;
+  void close() {
+    closed = true;
+    final error = closeError;
+    if (error != null) throw error;
+  }
 
   Future<SyncReply<T>> _with<T>(Future<SyncReply<T>> Function() call) async {
     final String? value;
@@ -156,6 +161,7 @@ void main() {
   late FakeServer server;
   late AccountProfiles profiles;
   final transports = <_Authenticated>[];
+  final closeFailures = <Object>[];
 
   AccountProfiles start({bool sync = true, Duration? authTimeout}) =>
       AccountProfiles(
@@ -165,6 +171,7 @@ void main() {
         redirect,
         clock: clock,
         authTimeout: authTimeout ?? SignInCoordinator.defaultAuthTimeout,
+        onCloseFailure: (error, _) => closeFailures.add(error),
         sync: !sync
             ? null
             : (
@@ -207,6 +214,7 @@ void main() {
     // snapshots expire a day after the server's own time.
     server = FakeServer()..now = DateTime.now().toUtc();
     transports.clear();
+    closeFailures.clear();
     profiles = start();
   });
   tearDown(() async {
@@ -796,6 +804,24 @@ void main() {
       profile.worker!.resume();
       await profile.worker!.settled();
       expect(server.calls, hasLength(calls));
+    });
+
+    test('a failure closing the old profile does not fail the sign-out that '
+        'already happened', () async {
+      final lease = await signIn();
+      final profile = await profiles.open(lease);
+      expect(await sync(profile), SyncPhase.idle);
+      transports.single.closeError = StateError('synthetic close failure');
+      expect(await profiles.signOut(lease.generation), isTrue);
+      expect(closeFailures, [isA<StateError>()]);
+      expect(profiles.retainedSession, isNull);
+      // The rest of the profile was still closed.
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      await expectLater(profile.tasks.readWorkspace(), throwsA(anything));
+      await expectLater(profile.checkpoint(), throwsStateError);
+      // And the next sign-in opens the same file again.
+      final next = await profiles.open(await signIn());
+      expect(await next.checkpoint(), isNotNull);
     });
 
     test('another account gets its own worker, token and file', () async {
