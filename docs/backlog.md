@@ -21,11 +21,11 @@ goes in [re-plan verification](verification/replan.md).
 | L4 calendar | Done locally (PR 47): agenda and month views over due dates, with later occurrences of repeating tasks computed for display. See [calendar v1](architecture/calendar-v1.md). Open: add a task on a chosen day, drag to reschedule, week view, installed-device checks |
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
-| S1 finish Phase 3.2 | In progress. Android emulator part done 22 December: dormant profile lifecycle merged (PR 38); the real GitHub page in the app signed in, uploaded a task without the guest task, signed out and ignored a replayed callback; the synthetic profile probe passed with Android Keystore. Windows part done 22 December (debug build): sign-in from the app, upload, a cold restart that reopened the account, an offline add kept through sign-out and uploaded after the next sign-in, a cancellation through the Windows handler, and ignored stale and replayed callbacks ([evidence](verification/phase-3.md)). Open for the 3.2 exit: Android in the app (cancellation, a stale callback and sign-out with unsent edits ran only in the synthetic probe; the cold restart only with the magic-link stand-in); four user reports on Windows of an add or a sign-out doing nothing, not reproduced (see the activation list under Phase 3). A physical device and OEM Keystore stay a separate gate |
-| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). On 22 December the real GitHub page ran in the app on the emulator, and the app signed in, uploaded and signed out on Windows (S1); Windows had no second client. Open: a two-installation run with sign-in |
+| S1 finish Phase 3.2 | In progress. Android emulator part done 22 December: dormant profile lifecycle merged (PR 38); the real GitHub page in the app signed in, uploaded a task without the guest task, signed out and ignored a replayed callback; the synthetic profile probe passed with Android Keystore. Windows part done 22 December (debug build): sign-in from the app, upload, a cold restart that reopened the account, an offline add kept through sign-out and uploaded after the next sign-in, a cancellation through the Windows handler, and ignored stale and replayed callbacks ([evidence](verification/phase-3.md)). On 23 December ([evidence](verification/phase-3.md)): the Windows reports of an add or sign-out doing nothing were not reproduced with a person at the keyboard; Android signed out in the app with an unsent edit kept. The user judged Android in-app cancellation, stale callback and cold restart with the GitHub session not worth running: cancellation and stale callbacks are covered only by the synthetic probe, the cold restart only with the magic-link stand-in; recorded as relaxed, not passed. The Windows reports stay open on the activation list until their cause is known or they do not recur. A physical device and OEM Keystore stay a separate gate |
+| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). On 22 December the real GitHub page ran in the app on the emulator, and the app signed in, uploaded and signed out on Windows (S1); Windows had no second client. On 23 December the emulator and Windows, both signed in through the app to one account, converged both ways: each showed the other's new tasks and a completion, and both ended at the same server revision ([evidence](verification/phase-3.md)). Open for the slice: nothing beyond the activation items; full replication is S3 |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
-**Next:** the unreproduced Windows add and sign-out reports and Android cancellation, stale callback and sign-out with unsent edits in the app (S1), a two-installation run with development sign-in, the activation items below, then S3 and R1.
+**Next:** the activation items under Phase 3, then S3 and R1; L5, D2 and D3 in parallel.
 
 ## Phase 1: foundation
 
@@ -87,11 +87,15 @@ on 22 December with the real GitHub page (S1): sign-in, upload, sign-out and
 an ignored replay, plus the profile probe with Android Keystore. The same
 day it ran on Windows: sign-in, upload, cold restart, an offline add kept
 through sign-out, cancellation, and ignored stale and replayed callbacks.
-Next are the unreproduced Windows add and sign-out reports, Android
-cancellation, stale callback and sign-out with unsent edits in the app
-(only the synthetic probe so far), and a two-installation run with
-sign-in. Milestone 3.2 also has open a physical device with OEM Keystore
-evidence; the dormant profile lifecycle merged in
+On 23 December a person at the keyboard on Windows did not reproduce the
+earlier add and sign-out reports, Android signed out in the app with an
+unsent edit kept, and the emulator and Windows, both signed in through the
+app, converged both ways. The user judged the remaining Android in-app
+checks (cancellation, stale callback, cold restart) not worth running; they
+stay covered by the synthetic probe, and the cold restart by the
+magic-link run. Next are the activation items
+below, then S3. Milestone 3.2 also has open a physical device with OEM
+Keystore evidence; the dormant profile lifecycle merged in
 PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
@@ -547,15 +551,15 @@ PR 38):
   is local only, so the refresh token stays valid until it expires. The
   design requires only that sign-out never waits for the Auth server;
   revocation is not built.
-- From the Windows S1 run (22 December): four user reports in two runs of
-  an action doing nothing on the account profile. Online, adding did not
-  work twice before the first success; with the gateway stopped, an add
-  and a sign-out left no trace on disk; later another offline add failed.
-  What the screen showed was not recorded. The same steps through the
-  form's own save and the session's calls worked. The form shows only
-  "Could not save" when a save throws, returns silently while an earlier
-  save runs, and nothing is logged, so the cause is unknown. Reproduce with a person at the keyboard under `flutter run`,
-  and consider recording the error type (never its text) for diagnosis.
+- From the Windows S1 run (22 December): four user reports of an add or a
+  sign-out doing nothing on the account profile. Not reproduced on
+  23 December with a person at the keyboard; that day's first attempt was
+  made in another DoUrStuff window and also left no trace, one possible
+  explanation. Debug builds now write a failure's type and place (never
+  its text) for the quick add, the task and name editors, task changes,
+  the task list and sign-in steps, each sign-in step's progress, and a
+  quick add ignored while an earlier save runs. Kept open until the cause
+  is known or it does not recur.
 
 22 December S1. On the Android 11 emulator the real GitHub page signed in
 through the app against the local stack, uploaded a task without the guest
@@ -571,7 +575,16 @@ the account after a cold restart, kept an offline add through sign-out
 and uploaded it after the next sign-in. A denial delivered through the
 Windows handler cancelled a pending sign-in; stale and replayed callbacks
 were ignored without a token request. Four user reports of an add or a
-sign-out doing nothing were not reproduced. See the [Windows handoff](verification/phase-3.md).
+sign-out doing nothing were not reproduced. See the [Windows handoff](verification/phase-3.md#handoff--s1-in-app-sign-in-on-windows-22-december-2026).
+
+23 December S1 and S2. With a person at the keyboard under `flutter run`,
+Windows added online, reopened after a cold restart, kept an offline add
+through sign-out and uploaded it after the next sign-in; the earlier
+reports did not recur. Debug builds now write failure types and sign-in
+step progress. The emulator and Windows, signed in through the app to one
+account, converged both ways, and Android kept an unsent edit through an
+offline sign-out. The user ended the remaining Android in-app checks as
+not worth the time. See the [current handoff](verification/phase-3.md).
 
 ## Phase 4: recurrence, calendar and reminders
 

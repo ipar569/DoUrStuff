@@ -6,7 +6,115 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — S1 in-app sign-in on Windows, 22 December 2026
+## Current handoff — S1 checks and a two-installation run, 23 December 2026
+
+Branch `claude/s1-windows-reports` from `origin/main` at `0a1d176`. One code
+change: debug builds now write a caught failure's place, error type and
+first stack frames (never its text), each sign-in step's progress, and a
+quick add ignored while an earlier save runs, to the debug console
+(`lib/app/diagnostics.dart`, used by the quick add, the task and name
+editors, task changes, the task list and the sign-in steps). Release builds
+write nothing. No schema, migration or wire change. At the branch head:
+`dart format --output=none --set-exit-if-changed lib test tool
+development/callback_receiver/lib` changed 0 files, `flutter analyze` found
+no issues and `flutter test` passed 526 tests (including
+`test/diagnostics_test.dart`: the line carries the type and frames, never
+the message).
+
+### Setup
+
+Windows 11 Home 10.0.26300: debug build under `flutter run -d windows`
+with the local stack's three sync values and
+`DOURSTUFF_DEVELOPMENT_SIGN_IN=true`. The current user's
+`app.dourstuff.probe` handler was pointed at this build from the user's
+terminal and restored afterwards to its earlier command. Android 11 x86_64
+emulator `DoUrStuff_API_30_x64`: debug build from
+`python tool/run_development_sign_in.py start`, with a throwaway PIN set for
+the run (with the user's approval) and cleared at the end. Local stack
+`dourstuff-local` with the development OAuth app and the user's own GitHub
+account, not named here. Offline means the local API gateway container was
+stopped (`curl` exit 7 on port 54321). The user drove both apps; the state
+was read from each app's SQLite files (operation states and counts only),
+the server and the debug log.
+
+### Windows, with a person at the keyboard
+
+| Step | Observed |
+| --- | --- |
+| Sign-in | From the account menu; the callback reached the open window (one process). New Auth user, device registered |
+| Online add | Saved and `acknowledged`/`applied`; one task row on the server |
+| Cold restart | `flutter run` restarted; the account reopened at start without the browser (store generation 1 to 2) |
+| First offline attempt | Sign-out finished (journal `guest`), but no add was made on the account; the user repeated the step after signing in again |
+| Offline add | Saved as `pending` (operation 2) |
+| Offline sign-out with that edit | Journal `guest`; operation 2 still `pending` in the account's file |
+| Sign-in again, online | Operation 2 uploaded: both `acknowledged`/`applied`, 2 task rows |
+
+No failure was written to the debug log in any step.
+
+### The four Windows reports of 22 December
+
+Not reproduced. In today's first attempt the user worked in another
+DoUrStuff window, not the one under `flutter run`, and that attempt also
+left no trace in the app's files or on the server. That is one
+explanation for the earlier reports; it is not proven. If an action does
+nothing again in a debug build, the console names any failure's type and
+place on the instrumented paths, a quick add ignored while a save runs,
+and whether a sign-in step is stuck behind another.
+
+### Two installations with development sign-in
+
+The emulator signed in through the app to the same account as Windows
+(same profile owner on both). Chrome on the emulator returned without
+showing a GitHub page: it was still signed in to github.com from the
+22 December run.
+
+| Step | Observed |
+| --- | --- |
+| Emulator after sign-in | Showed the 2 tasks from Windows |
+| Add on the emulator | Appeared on Windows |
+| Add and complete on Windows | Appeared on the emulator |
+| End state | Server: 4 tasks, 2 devices, one Auth user. Windows operations 1–4 and the emulator's operation 1 `acknowledged`; both clients at cursor 5 with the same 9 records |
+| Android offline sign-out with an unsent edit | Gateway stopped, a task added on the emulator, Sign out: journal `guest`, operation 2 `pending` in the account's file |
+
+### Not run (the user's decision, 23 December)
+
+The user judged the remaining Android in-app checks not worth the time:
+cancellation, a stale callback and a cold restart with the GitHub session
+on Android. Cancellation and stale callbacks remain covered only by the
+synthetic profile probe on Android (and in the app on Windows, 22 December);
+the cold restart only by the 22 December magic-link run on the emulator.
+This relaxes the 3.2 exit as recorded; it is not a pass.
+
+### Cleanup
+
+Both apps stopped, the emulator stopped, its PIN cleared, the handler
+restored. The test account's Auth user and server data were deleted: no
+Auth users remain and no rows for that owner remain in the 25
+`sync_private` tables with an `owner_id` column. Local app data is left on
+both devices: the account files (the emulator's with one unsent edit for
+the deleted account) and the guest profiles, which include a task the user
+added on Windows. The emulator's Chrome may still be signed in to
+github.com: the user should sign out there and remove any saved password,
+and revoke the development OAuth app's grant on GitHub when testing ends.
+
+### Seen in passing
+
+A debug-only Drift warning at sign-in that `AppDatabase` was created twice.
+The guest and account profiles each open their own file, so each has its
+own executor; the warning's race needs a shared one. Left as is.
+
+### Not verified
+
+- Release or packaged (MSIX) builds with sign-in; a physical Android device
+  or OEM Keystore.
+- Android in-app cancellation, stale callback and cold restart (above).
+
+### Next
+
+1. The activation items in the [backlog](../backlog.md#phase-3-accounts-and-tested-two-device-sync).
+2. S3 (3.4 remainder), then S4, S5 and R1; local tracks L5, D2, D3.
+
+## Handoff — S1 in-app sign-in on Windows, 22 December 2026
 
 Branch `claude/s1-windows-sign-in` from `origin/main` at `589bd9e`.
 Evidence only: no code, schema, migration or wire change.
