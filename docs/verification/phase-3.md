@@ -16,21 +16,22 @@ Four of the profile manager's activation items in the
 
 | Item | Change | Test (`test/`) |
 | --- | --- | --- |
-| A first open interrupted before the identity is written left a file every later open rejected | The identity is written to `tasks.sqlite.new`, which is renamed to `tasks.sqlite` after closing; a lock file keeps two processes from creating it at once; a leftover staging file is deleted | `sign_in_coordinator_test`: an interrupted first open leaves nothing that blocks the next |
+| A first open interrupted before the identity is written left a file every later open rejected | The identity is written to `tasks.sqlite.new`, which is renamed to `tasks.sqlite` after closing; a lock file keeps two processes from creating it at once; a leftover staging file is deleted; a `-wal` or `-journal` log left without its database is refused and kept | `sign_in_coordinator_test`: an interrupted first open leaves nothing that blocks the next |
 | `begin` reported a failed start as `ParallelWaitError` | Waits for the start and the old profile's closing separately; the coordinator's `StateError` reaches the caller | a failed start reports its own error |
-| A failure closing the old profile surfaced from sign-out, callback or refresh after the journal had changed | Every closing step runs; failures go to `onCloseFailure`, which the app's debug builds write as type and place | `account_profile_sync_test`: a failure closing the old profile does not fail the sign-out |
+| A failure closing the old profile surfaced from sign-out, callback or refresh after the journal had changed | Every closing step runs, and the worker is waited for even if cutting its connections fails; failures go to `onCloseFailure` (a failing callback is ignored), which the app's debug builds write as type and place | `account_profile_sync_test`: a failure closing the old profile does not fail the sign-out |
 | Calls after `close` reached the closed journal | They throw `StateError`; the session getters read null; a second `close` waits for the first | calls after close are refused without reaching the journal |
 
-Also new tests for a newer-schema file on the account path (refused, file
-unchanged, no backup) and a matching profile with an empty `account_state`
-(opened as a new account). Against the previous `account_profiles.dart`
+Also new tests for a log left without its database (refused, kept), a
+newer-schema file on the account path (refused, file unchanged, no backup)
+and a matching profile with an empty `account_state` (opened as a new
+account). Against the previous `account_profiles.dart`
 the first three new tests in `sign_in_coordinator_test.dart` fail; the two
 coverage tests pass on both.
 
 Checks at the branch head: `dart format --output=none
 --set-exit-if-changed lib test tool development/callback_receiver/lib`
 changed 0 files, `flutter analyze` found no issues, `flutter test` passed
-532 tests. No schema, migration or wire change; the new files sit in the
+533 tests. No schema, migration or wire change; the new files sit in the
 profile folder next to `tasks.sqlite`.
 
 ### Not verified
@@ -40,6 +41,10 @@ profile folder next to `tasks.sqlite`.
   staging file.
 - The lock relies on `RandomAccessFile.lock` across processes on Android
   and Windows; two processes creating one account at once was not run.
+  On Android the lock is per process, so it does not separate two profile
+  managers in one process; the app creates one per installation.
+- The branch where the staging log is not folded in on close is not
+  tested.
 
 ### Next
 

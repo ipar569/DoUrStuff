@@ -436,6 +436,17 @@ void main() {
       },
     );
 
+    test('a log left without its database is kept, not applied', () async {
+      final lease = await authenticate(x);
+      final target = file(x);
+      await target.parent.create(recursive: true);
+      final log = File('${target.path}-wal');
+      await log.writeAsString('stale');
+      await expectLater(profiles.open(lease), throwsStateError);
+      expect(target.existsSync(), isFalse);
+      expect(await log.readAsString(), 'stale');
+    });
+
     test('a newer-schema file is refused and kept as it was', () async {
       final lease = await authenticate(x);
       final target = file(x);

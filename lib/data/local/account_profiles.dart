@@ -127,19 +127,22 @@ final class AccountProfiles {
         try {
           await action();
         } catch (error, stack) {
-          _onCloseFailure?.call(error, stack);
+          try {
+            _onCloseFailure?.call(error, stack);
+          } catch (_) {
+            // A failing report must not stop the remaining steps.
+          }
         }
       }
 
       // Stop the network side first: no reply is applied to a store
       // that is being given up. Closing the worker first means a reply
-      // cut off with the connections is not stored either.
-      await step(() async {
-        await previous._statuses?.cancel();
-        final stopping = previous.worker?.close();
-        previous._transport?.close();
-        await stopping;
-      });
+      // cut off with the connections is not stored either. The worker
+      // is waited for even if cutting the connections fails.
+      await step(() async => previous._statuses?.cancel());
+      final stopping = step(() async => previous.worker?.close());
+      await step(() async => previous._transport?.close());
+      await stopping;
       await step(previous._tasks.close);
       await step(previous._store.invalidate);
       await step(previous._store.db.close);
@@ -281,6 +284,13 @@ final class AccountProfiles {
     try {
       await lock.lock(FileLock.blockingExclusive);
       if (file.existsSync()) return; // Another process created it.
+      // A log without its database may hold committed data; SQLite would
+      // apply it to the new file. Keep it for recovery instead.
+      for (final suffix in ['-wal', '-journal']) {
+        if (File('${file.path}$suffix').existsSync()) {
+          throw StateError('Profile log without its database.');
+        }
+      }
       final staging = File('${file.path}.new');
       Future<void> discard() async {
         for (final suffix in ['', '-wal', '-shm', '-journal']) {
@@ -307,7 +317,11 @@ final class AccountProfiles {
         }
         await staging.rename(file.path);
       } finally {
-        await discard();
+        try {
+          await discard();
+        } on FileSystemException {
+          // Left for the next creation; the file itself is in place.
+        }
       }
     } finally {
       await lock.close(); // Also releases the lock.

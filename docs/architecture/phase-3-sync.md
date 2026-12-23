@@ -442,8 +442,9 @@ identity into `tasks.sqlite.new` in the profile's folder, closes it and
 only then renames it to `tasks.sqlite`, so an interrupted first open
 leaves no file that later opens would reject as unidentified. A lock
 file, `tasks.sqlite.create-lock`, keeps two processes from creating it
-at once; a staging file left by an interrupted attempt is deleted by the
-next one. An existing file still has to carry this profile's identity;
+at once and stays in the folder; a staging file left by an interrupted
+attempt is deleted by the next one. A `-wal` or `-journal` log left
+without its database is refused, not applied to the new file. An existing file still has to carry this profile's identity;
 one with a matching identity and no account state yet is opened as a new
 account.
 
