@@ -24,9 +24,10 @@ Four of the profile manager's activation items in the
 Also new tests for a log left without its database (refused, kept), a
 newer-schema file on the account path (refused, file unchanged, no backup)
 and a matching profile with an empty `account_state` (opened as a new
-account). Against the previous `account_profiles.dart`
-the first three new tests in `sign_in_coordinator_test.dart` fail; the two
-coverage tests pass on both.
+account). Against the previous `account_profiles.dart` four of the new tests in
+`sign_in_coordinator_test.dart` fail (interrupted first open, failed start,
+calls after close, orphaned log); the newer-schema and empty-state tests
+pass on both.
 
 Checks at the branch head: `dart format --output=none
 --set-exit-if-changed lib test tool development/callback_receiver/lib`

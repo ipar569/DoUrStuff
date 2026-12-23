@@ -444,9 +444,9 @@ leaves no file that later opens would reject as unidentified. A lock
 file, `tasks.sqlite.create-lock`, keeps two processes from creating it
 at once and stays in the folder; a staging file left by an interrupted
 attempt is deleted by the next one. A `-wal` or `-journal` log left
-without its database is refused, not applied to the new file. An existing file still has to carry this profile's identity;
-one with a matching identity and no account state yet is opened as a new
-account.
+without its database is refused, not applied to the new file. An
+existing file still has to carry this profile's identity; one with a
+matching identity and no account state yet is opened as a new account.
 
 `tasks` does not read the sign-in journal on each call, unlike the
 profile's other methods. If another process signs out or starts a new
