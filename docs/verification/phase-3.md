@@ -14,15 +14,18 @@ activation item from the 22 December Android run, where the app kept
 expired on GitHub:
 
 - `AccountSession` (`lib/app/account_sign_in.dart`) now replaces that notice
-  with "Sign-in took too long and was stopped. Nothing was changed. Choose
-  Sign in to try again." once the attempt is no longer pending. It checks
-  just after `SignInCoordinator.attemptLifetime` (ten minutes, now public),
-  when the app is shown again, and when a callback it does not use
-  arrives. Any other notice, a completed sign-in or closing cancels the
+  with "Sign-in took too long or was replaced, and was not completed here.
+  Choose Sign in to try again." once the attempt is no longer pending
+  (usually it ran out; a sign-in started in another window on the device
+  also replaces it). It checks just after
+  `SignInCoordinator.attemptLifetime` (ten minutes, now public), when the
+  app is shown again, and when a callback it does not use arrives. Any
+  other notice, a new sign-in, a completed sign-in or closing cancels the
   check.
 - Tests in `test/account_sign_in_test.dart`: the notice changes when the
-  time is up and a late callback is not used; it changes when the app is
-  shown after the time is up (and not before); it does not appear after a
+  time is up and a late callback is then not used; it stays while the
+  attempt is pending and changes when the app is shown after the time is
+  up; a late callback alone changes it; it does not appear after a
   completed sign-in.
 
 Local Auth still sends its own browser errors (an expired OAuth state)
@@ -35,7 +38,7 @@ restart does not do; left open in the backlog with the options.
 Checks at the branch head: `dart format --output=none
 --set-exit-if-changed lib test tool development/callback_receiver/lib`
 changed 0 files, `flutter analyze` found no issues, `flutter test` passed
-536 tests. No schema, migration or wire change.
+537 tests. No schema, migration or wire change.
 
 ### Not verified
 

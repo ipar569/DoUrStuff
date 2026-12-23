@@ -236,10 +236,11 @@ void main() {
         await replace(check: const Duration(hours: 1));
         await session.signIn();
         session.shown(true);
-        await session.signOut(); // Waits for the check queued before it.
-        expect(session.guestNotice.value, contains('Signed out'));
+        // An unused link waits for the check queued before it, and checks
+        // again itself: the attempt is still pending.
+        await session.handleLink('${DevelopmentSignIn.redirect}?unrelated=1');
+        expect(session.guestNotice.value, contains('in the browser'));
 
-        await session.signIn();
         clock.time = clock.time.add(
           SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
         );
@@ -248,6 +249,17 @@ void main() {
           () => session.guestNotice.value.contains(tooLong),
           'expired notice',
         );
+      });
+
+      test('is reported when a late callback arrives', () async {
+        await replace(check: const Duration(hours: 1));
+        await session.signIn();
+        clock.time = clock.time.add(
+          SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
+        );
+        await session.handleLink('${launched.single}&code=synthetic');
+        expect(session.profile, isNull);
+        expect(session.guestNotice.value, contains(tooLong));
       });
 
       test('is not reported once the callback came', () async {

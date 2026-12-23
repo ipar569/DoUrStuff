@@ -539,8 +539,9 @@ cannot start and says so.
 While a sign-in waits for the browser the guest profile says "Finish
 signing in with GitHub in the browser." A sign-in has ten minutes
 (`SignInCoordinator.attemptLifetime`). If the browser step stops without
-a callback, the notice changes to say that sign-in took too long and
-nothing was changed. This is checked just after the ten minutes, when the
+a callback, the notice changes to say that sign-in took too long or was
+replaced (a sign-in started in another window replaces it too). This is
+checked just after the ten minutes, when the
 app is shown again and when a callback the app does not use arrives; a
 late callback for that attempt is not used. The local Auth server's own
 errors in the browser, such as an expired OAuth state, still go to its

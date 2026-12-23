@@ -171,10 +171,14 @@ final class AccountSession extends ChangeNotifier {
   }
 
   void _say(String text) {
+    _stopWaiting();
+    guestNotice.value = text;
+  }
+
+  void _stopWaiting() {
     _expiry?.cancel();
     _expiry = null;
     _waitingFor = null;
-    guestNotice.value = text;
   }
 
   /// Shows that [generation] waits for the browser, until it completes,
@@ -189,13 +193,14 @@ final class AccountSession extends ChangeNotifier {
       _step('expiry check', () async => _noticeIfExpired());
 
   // Within a step: the attempt is no longer pending, so no callback for it
-  // will be used.
+  // will be used. Usually it ran out; a sign-in started in another window
+  // on this device also replaces it.
   void _noticeIfExpired() {
     final waiting = _waitingFor;
     if (waiting == null || _profiles.pendingGeneration == waiting) return;
     _say(
-      'Sign-in took too long and was stopped. Nothing was changed. Choose '
-      'Sign in to try again.',
+      'Sign-in took too long or was replaced, and was not completed here. '
+      'Choose Sign in to try again.',
     );
   }
 
@@ -227,6 +232,8 @@ final class AccountSession extends ChangeNotifier {
 
   /// Starts a new sign-in in the browser. Closes an opened profile first.
   Future<void> signIn() => _step('sign-in', () async {
+    // The earlier attempt is replaced, whatever this one shows.
+    _stopWaiting();
     await _detach();
     SignInLaunch? attempt;
     try {
