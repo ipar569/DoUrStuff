@@ -12,9 +12,14 @@ Branch `claude/s1-windows-reports` from `origin/main` at `0a1d176`. One code
 change: debug builds now write a caught failure's place, error type and
 first stack frames (never its text), each sign-in step's progress, and a
 quick add ignored while an earlier save runs, to the debug console
-(`lib/app/diagnostics.dart`, used by the quick add, the task editor, task
-changes, the task list and the sign-in steps). Release builds write
-nothing. No schema, migration or wire change.
+(`lib/app/diagnostics.dart`, used by the quick add, the task and name
+editors, task changes, the task list and the sign-in steps). Release builds
+write nothing. No schema, migration or wire change. At the branch head:
+`dart format --output=none --set-exit-if-changed lib test tool
+development/callback_receiver/lib` changed 0 files, `flutter analyze` found
+no issues and `flutter test` passed 526 tests (including
+`test/diagnostics_test.dart`: the line carries the type and frames, never
+the message).
 
 ### Setup
 

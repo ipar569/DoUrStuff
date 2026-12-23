@@ -556,9 +556,10 @@ PR 38):
   23 December with a person at the keyboard; that day's first attempt was
   made in another DoUrStuff window and also left no trace, one possible
   explanation. Debug builds now write a failure's type and place (never
-  its text) for the quick add, the task editor, task changes, the task
-  list and sign-in steps, each sign-in step's progress, and a quick add
-  ignored while an earlier save runs. Kept open until the cause is known or it does not recur.
+  its text) for the quick add, the task and name editors, task changes,
+  the task list and sign-in steps, each sign-in step's progress, and a
+  quick add ignored while an earlier save runs. Kept open until the cause
+  is known or it does not recur.
 
 22 December S1. On the Android 11 emulator the real GitHub page signed in
 through the app against the local stack, uploaded a task without the guest
