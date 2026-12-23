@@ -81,7 +81,10 @@ final class SignInCoordinator {
   /// The access token of [_verified], with the instant it stops being
   /// handed out. Memory only.
   ({String token, int until})? _access;
-  static const _lifetime = Duration(minutes: 10);
+
+  /// How long a sign-in may take from its start to its callback.
+  static const attemptLifetime = Duration(minutes: 10);
+  static const _lifetime = attemptLifetime;
 
   /// See [_authTimeout].
   static const defaultAuthTimeout = Duration(seconds: 30);

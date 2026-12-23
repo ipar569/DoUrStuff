@@ -14,6 +14,7 @@ import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/data/sync/sync_build_config.dart';
+import 'package:dourstuff/domain/ports.dart' show Clock;
 import 'package:dourstuff/domain/sign_in.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,12 @@ import 'account_sync_worker_test.dart' show FakeServer, epoch, id;
 import 'account_task_repository_test.dart' show until;
 
 final _backend = Uri.parse('https://backend.invalid');
+
+class _Clock implements Clock {
+  DateTime time = DateTime.now().toUtc();
+  @override
+  DateTime nowUtc() => time;
+}
 
 class _Vault implements CredentialProtection {
   final records = <(String, String)>[];
@@ -121,28 +128,33 @@ void main() {
     late AccountSession session;
     late AccountProfiles profiles;
     late List<Uri> launched;
+    late _Clock clock;
     var browser = true;
 
-    AccountSession start({Future<void> Function()? afterSwap}) =>
-        AccountSession(
-          profiles = AccountProfiles(
-            directory,
-            provider,
-            vault,
-            DevelopmentSignIn.redirect,
-            sync: (
-              serverEpoch: epoch,
-              pollInterval: null,
-              transport: (_) => server,
-            ),
-          ),
-          launch: (url) async {
-            launched.add(url);
-            return browser;
-          },
-          backend: _backend.host,
-          afterSwap: afterSwap ?? () async {},
-        );
+    AccountSession start({
+      Future<void> Function()? afterSwap,
+      Duration? expiryCheck,
+    }) => AccountSession(
+      profiles = AccountProfiles(
+        directory,
+        provider,
+        vault,
+        DevelopmentSignIn.redirect,
+        clock: clock,
+        sync: (
+          serverEpoch: epoch,
+          pollInterval: null,
+          transport: (_) => server,
+        ),
+      ),
+      launch: (url) async {
+        launched.add(url);
+        return browser;
+      },
+      backend: _backend.host,
+      afterSwap: afterSwap ?? () async {},
+      expiryCheck: expiryCheck,
+    );
 
     /// Waits for the first pass: tasks can be saved once the account's
     /// snapshot is installed.
@@ -166,6 +178,7 @@ void main() {
       server = FakeServer()..now = DateTime.now().toUtc();
       launched = [];
       browser = true;
+      clock = _Clock();
       session = start();
     });
     tearDown(() async {
@@ -193,6 +206,70 @@ void main() {
       await until(() => server.receipts.length == 1, 'uploaded');
       // The account's file is apart from everything else in the directory.
       expect(Directory('${directory.path}/profiles').listSync(), hasLength(1));
+    });
+
+    group('a sign-in that runs out in the browser', () {
+      const tooLong = 'Sign-in took too long';
+      Future<void> replace({required Duration check}) async {
+        await session.close();
+        session = start(expiryCheck: check);
+      }
+
+      test('is reported when its time is up, and a late callback is not '
+          'used', () async {
+        await replace(check: const Duration(milliseconds: 50));
+        await session.signIn();
+        expect(session.guestNotice.value, contains('in the browser'));
+        clock.time = clock.time.add(
+          SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
+        );
+        await until(
+          () => session.guestNotice.value.contains(tooLong),
+          'expired notice',
+        );
+        await session.handleLink('${launched.single}&code=synthetic');
+        expect(session.profile, isNull);
+        expect(session.guestNotice.value, contains(tooLong));
+      });
+
+      test('is reported when the app is shown again', () async {
+        await replace(check: const Duration(hours: 1));
+        await session.signIn();
+        session.shown(true);
+        // An unused link waits for the check queued before it, and checks
+        // again itself: the attempt is still pending.
+        await session.handleLink('${DevelopmentSignIn.redirect}?unrelated=1');
+        expect(session.guestNotice.value, contains('in the browser'));
+
+        clock.time = clock.time.add(
+          SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
+        );
+        session.shown(true);
+        await until(
+          () => session.guestNotice.value.contains(tooLong),
+          'expired notice',
+        );
+      });
+
+      test('is reported when a late callback arrives', () async {
+        await replace(check: const Duration(hours: 1));
+        await session.signIn();
+        clock.time = clock.time.add(
+          SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
+        );
+        await session.handleLink('${launched.single}&code=synthetic');
+        expect(session.profile, isNull);
+        expect(session.guestNotice.value, contains(tooLong));
+      });
+
+      test('is not reported once the callback came', () async {
+        await replace(check: const Duration(milliseconds: 50));
+        await signIn();
+        clock.time = clock.time.add(const Duration(hours: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(session.profile, isNotNull);
+        expect(session.guestNotice.value, isEmpty);
+      });
     });
 
     test('a link that is not the pending callback is ignored', () async {
