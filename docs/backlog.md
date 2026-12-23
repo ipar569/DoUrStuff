@@ -93,8 +93,10 @@ unsent edit kept, and the emulator and Windows, both signed in through the
 app, converged both ways. The user judged the remaining Android in-app
 checks (cancellation, stale callback, cold restart) not worth running; they
 stay covered by the synthetic probe, and the cold restart by the
-magic-link run. Next are the activation items
-below, then S3. Milestone 3.2 also has open a physical device with OEM
+magic-link run. Later on 23 December four of the profile manager's
+activation items were fixed: atomic creation of a new account file, start
+errors, close failures and calls after `close`. Next are the remaining
+activation items below, then S3. Milestone 3.2 also has open a physical device with OEM
 Keystore evidence; the dormant profile lifecycle merged in
 PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
@@ -527,20 +529,15 @@ See the [profile handoff](verification/phase-3.md#handoff--phase-32-profile-isol
 Required before the profile manager is activated (21 December review of
 PR 38):
 
-- Create a new account database atomically, or add a recovery path. A first
-  open interrupted before the profile identity is written leaves an empty
-  file that every later open rejects.
-- `AccountProfiles.begin` reports a failed prepare as `ParallelWaitError`
-  where callers expect `StateError`.
-- A failure while retiring the previous handle surfaces from `signOut`,
-  `callback` or `refresh` after the journal already changed.
-- Calls after `AccountProfiles.close` reach the closed journal; add guards.
+Done on 23 December ([evidence](verification/phase-3.md)): atomic creation
+of a new account file, `begin` reporting its own error, closing that never
+fails a sign-out or sign-in that already happened, refusal after `close`,
+and tests for a newer-schema file and an empty `account_state`. Open:
+
 - Decide whether an offline cold start may open the account profile. It
   cannot today, because opening needs a completed refresh. Since
   21 December a refresh the Auth server did not answer keeps the stored
   token, so the attempt can be repeated; a refused one still destroys it.
-- Add tests for a newer-schema file and for a matching profile with an empty
-  `account_state` on the account path.
 - From the S1 run (22 December): when an attempt expires while the user is
   on GitHub, local Auth reports its OAuth state as expired and sends the
   browser to its site URL, which nothing serves. The app keeps "Finish
@@ -560,6 +557,14 @@ PR 38):
   the task list and sign-in steps, each sign-in step's progress, and a
   quick add ignored while an earlier save runs. Kept open until the cause
   is known or it does not recur.
+
+23 December activation fixes. A new account file is created under a
+staging name and renamed once its identity is written, behind a lock file;
+`begin` reports the coordinator's own `StateError`; closing the old profile
+runs every step and passes failures to `onCloseFailure` instead of the
+sign-out or sign-in that caused it; calls after `close` throw a
+`StateError`. New tests cover these and a newer-schema file and an empty
+`account_state` on the account path.
 
 22 December S1. On the Android 11 emulator the real GitHub page signed in
 through the app against the local stack, uploaded a task without the guest

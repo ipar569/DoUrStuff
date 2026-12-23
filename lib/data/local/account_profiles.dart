@@ -32,6 +32,7 @@ final class AccountProfiles {
     this._sync,
     Clock clock = const SystemClock(),
     Duration authTimeout = SignInCoordinator.defaultAuthTimeout,
+    this._onCloseFailure,
   }) : _root = installation.absolute.uri.resolve('profiles/'),
        _auth = SignInCoordinator.open(
          installation,
@@ -44,6 +45,8 @@ final class AccountProfiles {
 
   final Uri _root;
   final AccountSync? _sync;
+  final void Function(Object error, StackTrace stack)? _onCloseFailure;
+  Future<void>? _closing;
   final SignInCoordinator _auth;
   AccountProfile? _current;
   Future<void> _tail = Future.value();
@@ -70,6 +73,7 @@ final class AccountProfiles {
   /// or was refused; [SignInUnavailable] when the Auth server gave no
   /// answer.
   Future<String?> _accessToken(SignedInOwner lease) async {
+    if (_closing != null) return null;
     final held = _auth.accessToken(lease);
     if (held != null) return held;
     // A refresh in flight, here or still with the Auth server past the
@@ -89,8 +93,15 @@ final class AccountProfiles {
     return result == SignInResult.committed ? _auth.accessToken(lease) : null;
   }
 
-  SignedInOwner? get retainedSession => _auth.retainedSession;
-  String? get pendingGeneration => _auth.pendingGeneration;
+  SignedInOwner? get retainedSession =>
+      _closing == null ? _auth.retainedSession : null;
+  String? get pendingGeneration =>
+      _closing == null ? _auth.pendingGeneration : null;
+
+  // After [close] the journal is closed: refuse rather than reach it.
+  void _open() {
+    if (_closing != null) throw StateError('Account profiles closed.');
+  }
 
   // Serialize file operations and disposal, never the browser or network.
   // A failed operation reports to its caller without poisoning the queue.
@@ -100,6 +111,10 @@ final class AccountProfiles {
     return result;
   }
 
+  /// Gives the open profile up. Never fails: by now the journal has
+  /// already changed, so a failure while closing the old handle is passed
+  /// to [_onCloseFailure], not to the caller of a sign-in operation that
+  /// succeeded. The profile is unusable either way.
   Future<void> _retire() {
     final previous = _current;
     _current = null;
@@ -108,19 +123,29 @@ final class AccountProfiles {
     previous?._release();
     return _serial(() async {
       if (previous == null) return;
-      try {
-        // Stop the network side first: no reply is applied to a store
-        // that is being given up. Closing the worker first means a reply
-        // cut off with the connections is not stored either.
-        await previous._statuses?.cancel();
-        final stopping = previous.worker?.close();
-        previous._transport?.close();
-        await stopping;
-        await previous._tasks.close();
-        await previous._store.invalidate();
-      } finally {
-        await previous._store.db.close();
+      Future<void> step(Future<void> Function() action) async {
+        try {
+          await action();
+        } catch (error, stack) {
+          try {
+            _onCloseFailure?.call(error, stack);
+          } catch (_) {
+            // A failing report must not stop the remaining steps.
+          }
+        }
       }
+
+      // Stop the network side first: no reply is applied to a store
+      // that is being given up. Closing the worker first means a reply
+      // cut off with the connections is not stored either. The worker
+      // is waited for even if cutting the connections fails.
+      await step(() async => previous._statuses?.cancel());
+      final stopping = step(() async => previous.worker?.close());
+      await step(() async => previous._transport?.close());
+      await stopping;
+      await step(previous._tasks.close);
+      await step(previous._store.invalidate);
+      await step(previous._store.db.close);
     });
   }
 
@@ -128,21 +153,35 @@ final class AccountProfiles {
     if (expectedOwner != null && !isAccountUuid(expectedOwner)) {
       throw ArgumentError('Invalid expected account.');
     }
+    _open();
     final launch = _auth.begin(expectedOwner: expectedOwner);
-    final (attempt, _) = await (launch, _retire()).wait;
+    final retiring = _retire();
+    // The caller sees the start's own error, not a combined one.
+    final SignInLaunch? attempt;
+    try {
+      attempt = await launch;
+    } finally {
+      await retiring;
+    }
     return attempt != null && _auth.pendingGeneration == attempt.generation
         ? attempt
         : null;
   }
 
-  bool cancel(String generation) => _auth.cancel(generation);
+  bool cancel(String generation) {
+    _open();
+    return _auth.cancel(generation);
+  }
+
   Future<SignInResult> callback(String raw) async {
+    _open();
     final result = await _auth.callback(raw);
     await _retireIfStale();
     return result;
   }
 
   Future<SignInResult> refresh(SignedInOwner lease) async {
+    _open();
     final result = await _renew(lease);
     await _retireIfStale();
     return result;
@@ -163,6 +202,7 @@ final class AccountProfiles {
       identical(_current, profile) ? _retire() : Future.value();
 
   Future<bool> signOut(String generation) async {
+    _open();
     final cleared = _auth.signOut(generation);
     if (cleared || _current?.session.generation == generation) await _retire();
     return cleared;
@@ -172,8 +212,9 @@ final class AccountProfiles {
   ///
   /// Waits for a refresh in flight first, which the Auth request bound
   /// limits. Closing the journal under it would lose the stored token when
-  /// the Auth server does not answer.
-  Future<void> close() async {
+  /// the Auth server does not answer. Later calls that need the journal
+  /// throw a [StateError]; a second call waits for the first.
+  Future<void> close() => _closing ??= () async {
     try {
       await _renewing?.result;
     } on Object {
@@ -181,7 +222,7 @@ final class AccountProfiles {
     }
     _auth.close();
     await _retire();
-  }
+  }();
 
   void _require(SignedInOwner lease, {bool alreadyOpen = false}) {
     if (!_auth.authorizes(lease, alreadyOpen: alreadyOpen)) {
@@ -192,6 +233,7 @@ final class AccountProfiles {
   /// The caller must carry the exact lease from the completed operation.
   /// A delayed X open cannot silently select the current Y instead.
   Future<AccountProfile> open(SignedInOwner lease) => _serial(() async {
+    _open();
     _require(lease);
     final current = _current;
     if (current != null) {
@@ -205,6 +247,8 @@ final class AccountProfiles {
     final dir = Directory.fromUri(_root.resolve('$id/'));
     await dir.create(recursive: true);
     final file = File.fromUri(dir.uri.resolve('tasks.sqlite'));
+    _require(lease);
+    if (!file.existsSync()) await _create(file, id, lease.owner);
     _require(lease);
     final db = AppDatabase.file(
       file,
@@ -229,6 +273,60 @@ final class AccountProfiles {
       rethrow;
     }
   });
+
+  /// Creates [file] with its profile identity, all or nothing: the identity
+  /// is written to a staging file that only then takes [file]'s name, so an
+  /// interrupted first open leaves no file that later opens would reject.
+  /// A lock in the profile folder keeps two processes from both creating it.
+  static Future<void> _create(File file, String id, String owner) async {
+    final lock = await File('${file.path}.create-lock')
+        .open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      if (file.existsSync()) return; // Another process created it.
+      // A log without its database may hold committed data; SQLite would
+      // apply it to the new file. Keep it for recovery instead.
+      for (final suffix in ['-wal', '-journal']) {
+        if (File('${file.path}$suffix').existsSync()) {
+          throw StateError('Profile log without its database.');
+        }
+      }
+      final staging = File('${file.path}.new');
+      Future<void> discard() async {
+        for (final suffix in ['', '-wal', '-shm', '-journal']) {
+          final leftover = File('${staging.path}$suffix');
+          if (leftover.existsSync()) await leftover.delete();
+        }
+      }
+
+      await discard(); // From an earlier interrupted creation.
+      try {
+        final db = AppDatabase.file(
+          staging,
+          account: (profileId: id, ownerId: owner),
+        );
+        try {
+          await db.initializeProfile(id);
+        } finally {
+          await db.close();
+        }
+        // Closing the last connection folds the log into the file.
+        if (File('${staging.path}-wal').existsSync() &&
+            File('${staging.path}-wal').lengthSync() > 0) {
+          throw StateError('Profile creation did not complete.');
+        }
+        await staging.rename(file.path);
+      } finally {
+        try {
+          await discard();
+        } on FileSystemException {
+          // Left for the next creation; the file itself is in place.
+        }
+      }
+    } finally {
+      await lock.close(); // Also releases the lock.
+    }
+  }
 }
 
 /// A capability for one authenticated generation. Never hand a caller the
