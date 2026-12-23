@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../domain/task.dart';
 import '../data/time_policy.dart';
 import 'due_date_button.dart';
+import 'diagnostics.dart';
 
 String dueLabel(Due due) {
   if (due.date != null) return '${due.date} · date only';
@@ -265,7 +266,8 @@ class _TaskEditorState extends State<TaskEditor> {
           () => error = 'Task or tags changed. Your draft is kept. Reopen the task to use its latest values.',
         );
       }
-    } catch (_) {
+    } catch (failure, stack) {
+      reportFailure('task editor', failure, stack);
       if (mounted) {
         setState(
           () => error = 'Could not save. Your draft is kept. Try again.',
@@ -885,7 +887,8 @@ class _NameDialogState extends State<_NameDialog> {
       if (mounted) setState(() => error = e.message.toString());
     } on UnsupportedError catch (e) {
       if (mounted) setState(() => error = e.message ?? 'Not available.');
-    } catch (_) {
+    } catch (failure, stack) {
+      reportFailure('name editor', failure, stack);
       if (mounted) {
         setState(
           () => error = 'Could not save. Your draft is kept. Try again.',

@@ -130,7 +130,10 @@ final class AccountSession extends ChangeNotifier {
   Future<void> _step(String name, Future<void> Function() action) {
     reportStep(name, 'queued');
     final next = _tail.then((_) async {
-      if (_closed) return;
+      if (_closed) {
+        reportStep(name, 'skipped: session closed');
+        return;
+      }
       _busy = true;
       notifyListeners();
       reportStep(name, 'started');

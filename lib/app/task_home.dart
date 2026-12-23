@@ -164,7 +164,10 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   }
 
   Future<void> capture() async {
-    if (saving) return;
+    if (saving) {
+      reportIgnored('quick add', 'an earlier save is still running');
+      return;
+    }
     if (title.text.trim().isEmpty || title.text.trim().length > 500) {
       setState(() => error = 'Enter a title between 1 and 500 characters.');
       return;

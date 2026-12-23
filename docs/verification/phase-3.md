@@ -10,8 +10,9 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 Branch `claude/s1-windows-reports` from `origin/main` at `0a1d176`. One code
 change: debug builds now write a caught failure's place, error type and
-first stack frames (never its text) and each sign-in step's progress to the
-debug console (`lib/app/diagnostics.dart`, used by the quick add, task
+first stack frames (never its text), each sign-in step's progress, and a
+quick add ignored while an earlier save runs, to the debug console
+(`lib/app/diagnostics.dart`, used by the quick add, the task editor, task
 changes, the task list and the sign-in steps). Release builds write
 nothing. No schema, migration or wire change.
 
@@ -51,8 +52,9 @@ Not reproduced. In today's first attempt the user worked in another
 DoUrStuff window, not the one under `flutter run`, and that attempt also
 left no trace in the app's files or on the server. That is one
 explanation for the earlier reports; it is not proven. If an action does
-nothing again, the debug console now names any failure's type and place
-and shows whether a sign-in step is stuck behind another.
+nothing again in a debug build, the console names any failure's type and
+place on the instrumented paths, a quick add ignored while a save runs,
+and whether a sign-in step is stuck behind another.
 
 ### Two installations with development sign-in
 
@@ -73,8 +75,9 @@ showing a GitHub page: it was still signed in to github.com from the
 
 The user judged the remaining Android in-app checks not worth the time:
 cancellation, a stale callback and a cold restart with the GitHub session
-on Android. They remain covered only by the synthetic profile probe and,
-for cancellation and stale callbacks, by the Windows run of 22 December.
+on Android. Cancellation and stale callbacks remain covered only by the
+synthetic profile probe on Android (and in the app on Windows, 22 December);
+the cold restart only by the 22 December magic-link run on the emulator.
 This relaxes the 3.2 exit as recorded; it is not a pass.
 
 ### Cleanup

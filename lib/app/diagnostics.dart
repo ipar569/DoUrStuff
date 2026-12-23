@@ -17,6 +17,13 @@ void reportStep(String name, String event) {
   debugPrint('DoUrStuff sign-in step $name $event');
 }
 
+/// Writes an action that was ignored, and why, to the debug console of a
+/// debug build. Fixed text only; release builds write nothing.
+void reportIgnored(String where, String why) {
+  if (!kDebugMode) return;
+  debugPrint('DoUrStuff ignored $where: $why');
+}
+
 /// The line [reportFailure] writes, for tests.
 String describeFailure(String where, Object error, StackTrace stack) {
   final frames = stack
