@@ -11,6 +11,7 @@ import '../data/local/account_profiles.dart';
 import '../data/local/sign_in_coordinator.dart';
 import '../data/sync/account_sync_worker.dart';
 import '../data/sync/sync_build_config.dart';
+import 'diagnostics.dart';
 
 /// Sign-in in a development build. Debug builds only, and only when the
 /// build is started with the flag and a usable sync configuration:
@@ -126,14 +127,18 @@ final class AccountSession extends ChangeNotifier {
 
   /// One step at a time, in the order asked. A failed step is reported on
   /// the task screen, never with its details, and does not stop the next.
-  Future<void> _step(Future<void> Function() action) {
+  Future<void> _step(String name, Future<void> Function() action) {
+    reportStep(name, 'queued');
     final next = _tail.then((_) async {
       if (_closed) return;
       _busy = true;
       notifyListeners();
+      reportStep(name, 'started');
       try {
         await action();
-      } on Object {
+        reportStep(name, 'finished');
+      } on Object catch (error, stack) {
+        reportFailure('sign-in step $name', error, stack);
         if (!_closed) {
           _say(
             'Something went wrong with sign-in. The tasks saved on this '
@@ -153,7 +158,7 @@ final class AccountSession extends ChangeNotifier {
 
   /// At start: reopens the account signed in last time. The Auth server
   /// must renew the session first, so this needs the connection.
-  Future<void> restore() => _step(() async {
+  Future<void> restore() => _step('restore', () async {
     final retained = _profiles.retainedSession;
     if (retained == null) return;
     switch (await _profiles.refresh(retained)) {
@@ -178,7 +183,7 @@ final class AccountSession extends ChangeNotifier {
   bool get canRetry => _profile == null && _profiles.retainedSession != null;
 
   /// Starts a new sign-in in the browser. Closes an opened profile first.
-  Future<void> signIn() => _step(() async {
+  Future<void> signIn() => _step('sign-in', () async {
     await _detach();
     SignInLaunch? attempt;
     try {
@@ -194,7 +199,8 @@ final class AccountSession extends ChangeNotifier {
         _profiles.cancel(attempt.generation);
         _say('No browser could be opened for sign-in.');
       }
-    } on Object {
+    } on Object catch (error, stack) {
+      reportFailure('sign-in start', error, stack);
       if (attempt != null) _profiles.cancel(attempt.generation);
       // Preparing seals a secret with the platform's credential store,
       // which needs a screen lock, and asks the sign-in server first.
@@ -207,7 +213,7 @@ final class AccountSession extends ChangeNotifier {
 
   /// A link the app was opened with. Only the exact pending sign-in's
   /// callback is used; anything else is ignored.
-  Future<void> handleLink(String raw) => _step(() async {
+  Future<void> handleLink(String raw) => _step('callback', () async {
     final result = await _profiles.callback(raw);
     switch (result) {
       case SignInResult.committed:
@@ -225,7 +231,7 @@ final class AccountSession extends ChangeNotifier {
 
   /// Signs out of the account, or forgets a session kept while offline.
   /// The account's file stays on this device; the guest profile is shown.
-  Future<void> signOut() => _step(() async {
+  Future<void> signOut() => _step('sign-out', () async {
     final generation =
         _profile?.session.generation ?? _profiles.retainedSession?.generation;
     await _detach();
@@ -260,7 +266,7 @@ final class AccountSession extends ChangeNotifier {
       // Closed under us: another process replaced the session or the
       // account file. In turn with the other steps, and only for this
       // profile: a newer one opened meanwhile stays.
-      _step(() async {
+      _step('closed elsewhere', () async {
         if (!identical(_profile, from)) return;
         await _detach();
         await _profiles.retire(from);

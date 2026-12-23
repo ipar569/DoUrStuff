@@ -16,6 +16,7 @@ import 'backup_dialog.dart';
 import 'calendar_view.dart';
 import 'task_tile.dart';
 import 'theme.dart';
+import 'diagnostics.dart';
 
 class TaskHome extends StatefulWidget {
   const TaskHome({
@@ -155,7 +156,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       message(success);
     } on UnsupportedError catch (e) {
       message(e.message ?? 'Not available.');
-    } catch (_) {
+    } catch (error, stack) {
+      reportFailure('task change', error, stack);
       message('Change could not be saved. Please try again.');
     }
   }
@@ -183,7 +185,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         captureFocus.requestFocus();
         message('Task saved on this device.');
       }
-    } catch (_) {
+    } catch (failure, stack) {
+      reportFailure('quick add', failure, stack);
       if (mounted) {
         setState(
           () => error = 'Could not save. Your draft is kept. Try again.',
@@ -294,7 +297,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                 );
               }),
       );
-    } catch (_) {
+    } catch (error, stack) {
+      reportFailure('status change', error, stack);
       message('Change could not be saved. Please try again.');
     } finally {
       busyTasks.remove(task.id);
@@ -330,7 +334,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       );
     } on UnsupportedError catch (e) {
       message(e.message ?? 'Not available.');
-    } catch (_) {
+    } catch (error, stack) {
+      reportFailure('delete', error, stack);
       message('Delete could not be saved. Nothing was deleted.');
     }
   }
