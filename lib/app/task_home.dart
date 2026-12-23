@@ -102,7 +102,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           selected.removeWhere((id) => !w.tasks.any((t) => t.id == id));
         });
       },
-      onError: (_) {
+      onError: (Object failure, StackTrace stack) {
+        reportFailure('task list', failure, stack);
         if (mounted) {
           setState(
             () => loadError = 'Local data could not be loaded. Your data is kept. Retry or reopen the app.',
