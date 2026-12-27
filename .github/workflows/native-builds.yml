@@ -18,10 +18,10 @@ on:
         default: false
 permissions:
   contents: read
-# A newer push to the same pull request replaces a running build; every
-# push to main and every release run completes.
+# A newer push to the same pull request replaces a running build. Pushes to
+# main and release runs are grouped by commit, so each of them completes.
 concurrency:
-  group: native-${{ github.workflow }}-${{ github.ref }}
+  group: native-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   android:

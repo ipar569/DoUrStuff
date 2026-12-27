@@ -61,7 +61,10 @@ leave that action pending separate authorization without disabling protections.
 - Refresh the PR state, head SHA, base/mergeability, checks, review decisions and
   unresolved threads. Merge only the reviewed head, with no unresolved actionable
   findings or blocking review, and all required/applicable checks successful.
-  Missing, pending or cancelled checks are not success. Observe branch rules even
+  Missing, pending or cancelled checks are not success. A workflow that its path
+  filters skip (a docs- or Markdown-only change) is not applicable, not missing;
+  a run cancelled because a newer head replaced it does not count either: judge
+  the checks of the reviewed head. Observe branch rules even
   when the current repository has no protection configured. If the head/base
   changes in a way that invalidates review or integration results, update the
   branch and repeat the affected verification/review before merging.

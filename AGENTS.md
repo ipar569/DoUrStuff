@@ -14,8 +14,8 @@ Do not restore the earlier web app or rewrite Git history.
    and current code. Older handoffs and launch prompts can describe resolved blockers.
 3. Work order follows the [accepted re-plan](docs/proposals/2026-12-20-replan.md)
    and the track table at the top of the backlog, delivered in the re-plan's
-   batches: evidence goes in the PR that completes a batch, with one device
-   run per batch; record track evidence in
+   batches: evidence goes in the PR that completes a batch, with at most one
+   device run per batch as the re-plan's batch table states; record track evidence in
    [re-plan verification](docs/verification/replan.md). For sync work,
    continue the earliest unfinished increment in scope. The user accepted
    [emulator evidence](docs/verification/phase-2.md) for local Phase 3 work.
