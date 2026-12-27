@@ -165,6 +165,18 @@ belong in this directory. Phone access needs separately restricted development
 networking and native OAuth configuration; this loopback baseline does not
 establish two-device acceptance.
 
+## Browser errors from local Auth
+
+When local Auth cannot finish a sign-in itself, for example an OAuth state
+that ran out while the user was on GitHub, it sends the browser to its
+`site_url`, `http://127.0.0.1:3000` in `config.toml`. Run
+`python tool/local_auth_page.py` next to the stack while testing sign-in:
+it serves, on loopback only, a page telling the user to go back to the app,
+showing only the error code and logging requests without their address.
+The running Auth container keeps the `site_url` it was created with, and
+the guarded restart above does not recreate containers, so the value is
+left as it is.
+
 ## Tag normalization prerequisite
 
 ```powershell

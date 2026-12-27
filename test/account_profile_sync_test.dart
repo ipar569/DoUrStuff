@@ -87,6 +87,11 @@ class _Provider implements SignInProvider {
     if (refused || !spent.add(refreshToken)) throw StateError('refused');
     return _issue();
   }
+
+  final revoked = <String>[];
+
+  @override
+  Future<void> revoke(String accessToken) async => revoked.add(accessToken);
 }
 
 /// What the real adapter does with the token source, in front of the
@@ -749,6 +754,48 @@ void main() {
       expect(await sync(profile), SyncPhase.idle);
       expect(server.receipts, hasLength(1));
       expect(profiles.retainedSession, lease);
+    });
+
+    test('opened without the Auth server at start: tasks are saved, sync '
+        'retries, then renews and uploads', () async {
+      final lease = await signIn();
+      expect(await sync(await profiles.open(lease)), SyncPhase.idle);
+      await profiles.close();
+      profiles = start();
+      provider.unanswered = true;
+      final refreshes = provider.refreshes;
+      expect(await profiles.resume(lease), SignInResult.committed);
+      expect(provider.refreshes, refreshes, reason: 'nothing is sent');
+      final profile = await profiles.open(lease);
+      await profile.tasks.createTask('Saved offline at start');
+      profile.worker!.resume();
+      await until(
+        () => profile.worker!.status.phase == SyncPhase.retrying,
+        'worker retrying',
+      );
+      profile.worker!.suspend();
+      await profile.worker!.settled();
+      expect(server.receipts, isEmpty);
+      expect(profiles.retainedSession, lease);
+      provider.unanswered = false;
+      expect(await sync(profile), SyncPhase.idle);
+      expect(server.receipts, hasLength(1));
+      expect(transports.last.used, contains('synthetic-access-2'));
+    });
+
+    test('opened without the Auth server at start and then refused: stays '
+        'open for local work and asks for sign-in', () async {
+      final lease = await signIn();
+      expect(await sync(await profiles.open(lease)), SyncPhase.idle);
+      await profiles.close();
+      profiles = start();
+      expect(await profiles.resume(lease), SignInResult.committed);
+      final profile = await profiles.open(lease);
+      provider.refused = true;
+      expect(await sync(profile), SyncPhase.signInRequired);
+      await profile.tasks.createTask('Kept on this device');
+      expect((await profile.tasks.readWorkspace()).tasks, hasLength(1));
+      expect(server.receipts, isEmpty);
     });
 
     test('a refused renewal asks for sign-in and keeps local work', () async {

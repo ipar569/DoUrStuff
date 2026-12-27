@@ -32,6 +32,7 @@ class _Clock implements Clock {
 
 class _Vault implements CredentialProtection {
   final records = <(String, String)>[];
+  var locked = false;
   @override
   Future<Uint8List> seal(String context, String secret) async {
     records.add((context, secret));
@@ -41,7 +42,7 @@ class _Vault implements CredentialProtection {
   @override
   Future<String> open(String context, Uint8List ciphertext) async {
     final (binding, secret) = records[ciphertext.single];
-    if (binding != context) throw StateError('cannot open');
+    if (locked || binding != context) throw StateError('cannot open');
     return secret;
   }
 }
@@ -73,6 +74,11 @@ class _Provider implements SignInProvider {
     if (unanswered) throw const SignInUnavailable();
     return _issue();
   }
+
+  final revoked = <String>[];
+
+  @override
+  Future<void> revoke(String accessToken) async => revoked.add(accessToken);
 }
 
 void main() {
@@ -302,19 +308,45 @@ void main() {
       expect(provider.issued, 0);
     });
 
-    test('a restart reopens the account after renewing the session, and '
-        'offline it can be tried again', () async {
+    test('a restart reopens the account at once, without the sign-in '
+        'server, with its tasks', () async {
       await signIn();
+      await session.profile!.tasks.createTask('Synthetic kept');
       await session.close();
 
       provider.unanswered = true;
+      final issued = provider.issued;
+      session = start();
+      await session.restore();
+      expect(session.profile, isNotNull);
+      expect(session.canRetry, isFalse);
+      expect(session.guestNotice.value, isEmpty);
+      expect(provider.issued, issued, reason: 'nothing sent to sign in');
+      expect(
+        (await session.profile!.tasks.readWorkspace()).tasks.map(
+          (task) => task.title,
+        ),
+        contains('Synthetic kept'),
+      );
+      // Opened without a token, so sign-out has nothing to revoke with.
+      await session.signOut();
+      expect(session.profile, isNull);
+      expect(provider.revoked, isEmpty);
+    });
+
+    test('a sign-in record that cannot be read is kept, and Try again '
+        'opens it', () async {
+      await signIn();
+      await session.close();
+
+      vault.locked = true;
       session = start();
       await session.restore();
       expect(session.profile, isNull);
       expect(session.canRetry, isTrue);
-      expect(session.guestNotice.value, contains('could not be reached'));
+      expect(session.guestNotice.value, contains('could not be read'));
 
-      provider.unanswered = false;
+      vault.locked = false;
       await session.restore();
       expect(session.profile, isNotNull);
       expect(session.canRetry, isFalse);
@@ -339,6 +371,9 @@ void main() {
       expect(profile.worker!.status.phase, SyncPhase.closed);
       expect(session.canRetry, isFalse);
       expect(session.guestNotice.value, contains('Signed out'));
+      expect(provider.revoked, [
+        'synthetic-access-1',
+      ], reason: 'the server is asked to end the session');
       await session.close();
       session = start();
       await session.restore();

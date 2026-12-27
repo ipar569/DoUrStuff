@@ -376,6 +376,19 @@ until one minute before the lifetime the server stated. It is never
 sealed, written or logged, so a new process has a session but no token
 until it refreshes.
 
+**Opening at start.** A new process opens the kept session's profile with
+`AccountProfiles.resume`, which sends nothing: the coordinator opens the
+sealed refresh token with its context (backend, redirect, generation and
+owner) and, if that works and the slot is still that active session,
+lets the lease open its profile without an access token. The token is not
+kept. The first request the worker makes then renews it as below, so
+sync waits for the Auth server while the tasks are usable at once. A
+token that cannot be opened (a locked or lost key, or a record sealed for
+another context) is reported and kept for the next refresh to decide on;
+a slot being refreshed, signed out or replaced is ignored. The user
+decided on 27 December 2026 that a start without a connection opens the
+account; before that, opening needed a completed refresh.
+
 **Renewal.** The transport asks for the token before every call. When
 none is left, the profile manager refreshes through the coordinator. A
 refresh token works once, so there is one refresh at a time for a lease:
@@ -417,6 +430,15 @@ it is removed when the refresh starts so that it cannot be replayed.
 as good (a wrong device clock, a session revoked elsewhere), the profile
 forgets it, renews once and resumes. A second refusal stays in
 `signInRequired` until the user acts.
+
+**Sign-out on the server.** Sign-out clears the slot first. Then, when the
+coordinator still holds an access token for that session with time left,
+it asks the Auth server to end that session (`POST /auth/v1/logout` with
+local scope, so the account's other devices stay signed in). Nothing waits
+for the answer and a failure changes nothing on the device. With no such
+token (offline at start and not renewed yet, or expired) nothing is sent
+and the server session runs out on its own. Decided by the user on 27
+December 2026; before that, sign-out was local only.
 
 **Closing.** Sign-out, a new sign-in and `close` stop the worker and
 close the profile's transport, so a call in flight is cut off and its
@@ -527,9 +549,13 @@ registered for the executable by hand, as in the
 The guest profile is never read or uploaded. The account profile has its
 own file and starts empty; the status line says that the device's earlier
 tasks stay on the device. Sign-out shows the guest profile first, then
-closes the account; its file stays. At start a kept session is renewed
-before the account opens, so a start without a connection shows the guest
-profile with **Try again** in the account menu. Backup and reminders stay
+closes the account; its file stays. At start a kept session opens the
+account at once, with no request to the Auth server (see
+[opening at start](#sync-from-a-signed-in-session)); its worker renews the
+session before it syncs, and a refused renewal keeps the account open and
+asks for sign-in. Only when the kept record cannot be opened does the
+guest profile stay, with **Try again** in the account menu. Sign-out also
+asks the Auth server to end the session, without waiting. Backup and reminders stay
 with the guest profile. The account profile has the read model's scope:
 scalar task fields only.
 
@@ -544,8 +570,12 @@ replaced (a sign-in started in another window replaces it too). This is
 checked just after the ten minutes, when the
 app is shown again and when a callback the app does not use arrives; a
 late callback for that attempt is not used. The local Auth server's own
-errors in the browser, such as an expired OAuth state, still go to its
-site URL, which nothing serves (see the backlog).
+errors in the browser, such as an expired OAuth state, go to its site URL,
+`http://127.0.0.1:3000`. `python tool/local_auth_page.py` serves a page
+there that tells the user to go back to the app and shows only the error
+code; `tool/run_development_sign_in.py` maps that port for the emulator.
+The site URL itself is unchanged, since changing it means recreating the
+Auth container.
 
 ## Boundaries that the diagrams preserve
 

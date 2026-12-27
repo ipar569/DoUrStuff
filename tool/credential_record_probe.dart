@@ -57,6 +57,9 @@ class _Provider implements SignInProvider {
       accessLifetime: const Duration(hours: 1),
     );
   }
+
+  @override
+  Future<void> revoke(String accessToken) async {}
 }
 
 class _ExitAfterSeal implements CredentialProtection {

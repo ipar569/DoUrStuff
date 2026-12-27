@@ -4,6 +4,7 @@
 // tool/test_backend_sign_in.py. A password login stands in for the GitHub
 // browser step, which needs a person. Prints counts and states, never
 // tokens, the login or task content.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -68,6 +69,16 @@ final class LocalSignIn implements SignInProvider {
     accessTokens.add(session.accessToken);
     return session;
   }
+
+  /// Each revocation the coordinator sent, to wait for: it does not.
+  final revocations = <Future<void>>[];
+
+  @override
+  Future<void> revoke(String accessToken) {
+    final sent = _real.revoke(accessToken);
+    revocations.add(sent);
+    return sent;
+  }
 }
 
 /// Stands in for DPAPI or Keystore; the native protections have their own
@@ -86,6 +97,11 @@ final class MemoryVault implements CredentialProtection {
     if (binding != context) throw StateError('Cannot open.');
     return secret;
   }
+
+  /// The last refresh token sealed, for checking it on the server.
+  String get lastRefreshToken => _records
+      .lastWhere((record) => (jsonDecode(record.$1) as List)[2] == 'session')
+      .$2;
 }
 
 final class MovableClock implements Clock {
@@ -206,8 +222,9 @@ Future<void> main(List<String> args) async {
       'task sent after renewal arrived',
     );
 
-    // Restart: the session is kept, the token is not, and the profile
-    // opens only after a refresh.
+    // Restart: the session is kept, the token is not. The profile opens
+    // after resuming from the sealed record, with no request to the Auth
+    // server, and its first sync renews the token.
     final lease = a.profiles.retainedSession!;
     await a.stop();
     a
@@ -219,11 +236,13 @@ Future<void> main(List<String> args) async {
     } on StateError {
       refused = true;
     }
-    check(refused, 'a restarted installation cannot open before refreshing');
+    check(refused, 'a restarted installation cannot open before resuming');
+    final before = a.provider.refreshes;
     check(
-      await a.profiles.refresh(lease) == SignInResult.committed,
-      'refresh after restart',
+      await a.profiles.resume(lease) == SignInResult.committed,
+      'resume after restart',
     );
+    check(a.provider.refreshes == before, 'resuming sends no refresh');
     first = await a.profiles.open(lease);
     check((await titles(first)).length == 2, 'tasks kept across restart');
     await second.tasks.setCompleted(
@@ -233,6 +252,10 @@ Future<void> main(List<String> args) async {
     await second.worker!.settled();
     check(await sync(first) == SyncPhase.idle, 'restarted installation syncs');
     check(
+      a.provider.refreshes == before + 1,
+      'the first sync after resuming renewed the token',
+    );
+    check(
       (await first.tasks.readWorkspace()).tasks
               .where((t) => t.completedAt != null)
               .length ==
@@ -241,10 +264,27 @@ Future<void> main(List<String> args) async {
     );
 
     // Sign-out stops sync and closes the profile; signing in again finds
-    // the same file.
+    // the same file. It also ends the session on the Auth server, that
+    // session only: the second installation keeps syncing.
     final worker = first.worker!;
+    final spent = a.vault.lastRefreshToken;
     check(await a.profiles.signOut(lease.generation), 'signed out');
     check(worker.status.phase == SyncPhase.closed, 'worker closed by sign-out');
+    check(a.provider.revocations.length == 1, 'sign-out sent one revocation');
+    await a.provider.revocations.single;
+    var revoked = false;
+    try {
+      await GithubSignIn(config.backend, config.publishableKey).refresh(spent);
+    } on StateError {
+      revoked = true; // Refused, not unanswered.
+    }
+    check(revoked, 'the signed-out session cannot be renewed on the server');
+    await second.tasks.createTask('Synthetic third');
+    await second.worker!.settled();
+    check(
+      second.worker!.status.phase == SyncPhase.idle,
+      'the other installation still syncs after the sign-out',
+    );
     var closed = false;
     try {
       await first.tasks.readWorkspace();

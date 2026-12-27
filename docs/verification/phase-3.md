@@ -6,7 +6,79 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — batched delivery, 27 December 2026
+## Current handoff — B1 closes 3.2 and 3.3 locally, 27 December 2026
+
+Branch `claude/b1-close-sign-in` from `origin/main` at `3d58a89`. Batch B1
+of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):
+unit, widget and local-stack checks, no device run, as the batch table
+says. Physical-device evidence for 3.2 and 3.3 is in B5.
+
+The user decided on 27 December 2026:
+
+- **A start without a connection opens the account.** `AccountSession.restore`
+  now calls `AccountProfiles.resume`, which sends nothing: the coordinator
+  opens the kept session's sealed refresh token with its context (backend,
+  redirect, generation, owner) and, if that works and the slot is still
+  that active session, lets the lease open its profile with no access
+  token. The token is not kept. The worker's first request renews the
+  session; until then it reports the backend as unreachable, and a refused
+  renewal keeps the account open and asks for sign-in. A record that does
+  not open (locked or lost key, sealed for another context) is kept and
+  the guest profile shows **Try again**. Previously the account opened only
+  after a completed refresh.
+- **Sign-out also ends the session on the server, as a best effort.** After
+  the slot is cleared, the coordinator sends `POST /auth/v1/logout?scope=local`
+  with the access token it holds, when that token still has time left.
+  Nothing waits for it; a failure changes nothing on the device. With no
+  such token (offline at start and not renewed yet, or expired) nothing is
+  sent and the server session runs out on its own. Local scope leaves the
+  account's other devices signed in.
+
+Local Auth's browser errors: `python tool/local_auth_page.py` serves a page on
+`127.0.0.1:3000`, the stack's site URL, for any path. It tells the user to go
+back to the app, shows only a plain error code, sends a restrictive CSP, and
+logs requests by method and status only. `tool/run_development_sign_in.py`
+maps port 3000 for the emulator. The site URL is unchanged, because changing
+it means recreating the Auth container.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (123 files) |
+| `flutter analyze` | No issues |
+| `flutter test` | 545 passed |
+| `python tool/test_local_auth_page.py` | 4 passed (also a new step in the quality workflow) |
+| `python tool/test_backend_sign_in.py` (local stack, synthetic password user) | PASS: a restarted installation could not open before resuming, resumed with no refresh sent, and its first sync renewed the token (2 refreshes, 4 access tokens in all); after sign-out, one revocation was sent, the server refused the old refresh token, and the other installation still synced; the synthetic user was deleted |
+| `GET /auth/v1/callback?state=invalid&code=x` on the local stack, with the page running | 303 to `http://127.0.0.1:3000/?error=invalid_request&error_code=bad_oauth_state…`; the page answered 200 with "Sign-in did not finish", the message for an attempt that ran out, and the code `bad_oauth_state` |
+
+New tests: in `test/sign_in_coordinator_test.dart`, resume without the
+Auth server, then renewal; resume refusing another owner, generation,
+pending attempt, closed coordinator, locked vault and a record sealed for
+another context (kept, not destroyed); sign-out revoking once, not waiting,
+and surviving a failed revocation; nothing sent without a held access token
+(expired, resumed, or another generation); the adapter's request
+(`POST /auth/v1/logout?scope=local`, bearer token and key). In
+`test/account_profile_sync_test.dart`, a profile opened offline at start
+saves, retries, then renews and uploads; one opened offline and then
+refused stays open and asks for sign-in. In `test/account_sign_in_test.dart`,
+a restart opens the account at once with its tasks and no request; a record
+that cannot be read shows **Try again** and opens once readable; sign-out
+sends the revocation.
+
+Not verified: any device or installed build (B5); the in-app offline start on
+the emulator or Windows (B1 has no device run); the error page in the
+emulator's browser. The four Windows reports stay on watch with the debug
+diagnostics (relaxed, not resolved).
+
+### Next
+
+1. B2 (S3): all commands through the worker, snapshot and epoch recovery, the
+   keep mine / keep theirs list, polling on foreground, after local writes
+   and on a timer, the description cap and NUL rejection on both sides, and
+   the automated performance test.
+2. B3 (S4 and protocol v3) after B2; B4 (local UI) in parallel; B5 (S5, R1
+   and all installed-device checks) last.
+
+## Handoff — batched delivery, 27 December 2026
 
 Planning only: no app code change. The user accepted delivering the
 remaining work in the re-plan's

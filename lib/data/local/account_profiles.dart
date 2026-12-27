@@ -187,6 +187,16 @@ final class AccountProfiles {
     return result;
   }
 
+  /// For a start: lets the kept session [lease] open its profile without
+  /// the Auth server. Sync then waits for a refresh. See
+  /// [SignInCoordinator.resume].
+  Future<SignInResult> resume(SignedInOwner lease) async {
+    _open();
+    final result = await _auth.resume(lease);
+    await _retireIfStale();
+    return result;
+  }
+
   // Another receiver may have begun a different login in the same journal.
   Future<void> _retireIfStale() async {
     final current = _current;

@@ -21,8 +21,8 @@ goes in [re-plan verification](verification/replan.md).
 | L4 calendar | Done locally (PR 47): agenda and month views over due dates, with later occurrences of repeating tasks computed for display. See [calendar v1](architecture/calendar-v1.md). Open: add a task on a chosen day, drag to reschedule, week view, installed-device checks |
 | L5 faster capture | Not started |
 | D2 editor/filter redesign and light theme, D3 motion | Not started |
-| S1 finish Phase 3.2 | In progress. Android emulator part done 22 December: dormant profile lifecycle merged (PR 38); the real GitHub page in the app signed in, uploaded a task without the guest task, signed out and ignored a replayed callback; the synthetic profile probe passed with Android Keystore. Windows part done 22 December (debug build): sign-in from the app, upload, a cold restart that reopened the account, an offline add kept through sign-out and uploaded after the next sign-in, a cancellation through the Windows handler, and ignored stale and replayed callbacks ([evidence](verification/phase-3.md)). On 23 December ([evidence](verification/phase-3.md)): the Windows reports of an add or sign-out doing nothing were not reproduced with a person at the keyboard; Android signed out in the app with an unsent edit kept. The user judged Android in-app cancellation, stale callback and cold restart with the GitHub session not worth running: cancellation and stale callbacks are covered only by the synthetic probe, the cold restart only with the magic-link stand-in; recorded as relaxed, not passed. The Windows reports stay on the activation list on watch with debug diagnostics; on 27 December 2026 the user relaxed them so they no longer block activation (relaxed, not resolved). A physical device and OEM Keystore stay a separate gate |
-| S2 first sync slice (3.3) | In progress. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). On 22 December the real GitHub page ran in the app on the emulator, and the app signed in, uploaded and signed out on Windows (S1); Windows had no second client. On 23 December the emulator and Windows, both signed in through the app to one account, converged both ways: each showed the other's new tasks and a completion, and both ended at the same server revision ([evidence](verification/phase-3.md)). Open for the slice: nothing beyond the activation items; full replication is S3 |
+| S1 finish Phase 3.2 | Done locally with B1 on 27 December 2026; physical-device evidence is in B5. Android emulator part done 22 December: dormant profile lifecycle merged (PR 38); the real GitHub page in the app signed in, uploaded a task without the guest task, signed out and ignored a replayed callback; the synthetic profile probe passed with Android Keystore. Windows part done 22 December (debug build): sign-in from the app, upload, a cold restart that reopened the account, an offline add kept through sign-out and uploaded after the next sign-in, a cancellation through the Windows handler, and ignored stale and replayed callbacks ([evidence](verification/phase-3.md)). On 23 December ([evidence](verification/phase-3.md)): the Windows reports of an add or sign-out doing nothing were not reproduced with a person at the keyboard; Android signed out in the app with an unsent edit kept. The user judged Android in-app cancellation, stale callback and cold restart with the GitHub session not worth running: cancellation and stale callbacks are covered only by the synthetic probe, the cold restart only with the magic-link stand-in; recorded as relaxed, not passed. The Windows reports stay on the activation list on watch with debug diagnostics; on 27 December 2026 the user relaxed them so they no longer block activation (relaxed, not resolved). B1 on 27 December 2026 ([evidence](verification/phase-3.md)): a start without a connection opens the account, sign-out also ends the session on the Auth server when it can, and local Auth's browser errors get a page. A physical device and OEM Keystore stay a separate gate, in B5 |
+| S2 first sync slice (3.3) | Done locally with B1 on 27 December 2026. Transport adapter (PR 48) and per-profile [sync worker](architecture/phase-3-sync.md#sync-worker) (PR 49) merged: two SQLite clients with workers converge against local PostgreSQL, including a lost answer and a restart after the server committed. The [account read model](architecture/phase-3-sync.md#account-read-model-and-development-preview) puts an account profile behind the task screen in a debug build pointed at the local test backend: scalar task fields only (PR 50). On 21 December the preview ran on the Android 11 emulator against local PostgreSQL with a command-line second device: the emulator showed the second device's new, renamed and completed tasks without a refresh, its own new and completed tasks reached the second device, and an offline save survived a restart and uploaded after the connection returned and the app was shown again ([evidence](verification/phase-3.md)). The profile manager now [syncs from a signed-in session](architecture/phase-3-sync.md#sync-from-a-signed-in-session): the access token comes from sign-in and is renewed, and an opened profile has its own worker and read model; two installations signed in to one synthetic account converged against the local Auth server and PostgreSQL, with a password login in place of the GitHub browser step. Project origin, client key and server epoch are now [build configuration](architecture/phase-3-sync.md#build-configuration); a build without all three usable values runs as a guest. On 22 December a debug build with a development flag got [sign-in in the app](architecture/phase-3-sync.md#development-sign-in): an account button, the callback routed in the app, the account profile on the task screen with its worker, sign-out back to the guest profile. On the Android 11 emulator against the local stack it signed in, uploaded a task, reopened after a restart, signed out and ignored a replayed callback, with a magic link standing in for the GitHub page ([evidence](verification/phase-3.md)). On 22 December the real GitHub page ran in the app on the emulator, and the app signed in, uploaded and signed out on Windows (S1); Windows had no second client. On 23 December the emulator and Windows, both signed in through the app to one account, converged both ways: each showed the other's new tasks and a completion, and both ended at the same server revision ([evidence](verification/phase-3.md)). The activation items closed with B1 on 27 December 2026; full replication is S3 (B2) |
 | S3 to S5 sync slices and acceptance, R1 signed releases | Not started |
 
 Since 27 December 2026 the remaining items are delivered in the re-plan's
@@ -32,7 +32,7 @@ physical-device evidence is in B5), B2 is S3, B3 is S4,
 B4 is L5, D2, D3 and the open local items of L1 to L4, and B5 is S5 and R1
 with all installed-device checks.
 
-**Next:** B1, then B2 and B3; B4 in parallel; B5 last.
+**Next:** B1 is done (27 December 2026). B2, then B3; B4 in parallel; B5 last.
 
 ## Phase 1: foundation
 
@@ -103,8 +103,11 @@ stay covered by the synthetic probe, and the cold restart by the
 magic-link run. Later on 23 December four of the profile manager's
 activation items were fixed: atomic creation of a new account file, start
 errors, close failures and calls after `close`. The sign-in notice now
-changes when an attempt runs out in the browser. Next is B1 (the remaining
-activation items below), then B2 (S3). Milestone 3.2 also has open a
+changes when an attempt runs out in the browser. B1 closed 3.2 and 3.3
+locally on 27 December: by the user's decisions that day, a start without
+a connection opens the account and sign-out also ends the session on the
+Auth server when it can, and local Auth's browser errors have a page.
+Next is B2 (S3). Milestone 3.2 also has open a
 physical device with OEM Keystore evidence; the dormant profile lifecycle merged in
 PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
@@ -540,7 +543,15 @@ PR 38):
 Done on 23 December ([evidence](verification/phase-3.md)): atomic creation
 of a new account file, `begin` reporting its own error, closing that never
 fails a sign-out or sign-in that already happened, refusal after `close`,
-and tests for a newer-schema file and an empty `account_state`. Open:
+and tests for a newer-schema file and an empty `account_state`.
+
+Done on 27 December with B1 ([evidence](verification/phase-3.md)), by the
+user's decisions that day: a cold start opens the kept session's account
+without the Auth server, after opening its sealed token locally, and its
+worker renews the session before syncing; sign-out also asks the Auth
+server to end that session (local scope) without waiting, when an access
+token is held; `tool/local_auth_page.py` serves a page at local Auth's
+site URL. The items as they stood:
 
 - Decide whether an offline cold start may open the account profile. It
   cannot today, because opening needs a completed refresh. Since
@@ -561,6 +572,9 @@ and tests for a newer-schema file and an empty `account_state`. Open:
   is local only, so the refresh token stays valid until it expires. The
   design requires only that sign-out never waits for the Auth server;
   revocation is not built.
+
+Still open, not blocking:
+
 - From the Windows S1 run (22 December): four user reports of an add or a
   sign-out doing nothing on the account profile. Not reproduced on
   23 December with a person at the keyboard; that day's first attempt was
@@ -610,6 +624,16 @@ step progress. The emulator and Windows, signed in through the app to one
 account, converged both ways, and Android kept an unsent edit through an
 offline sign-out. The user ended the remaining Android in-app checks as
 not worth the time. See the [current handoff](verification/phase-3.md).
+
+27 December B1. By the user's decisions that day, a start without a
+connection opens the kept account (`AccountProfiles.resume` opens the
+sealed token locally and sends nothing; the worker renews before syncing),
+and sign-out asks local Auth to end the session with the access token held
+in memory, without waiting. A page for local Auth's browser errors is
+served by `tool/local_auth_page.py`. The real-stack check confirmed the
+resume sends no refresh, a revoked refresh token is refused and the other
+installation keeps syncing. Closes 3.2 and 3.3 locally; physical devices
+are in B5. See the [current handoff](verification/phase-3.md).
 
 ## Phase 4: recurrence, calendar and reminders
 

@@ -37,6 +37,8 @@ There is no distributed transaction between the journal and task files.
 
 A refresh claim destroys the old token. While refresh is running, or if the
 provider throws, the existing handle may continue local reads and edits.
+A cold start opens the kept active session's profile only after the
+coordinator opens its sealed token locally (`resume`) or refreshes it.
 The tokenless `refreshing` slot cannot open a profile, accept snapshot work
 or refresh again. Sign-out clears it. Owner or backend mismatch and failed
 credential protection revoke access. No browser or network work occurs

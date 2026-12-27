@@ -204,30 +204,36 @@ final class AccountSession extends ChangeNotifier {
     );
   }
 
-  /// At start: reopens the account signed in last time. The Auth server
-  /// must renew the session first, so this needs the connection.
+  /// At start: reopens the account signed in last time without waiting for
+  /// the sign-in server, so a start with no connection still shows the
+  /// account's tasks. The worker renews the session before it syncs; if
+  /// the server refuses it, the account stays open and asks for sign-in.
   Future<void> restore() => _step('restore', () async {
     final retained = _profiles.retainedSession;
-    if (retained == null) return;
-    switch (await _profiles.refresh(retained)) {
+    if (retained == null || _profile != null) return;
+    switch (await _profiles.resume(retained)) {
       case SignInResult.committed:
         await _open(retained);
-      case SignInResult.unavailable:
-        _say(
-          'Still signed in, but the sign-in server could not be reached. '
-          'Your account tasks open once it can be; choose Try again from the '
-          'account menu.',
-        );
-      case SignInResult.reauthenticate:
-        _say('The session has ended. Sign in again to open your account.');
       case SignInResult.storageUnavailable:
-        _say('Sign-in could not be read on this device. Sign in again.');
+        _say(
+          'Your sign-in could not be read on this device. Choose Try again '
+          'from the account menu, or sign out.',
+        );
       case SignInResult.ignored:
-        break;
+      case SignInResult.unavailable:
+      case SignInResult.reauthenticate:
+        // Being renewed elsewhere, or signed out meanwhile.
+        if (_profiles.retainedSession != null) {
+          _say(
+            'Still signed in, but the account could not be opened yet. '
+            'Choose Try again from the account menu.',
+          );
+        }
     }
   });
 
-  /// True when a session is kept but not open: offline at start.
+  /// True when a session is kept but its profile is not open: reopening
+  /// it at start did not succeed.
   bool get canRetry => _profile == null && _profiles.retainedSession != null;
 
   /// Starts a new sign-in in the browser. Closes an opened profile first.

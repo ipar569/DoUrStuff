@@ -176,7 +176,8 @@ final class SignInCoordinator {
   Uri get backend => _backend;
 
   /// A journal read alone never grants permission to open a profile. Only
-  /// this coordinator's own successful exchange or refresh can do that.
+  /// this coordinator's own successful exchange, refresh or [resume] (which
+  /// opens the sealed token) can do that.
   bool authorizes(SignedInOwner lease, {bool alreadyOpen = false}) {
     if (_closed || lease != _verified) return false;
     final row = _db.select(
@@ -244,7 +245,8 @@ final class SignInCoordinator {
   }
 
   /// Persisted lease metadata for refresh/sign-out. A cold start must first
-  /// refresh successfully before using this identity to reopen an account DB.
+  /// [resume] or refresh successfully before using this identity to reopen
+  /// an account DB.
   SignedInOwner? get retainedSession {
     if (_closed) return null;
     // A refresh past the bound still holds the session: it has not ended.
@@ -332,13 +334,81 @@ final class SignInCoordinator {
 
   /// Invalidates only the caller's generation. No account task data is owned
   /// by the coordinator, including on a failed or repeated sign-out.
+  ///
+  /// Then, without waiting, asks the Auth server to end that session too,
+  /// when this coordinator still holds an access token for it with time
+  /// left. Offline, or with no such token, nothing is sent and the server
+  /// session runs out on its own.
   bool signOut(String generation) {
+    final access = _verified?.generation == generation ? _access : null;
     _db.execute('$_clear WHERE generation=?', [generation]);
+    final cleared = _db.updatedRows == 1;
     if (_verified?.generation == generation) {
       _verified = null;
       _access = null;
     }
-    return _db.updatedRows == 1;
+    if (access != null && _now < access.until) _revoke(access.token);
+    return cleared;
+  }
+
+  /// Best effort and never awaited: the journal has already changed.
+  void _revoke(String accessToken) {
+    final Future<void> sent;
+    try {
+      sent = _provider.revoke(accessToken);
+    } on Object {
+      return;
+    }
+    unawaited(sent.timeout(_authTimeout).then((_) {}, onError: (Object _) {}));
+  }
+
+  /// Lets [lease], the session kept in this journal, open its profile
+  /// without the Auth server: a start with no connection keeps the
+  /// account's tasks usable. Nothing is sent. Opening the sealed token,
+  /// whose context binds this backend, redirect, generation and owner,
+  /// shows that this device wrote the record for this session. The profile
+  /// then has no access token, so sync waits for a refresh, which the
+  /// profile manager asks for when the worker needs one.
+  ///
+  /// [SignInResult.committed] when [lease] may open its profile,
+  /// [SignInResult.ignored] when it is not the kept active session (signed
+  /// out, replaced or being refreshed), [SignInResult.storageUnavailable]
+  /// when the token cannot be opened. The record is kept then, for the
+  /// next refresh to decide on.
+  Future<SignInResult> resume(SignedInOwner lease) async {
+    if (_closed) return SignInResult.ignored;
+    Uint8List? sealed() =>
+        _db.select(
+              "SELECT secret FROM auth_slot WHERE generation=? AND owner=? "
+              "AND backend=? AND redirect=? AND phase='active'",
+              [
+                lease.generation,
+                lease.owner,
+                _backend.toString(),
+                _redirect.toString(),
+              ],
+            ).firstOrNull?['secret']
+            as Uint8List?;
+    final record = sealed();
+    if (record == null) return SignInResult.ignored;
+    if (lease == _verified) return SignInResult.committed;
+    try {
+      // Only whether it opens matters; the token is not kept.
+      await _vault.open(
+        _context('session', lease.generation, lease.owner),
+        record,
+      );
+    } on Object {
+      return _closed ? SignInResult.ignored : SignInResult.storageUnavailable;
+    }
+    // A refresh elsewhere may have replaced the record meanwhile; it is
+    // still this session, but one signed out or replaced is not.
+    if (_closed || sealed() == null) return SignInResult.ignored;
+    if (lease != _verified) {
+      _verified = lease;
+      _access = null;
+    }
+    return SignInResult.committed;
   }
 
   static Map<String, String>? _parameters(String encoded) {

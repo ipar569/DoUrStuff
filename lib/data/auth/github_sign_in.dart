@@ -83,6 +83,14 @@ final class GithubSignIn implements SignInProvider {
     (auth) async =>
         _session((await auth.refreshSession(refreshToken)).session!),
   );
+
+  @override
+  Future<void> revoke(String accessToken) => _withClient(
+    _Verifier(),
+    // Local scope: the session this token belongs to, not the account's
+    // sessions on other devices.
+    (auth) => auth.admin.signOut(accessToken, scope: SignOutScope.local),
+  );
 }
 
 final class _Verifier extends GotrueAsyncStorage {

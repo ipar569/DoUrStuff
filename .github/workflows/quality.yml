@@ -47,5 +47,7 @@ jobs:
         run: python3 tool/test_local_backend.py
       - name: Verify retention runner uncertain outcomes
         run: python3 tool/test_retention_runner.py
+      - name: Verify the local sign-in error page
+        run: python3 tool/test_local_auth_page.py
       - run: dart run drift_dev schema dump lib/data/local/database.dart drift_schemas/drift_schema_v3.json
       - run: git diff --exit-code -- drift_schemas
