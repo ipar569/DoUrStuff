@@ -1,14 +1,24 @@
 name: Quality
 on:
+  # Changes only to documentation need no build or test run. Tag pushes
+  # (release.yml) call these workflows and are not filtered.
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_call:
 permissions:
   contents: read
+# A newer push to the same pull request replaces a running check. Pushes to
+# main and release runs are grouped by commit, so each of them completes.
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: quality-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   quality:
     runs-on: ubuntu-latest
