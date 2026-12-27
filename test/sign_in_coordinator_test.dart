@@ -42,8 +42,10 @@ class _Vault implements CredentialProtection {
     return Uint8List.fromList([records.length - 1]);
   }
 
+  Completer<void>? openHold;
   @override
   Future<String> open(String context, Uint8List ciphertext) async {
+    await openHold?.future;
     final (binding, secret) = records[ciphertext.single];
     if (locked || binding != context) throw StateError('cannot open');
     return secret;
@@ -1071,26 +1073,119 @@ void main() {
     expect(provider.revoked, hasLength(2));
   });
 
-  test(
-    'sign-out sends nothing without an access token it still holds',
-    () async {
-      // Expired in memory.
-      var lease = await login(x);
-      clock.time = clock.time.add(const Duration(hours: 1));
-      expect(auth.signOut(lease.generation), isTrue);
-      // Resumed at start: no access token yet.
-      lease = await login(x);
-      auth.close();
-      auth = reopen();
-      expect(await auth.resume(lease), SignInResult.committed);
-      expect(auth.signOut(lease.generation), isTrue);
-      // Another generation's sign-out leaves the current session alone.
-      final current = await login(x);
-      expect(auth.signOut(lease.generation), isFalse);
-      expect(auth.retainedSession, current);
-      expect(provider.revoked, isEmpty);
-    },
-  );
+  test('without a usable access token, sign-out renews once in the '
+      'background and revokes with the answer', () async {
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    // Expired in memory.
+    var lease = await login(x);
+    clock.time = clock.time.add(const Duration(hours: 1));
+    var calls = provider.calls;
+    expect(auth.signOut(lease.generation), isTrue);
+    await settle();
+    expect(provider.calls, calls + 1);
+    expect(provider.revoked, ['synthetic-access-${calls + 1}']);
+    expect(auth.retainedSession, isNull, reason: 'the answer is not kept');
+
+    // Resumed at start: no access token yet.
+    lease = await login(x);
+    auth.close();
+    auth = reopen();
+    expect(await auth.resume(lease), SignInResult.committed);
+    calls = provider.calls;
+    expect(auth.signOut(lease.generation), isTrue);
+    await settle();
+    expect(provider.revoked.last, 'synthetic-access-${calls + 1}');
+
+    // Offline: nothing ends it.
+    lease = await login(x);
+    clock.time = clock.time.add(const Duration(hours: 1));
+    provider.unanswered = true;
+    expect(auth.signOut(lease.generation), isTrue);
+    await settle();
+    expect(provider.revoked, hasLength(2));
+    provider.unanswered = false;
+
+    // Another generation's sign-out leaves the current session alone.
+    final current = await login(x);
+    calls = provider.calls;
+    expect(auth.signOut(lease.generation), isFalse);
+    await settle();
+    expect(auth.retainedSession, current);
+    expect(provider.calls, calls);
+    expect(provider.revoked, hasLength(2));
+  });
+
+  test('a renewal answered after sign-out is revoked; one still kept is '
+      'not', () async {
+    var lease = await login(x);
+    clock.time = clock.time.add(const Duration(hours: 1));
+    provider.started = Completer();
+    provider.release = Completer();
+    final release = provider.release!;
+    final renewing = auth.refresh(lease);
+    await provider.started!.future;
+    // Claimed: no access token, nothing sealed to renew with.
+    expect(auth.signOut(lease.generation), isTrue);
+    expect(provider.revoked, isEmpty);
+    release.complete();
+    expect(await renewing, SignInResult.ignored);
+    expect(provider.revoked, ['synthetic-access-${provider.calls}']);
+
+    // Kept: a committed renewal is not revoked.
+    lease = await login(x);
+    expect(await auth.refresh(lease), SignInResult.committed);
+    expect(provider.revoked, hasLength(1));
+  });
+
+  test('resume gives no permission when the session ends while its record '
+      'is being opened', () async {
+    var lease = await login(x);
+    auth.close();
+    auth = reopen();
+    vault.openHold = Completer();
+    var resuming = auth.resume(lease);
+    expect(auth.signOut(lease.generation), isTrue);
+    vault.openHold!.complete();
+    vault.openHold = null;
+    expect(await resuming, SignInResult.ignored);
+    expect(auth.authorizes(lease), isFalse);
+
+    // A new sign-in started meanwhile.
+    lease = await login(x);
+    auth.close();
+    auth = reopen();
+    vault.openHold = Completer();
+    resuming = auth.resume(lease);
+    final attempt = await begin(x);
+    vault.openHold!.complete();
+    vault.openHold = null;
+    expect(await resuming, SignInResult.ignored);
+    expect(auth.authorizes(lease), isFalse);
+    expect(auth.pendingGeneration, attempt.generation);
+
+    // A refused renewal meanwhile (claimed, tokenless) in another process.
+    auth.cancel(attempt.generation);
+    lease = await login(x);
+    auth.close();
+    auth = reopen();
+    final other = reopen();
+    addTearDown(other.close);
+    vault.openHold = Completer();
+    resuming = auth.resume(lease);
+    provider.offline = true;
+    final refusing = other.refresh(lease);
+    vault.openHold!.complete();
+    vault.openHold = null;
+    expect(await refusing, SignInResult.reauthenticate);
+    provider.offline = false;
+    expect(await resuming, SignInResult.ignored);
+    expect(auth.authorizes(lease), isFalse);
+  });
 
   test(
     'SQLite error committing a session leaves no active owner on restart',

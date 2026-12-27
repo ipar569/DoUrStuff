@@ -28,11 +28,16 @@ The user decided on 27 December 2026:
   after a completed refresh.
 - **Sign-out also ends the session on the server, as a best effort.** After
   the slot is cleared, the coordinator sends `POST /auth/v1/logout?scope=local`
-  with the access token it holds, when that token still has time left.
-  Nothing waits for it; a failure changes nothing on the device. With no
-  such token (offline at start and not renewed yet, or expired) nothing is
-  sent and the server session runs out on its own. Local scope leaves the
-  account's other devices signed in.
+  with the access token it holds while that has time left; otherwise it
+  renews the cleared refresh token once in memory and revokes with the
+  answer. A renewal answered after the sign-out, or for any generation no
+  longer in the slot, is revoked too. Nothing waits for it; a failure
+  changes nothing on the device. Local scope leaves the account's other
+  devices signed in. Offline, nothing ends it, and the local stack sets no
+  session time limit, so such a session stays valid on the server until
+  revoked. (The option offered to the user said it would run out on its
+  own; review found that wrong for this stack, so the renewal path was
+  added within the same decision.)
 
 Local Auth's browser errors: `python tool/local_auth_page.py` serves a page on
 `127.0.0.1:3000`, the stack's site URL, for any path. It tells the user to go
@@ -45,18 +50,23 @@ it means recreating the Auth container.
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (123 files) |
 | `flutter analyze` | No issues |
-| `flutter test` | 545 passed |
+| `flutter test` | 547 passed |
 | `python tool/test_local_auth_page.py` | 4 passed (also a new step in the quality workflow) |
-| `python tool/test_backend_sign_in.py` (local stack, synthetic password user) | PASS: a restarted installation could not open before resuming, resumed with no refresh sent, and its first sync renewed the token (2 refreshes, 4 access tokens in all); after sign-out, one revocation was sent, the server refused the old refresh token, and the other installation still synced; the synthetic user was deleted |
+| `python tool/test_backend_sign_in.py` (local stack, synthetic password user) | PASS (3 refreshes, 5 access tokens on the first installation). A restarted installation could not open before resuming, resumed with no refresh sent, and its first sync renewed the token. Sign-out with a held token sent one revocation; the server then refused the old refresh token, and the other installation still synced. Sign-out straight after another restart and resume, with no token held, renewed once in the background and revoked; the server then refused the renewed refresh token. The synthetic user was deleted |
 | `GET /auth/v1/callback?state=invalid&code=x` on the local stack, with the page running | 303 to `http://127.0.0.1:3000/?error=invalid_request&error_code=bad_oauth_state…`; the page answered 200 with "Sign-in did not finish", the message for an attempt that ran out, and the code `bad_oauth_state` |
 
 New tests: in `test/sign_in_coordinator_test.dart`, resume without the
 Auth server, then renewal; resume refusing another owner, generation,
 pending attempt, closed coordinator, locked vault and a record sealed for
-another context (kept, not destroyed); sign-out revoking once, not waiting,
-and surviving a failed revocation; nothing sent without a held access token
-(expired, resumed, or another generation); the adapter's request
-(`POST /auth/v1/logout?scope=local`, bearer token and key). In
+another context (kept, not destroyed); resume giving no permission when a
+sign-out, a new sign-in or another process's refused renewal happens while
+the record is being opened (fails if the re-check after opening is
+removed); sign-out revoking once, not waiting, and surviving a failed
+revocation; without a usable access token (expired or resumed), one
+background renewal then revocation, nothing offline, nothing for another
+generation; a renewal answered after sign-out revoked, a kept one not; the
+adapter's request (`POST /auth/v1/logout?scope=local`, bearer token and
+key). In
 `test/account_profile_sync_test.dart`, a profile opened offline at start
 saves, retries, then renews and uploads; one opened offline and then
 refused stays open and asks for sign-in. In `test/account_sign_in_test.dart`,
@@ -64,9 +74,18 @@ a restart opens the account at once with its tasks and no request; a record
 that cannot be read shows **Try again** and opens once readable; sign-out
 sends the revocation.
 
+Independent review of `aa2e288` found nothing blocking. Fixed from it: the
+claim that an unrevoked server session runs out on its own (wrong here, see
+above), a test for the re-check in `resume`, doc wording on a record that
+does not open, a stale comment, and the page's handling of a query with
+many fields, its 405 `Allow` header, a positive log assertion and no
+address reuse on Windows.
+
 Not verified: any device or installed build (B5); the in-app offline start on
 the emulator or Windows (B1 has no device run); the error page in the
-emulator's browser. The four Windows reports stay on watch with the debug
+emulator's browser. Because a sign-out made offline cannot end the server
+session, B5's deployment runbook should decide session limits
+(`timebox`, `inactivity_timeout`) for the hosted project. The four Windows reports stay on watch with the debug
 diagnostics (relaxed, not resolved).
 
 ### Next

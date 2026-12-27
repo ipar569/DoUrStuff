@@ -384,7 +384,8 @@ lets the lease open its profile without an access token. The token is not
 kept. The first request the worker makes then renews it as below, so
 sync waits for the Auth server while the tasks are usable at once. A
 token that cannot be opened (a locked or lost key, or a record sealed for
-another context) is reported and kept for the next refresh to decide on;
+another context) is reported and kept: a key that was only unavailable
+may open on the next **Try again**, and signing out clears it;
 a slot being refreshed, signed out or replaced is ignored. The user
 decided on 27 December 2026 that a start without a connection opens the
 account; before that, opening needed a completed refresh.
@@ -431,14 +432,24 @@ as good (a wrong device clock, a session revoked elsewhere), the profile
 forgets it, renews once and resumes. A second refusal stays in
 `signInRequired` until the user acts.
 
-**Sign-out on the server.** Sign-out clears the slot first. Then, when the
-coordinator still holds an access token for that session with time left,
-it asks the Auth server to end that session (`POST /auth/v1/logout` with
-local scope, so the account's other devices stay signed in). Nothing waits
-for the answer and a failure changes nothing on the device. With no such
-token (offline at start and not renewed yet, or expired) nothing is sent
-and the server session runs out on its own. Decided by the user on 27
-December 2026; before that, sign-out was local only.
+**Sign-out on the server.** Sign-out clears the slot first. Then it asks
+the Auth server to end that session (`POST /auth/v1/logout` with local
+scope, so the account's other devices stay signed in): with the access
+token the coordinator holds for it while that has time left, otherwise by
+renewing the cleared refresh token once, in memory only, and revoking with
+the answer. A renewal already in flight at sign-out is revoked when it is
+answered, and so is any session the Auth server issues for a generation
+that was signed out, replaced or cancelled meanwhile; not one whose
+generation is still in the slot, which may hold the same server session
+through a token put back. Nothing waits for any of this, and a failure
+changes nothing on the device. Offline, nothing can end it: the local
+stack sets no session time limit (`[auth.sessions]` in
+`supabase/config.toml`) and rotated refresh tokens do not expire, so the
+server keeps such a session until it is revoked, although this device no
+longer holds its refresh token. A new sign-in that replaces a session
+still good on the server does not revoke it; the menu offers that only
+after the server refused the session. Decided by the user on 27 December
+2026; before that, sign-out was local only.
 
 **Closing.** Sign-out, a new sign-in and `close` stop the worker and
 close the profile's transport, so a call in flight is cut off and its

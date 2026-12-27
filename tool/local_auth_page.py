@@ -39,7 +39,10 @@ CODE = re.compile(r'[a-z0-9_]{1,64}')
 def error_code(path):
     """The error code from the address's query, if it looks like one."""
     query = urllib.parse.urlsplit(path).query
-    values = urllib.parse.parse_qs(query, max_num_fields=16)
+    try:
+        values = urllib.parse.parse_qs(query, max_num_fields=16)
+    except ValueError:  # Too many fields: show the page without a code.
+        return None
     for name in ('error_code', 'error'):
         for value in values.get(name, []):
             if CODE.fullmatch(value):
@@ -85,6 +88,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, body=b''):
         self.send_response(status)
+        if status == 405:
+            self.send_header('Allow', 'GET, HEAD')
         if body:
             self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
@@ -116,8 +121,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR would let a second server take the same port
+    # silently; fail instead.
+    allow_reuse_address = sys.platform != 'win32'
+
+
 def make_server(port=PORT):
-    return ThreadingHTTPServer((HOST, port), Handler)
+    return Server((HOST, port), Handler)
 
 
 def main():

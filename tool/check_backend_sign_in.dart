@@ -62,11 +62,16 @@ final class LocalSignIn implements SignInProvider {
     }
   }
 
+  /// The refresh token from the last renewal, which the coordinator may
+  /// not have kept: to check on the server whether its session was ended.
+  String? lastRenewed;
+
   @override
   Future<VerifiedSession> refresh(String refreshToken) async {
     refreshes++;
     final session = await _real.refresh(refreshToken);
     accessTokens.add(session.accessToken);
+    lastRenewed = session.refreshToken;
     return session;
   }
 
@@ -295,6 +300,40 @@ Future<void> main(List<String> args) async {
     first = await a.signIn();
     check((await titles(first)).length == 2, 'tasks kept through sign-out');
     check(await sync(first) == SyncPhase.idle, 'syncs after signing in again');
+
+    // Signed out straight after a restart, before any renewal: no access
+    // token is held, so the cleared refresh token is renewed once in the
+    // background and that session ended on the server.
+    final unrenewed = a.profiles.retainedSession!;
+    await a.stop();
+    a.start();
+    check(
+      await a.profiles.resume(unrenewed) == SignInResult.committed,
+      'resume before signing out',
+    );
+    final renewals = a.provider.refreshes;
+    check(await a.profiles.signOut(unrenewed.generation), 'signed out again');
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (a.provider.revocations.length < 2 &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    check(
+      a.provider.revocations.length == 2 &&
+          a.provider.refreshes == renewals + 1,
+      'sign-out without a token renewed once and revoked',
+    );
+    await a.provider.revocations.last;
+    var ended = false;
+    try {
+      await GithubSignIn(
+        config.backend,
+        config.publishableKey,
+      ).refresh(a.provider.lastRenewed!);
+    } on StateError {
+      ended = true;
+    }
+    check(ended, 'the renewed session cannot be renewed again on the server');
     stdout.writeln(
       'PASS: two installations signed in to one synthetic account and '
       'converged through the profile manager; '

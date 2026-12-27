@@ -21,7 +21,7 @@ class PageTests(unittest.TestCase):
     def test_nothing_but_a_plain_code_is_shown(self):
         for path in ('/?error_code=%3Cscript%3E', '/?error_code=' + 'a' * 65,
                      '/?error_description=%3Cb%3Ehello%3C%2Fb%3E', '/?code=secret-code',
-                     '/'):
+                     '/', '/?' + '&'.join(f'f{i}=x' for i in range(40)) + '&error_code=e'):
             with self.subTest(path=path):
                 self.assertIsNone(error_code(path))
                 body = page(error_code(path))
@@ -57,6 +57,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
         self.assertEqual(headers['Cache-Control'], 'no-store')
         self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
+        self.assertIn('GET 200', log.getvalue())
         self.assertNotIn('secret-code', log.getvalue())
         self.assertNotIn('bad_oauth_state', log.getvalue())
 
@@ -66,6 +67,7 @@ class ServerTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as refused:
                 urllib.request.urlopen(request)
         self.assertEqual(refused.exception.code, 405)
+        self.assertEqual(refused.exception.headers['Allow'], 'GET, HEAD')
 
 
 if __name__ == '__main__':

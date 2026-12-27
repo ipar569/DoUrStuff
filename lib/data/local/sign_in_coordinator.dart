@@ -335,20 +335,52 @@ final class SignInCoordinator {
   /// Invalidates only the caller's generation. No account task data is owned
   /// by the coordinator, including on a failed or repeated sign-out.
   ///
-  /// Then, without waiting, asks the Auth server to end that session too,
-  /// when this coordinator still holds an access token for it with time
-  /// left. Offline, or with no such token, nothing is sent and the server
-  /// session runs out on its own.
+  /// Then, without waiting, asks the Auth server to end that session too:
+  /// with the access token this coordinator holds for it while that has
+  /// time left, otherwise by renewing the cleared refresh token once in
+  /// memory and revoking with the answer. Offline, nothing ends it, and the
+  /// server keeps the session until it is revoked or the project's session
+  /// limits end it; this device no longer holds its refresh token. A
+  /// renewal in flight at sign-out is revoked when it is answered (see
+  /// [_revokeIfOrphaned]).
   bool signOut(String generation) {
     final access = _verified?.generation == generation ? _access : null;
+    final kept = _db.select(
+      "SELECT owner,secret FROM auth_slot WHERE generation=? AND phase='active'",
+      [generation],
+    ).firstOrNull;
     _db.execute('$_clear WHERE generation=?', [generation]);
     final cleared = _db.updatedRows == 1;
     if (_verified?.generation == generation) {
       _verified = null;
       _access = null;
     }
-    if (access != null && _now < access.until) _revoke(access.token);
+    if (access != null && _now < access.until) {
+      _revoke(access.token);
+    } else if (cleared && kept != null) {
+      _renewAndRevoke(
+        generation,
+        kept['owner'] as String,
+        kept['secret'] as Uint8List,
+      );
+    }
     return cleared;
+  }
+
+  /// For [signOut] without a usable access token. Never awaited, never
+  /// stored: the refresh token lives in memory only for these requests.
+  void _renewAndRevoke(String generation, String owner, Uint8List sealed) {
+    Future<void> run() async {
+      final token = await _vault.open(
+        _context('session', generation, owner),
+        sealed,
+      );
+      final session = await _provider.refresh(token).timeout(_authTimeout);
+      if (session.backend != _backend || session.owner != owner) return;
+      await _provider.revoke(session.accessToken).timeout(_authTimeout);
+    }
+
+    unawaited(run().then((_) {}, onError: (Object _) {}));
   }
 
   /// Best effort and never awaited: the journal has already changed.
@@ -373,8 +405,9 @@ final class SignInCoordinator {
   /// [SignInResult.committed] when [lease] may open its profile,
   /// [SignInResult.ignored] when it is not the kept active session (signed
   /// out, replaced or being refreshed), [SignInResult.storageUnavailable]
-  /// when the token cannot be opened. The record is kept then, for the
-  /// next refresh to decide on.
+  /// when the token cannot be opened. The record is kept then: a key that
+  /// was only unavailable may open on the next try, and signing out
+  /// clears it.
   Future<SignInResult> resume(SignedInOwner lease) async {
     if (_closed) return SignInResult.ignored;
     Uint8List? sealed() =>
@@ -583,6 +616,43 @@ final class SignInCoordinator {
     String claimed,
     bool Function() mine,
   ) async {
+    VerifiedSession? answer;
+    final result = await _store(
+      generation,
+      code,
+      row,
+      claimed,
+      mine,
+      (session) => answer = session,
+    );
+    final orphan = answer;
+    if (orphan != null && result != SignInResult.committed) {
+      _revokeIfOrphaned(generation, orphan);
+    }
+    return result;
+  }
+
+  /// A session the Auth server issued that this journal did not keep,
+  /// because its generation was signed out, replaced, cancelled or ran out
+  /// meanwhile: nobody holds its refresh token any more, so end it on the
+  /// server. Not when the generation is still there: after a late answer
+  /// the slot may hold the same server session through a token put back.
+  void _revokeIfOrphaned(String generation, VerifiedSession session) {
+    if (_closed || session.accessToken.isEmpty) return;
+    final kept = _db.select('SELECT 1 FROM auth_slot WHERE generation=?', [
+      generation,
+    ]).isNotEmpty;
+    if (!kept) _revoke(session.accessToken);
+  }
+
+  Future<SignInResult> _store(
+    String generation,
+    String? code,
+    Row row,
+    String claimed,
+    bool Function() mine,
+    void Function(VerifiedSession) answered,
+  ) async {
     final exchange = code != null;
     bool held() => mine() && _current(generation, claimed);
     final owner = row['owner'] as String?;
@@ -626,6 +696,7 @@ final class SignInCoordinator {
           return SignInResult.reauthenticate;
         }
       }
+      answered(session);
       if (!held()) return SignInResult.ignored;
       if (session.backend != _backend ||
           !isAccountUuid(session.owner) ||

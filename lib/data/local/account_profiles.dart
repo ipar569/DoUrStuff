@@ -218,7 +218,8 @@ final class AccountProfiles {
     return cleared;
   }
 
-  /// Close file handles without signing out. The next instance must refresh.
+  /// Close file handles without signing out. The next instance must resume
+  /// or refresh.
   ///
   /// Waits for a refresh in flight first, which the Auth request bound
   /// limits. Closing the journal under it would lose the stored token when

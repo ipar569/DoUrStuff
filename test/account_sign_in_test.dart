@@ -328,7 +328,7 @@ void main() {
         ),
         contains('Synthetic kept'),
       );
-      // Opened without a token, so sign-out has nothing to revoke with.
+      // Still offline, so sign-out cannot end the server session.
       await session.signOut();
       expect(session.profile, isNull);
       expect(provider.revoked, isEmpty);

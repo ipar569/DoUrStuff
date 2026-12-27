@@ -549,8 +549,9 @@ Done on 27 December with B1 ([evidence](verification/phase-3.md)), by the
 user's decisions that day: a cold start opens the kept session's account
 without the Auth server, after opening its sealed token locally, and its
 worker renews the session before syncing; sign-out also asks the Auth
-server to end that session (local scope) without waiting, when an access
-token is held; `tool/local_auth_page.py` serves a page at local Auth's
+server to end that session (local scope) without waiting, renewing once
+in memory first when no usable access token is held (offline, nothing can
+end it); `tool/local_auth_page.py` serves a page at local Auth's
 site URL. The items as they stood:
 
 - Decide whether an offline cold start may open the account profile. It
@@ -628,11 +629,15 @@ not worth the time. See the [current handoff](verification/phase-3.md).
 27 December B1. By the user's decisions that day, a start without a
 connection opens the kept account (`AccountProfiles.resume` opens the
 sealed token locally and sends nothing; the worker renews before syncing),
-and sign-out asks local Auth to end the session with the access token held
-in memory, without waiting. A page for local Auth's browser errors is
-served by `tool/local_auth_page.py`. The real-stack check confirmed the
-resume sends no refresh, a revoked refresh token is refused and the other
-installation keeps syncing. Closes 3.2 and 3.3 locally; physical devices
+and sign-out asks local Auth to end the session without waiting: with the
+access token held in memory, or after one renewal in memory when none is
+usable. A page for local Auth's browser errors is served by
+`tool/local_auth_page.py`. The real-stack check confirmed the resume sends
+no refresh, both revocation paths leave a refresh token the server
+refuses, and the other installation keeps syncing. Offline, a sign-out
+cannot end the server session and the stack sets no session limit: B5's
+runbook should decide `timebox`/`inactivity_timeout` for the hosted
+project. Closes 3.2 and 3.3 locally; physical devices
 are in B5. See the [current handoff](verification/phase-3.md).
 
 ## Phase 4: recurrence, calendar and reminders
