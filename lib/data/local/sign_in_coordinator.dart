@@ -637,12 +637,18 @@ final class SignInCoordinator {
   /// meanwhile: nobody holds its refresh token any more, so end it on the
   /// server. Not when the generation is still there: after a late answer
   /// the slot may hold the same server session through a token put back.
+  /// Best effort: a failed read sends nothing and does not change the
+  /// result already settled.
   void _revokeIfOrphaned(String generation, VerifiedSession session) {
     if (_closed || session.accessToken.isEmpty) return;
-    final kept = _db.select('SELECT 1 FROM auth_slot WHERE generation=?', [
-      generation,
-    ]).isNotEmpty;
-    if (!kept) _revoke(session.accessToken);
+    try {
+      final kept = _db.select('SELECT 1 FROM auth_slot WHERE generation=?', [
+        generation,
+      ]).isNotEmpty;
+      if (!kept) _revoke(session.accessToken);
+    } on Object {
+      // Nothing to report: the slot state is already correct.
+    }
   }
 
   Future<SignInResult> _store(

@@ -50,7 +50,7 @@ it means recreating the Auth container.
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (123 files) |
 | `flutter analyze` | No issues |
-| `flutter test` | 547 passed |
+| `flutter test` | 548 passed |
 | `python tool/test_local_auth_page.py` | 4 passed (also a new step in the quality workflow) |
 | `python tool/test_backend_sign_in.py` (local stack, synthetic password user) | PASS (3 refreshes, 5 access tokens on the first installation). A restarted installation could not open before resuming, resumed with no refresh sent, and its first sync renewed the token. Sign-out with a held token sent one revocation; the server then refused the old refresh token, and the other installation still synced. Sign-out straight after another restart and resume, with no token held, renewed once in the background and revoked; the server then refused the renewed refresh token. The synthetic user was deleted |
 | `GET /auth/v1/callback?state=invalid&code=x` on the local stack, with the page running | 303 to `http://127.0.0.1:3000/?error=invalid_request&error_code=bad_oauth_state…`; the page answered 200 with "Sign-in did not finish", the message for an attempt that ran out, and the code `bad_oauth_state` |
@@ -64,7 +64,8 @@ the record is being opened (fails if the re-check after opening is
 removed); sign-out revoking once, not waiting, and surviving a failed
 revocation; without a usable access token (expired or resumed), one
 background renewal then revocation, nothing offline, nothing for another
-generation; a renewal answered after sign-out revoked, a kept one not; the
+generation; a renewal answered after sign-out revoked, a kept one not, nor
+one answered after the time cap put its token back; the
 adapter's request (`POST /auth/v1/logout?scope=local`, bearer token and
 key). In
 `test/account_profile_sync_test.dart`, a profile opened offline at start
@@ -79,7 +80,9 @@ claim that an unrevoked server session runs out on its own (wrong here, see
 above), a test for the re-check in `resume`, doc wording on a record that
 does not open, a stale comment, and the page's handling of a query with
 many fields, its 405 `Allow` header, a positive log assertion and no
-address reuse on Windows.
+address reuse on Windows. A second review of `efb9d88` found nothing
+blocking; from it the orphan check became best effort (a failed read no
+longer reaches the caller) and the put-back case got a test.
 
 Not verified: any device or installed build (B5); the in-app offline start on
 the emulator or Windows (B1 has no device run); the error page in the

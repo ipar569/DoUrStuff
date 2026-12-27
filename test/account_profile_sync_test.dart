@@ -355,6 +355,29 @@ void main() {
       expect(provider.refreshes, 2);
     });
 
+    test('a refresh answered after the cap gave its token back is not '
+        'revoked', () async {
+      final lease = await login();
+      auth.close();
+      auth = SignInCoordinator.open(
+        directory,
+        provider,
+        vault,
+        redirect,
+        clock: clock,
+        authTimeout: const Duration(milliseconds: 20),
+      );
+      final late = provider.hold = Completer();
+      expect(await auth.refresh(lease), SignInResult.unavailable);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      // The cap put the token back; now the server answers after all.
+      provider.hold = null;
+      late.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(auth.retainedSession, lease);
+      expect(provider.revoked, isEmpty, reason: 'generation still kept');
+    });
+
     test(
       'a refresh that settles after the cap leaves a newer one alone',
       () async {
