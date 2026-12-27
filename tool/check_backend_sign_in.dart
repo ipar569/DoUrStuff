@@ -4,6 +4,7 @@
 // tool/test_backend_sign_in.py. A password login stands in for the GitHub
 // browser step, which needs a person. Prints counts and states, never
 // tokens, the login or task content.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -61,12 +62,27 @@ final class LocalSignIn implements SignInProvider {
     }
   }
 
+  /// The refresh token from the last renewal, which the coordinator may
+  /// not have kept: to check on the server whether its session was ended.
+  String? lastRenewed;
+
   @override
   Future<VerifiedSession> refresh(String refreshToken) async {
     refreshes++;
     final session = await _real.refresh(refreshToken);
     accessTokens.add(session.accessToken);
+    lastRenewed = session.refreshToken;
     return session;
+  }
+
+  /// Each revocation the coordinator sent, to wait for: it does not.
+  final revocations = <Future<void>>[];
+
+  @override
+  Future<void> revoke(String accessToken) {
+    final sent = _real.revoke(accessToken);
+    revocations.add(sent);
+    return sent;
   }
 }
 
@@ -86,6 +102,11 @@ final class MemoryVault implements CredentialProtection {
     if (binding != context) throw StateError('Cannot open.');
     return secret;
   }
+
+  /// The last refresh token sealed, for checking it on the server.
+  String get lastRefreshToken => _records
+      .lastWhere((record) => (jsonDecode(record.$1) as List)[2] == 'session')
+      .$2;
 }
 
 final class MovableClock implements Clock {
@@ -206,8 +227,9 @@ Future<void> main(List<String> args) async {
       'task sent after renewal arrived',
     );
 
-    // Restart: the session is kept, the token is not, and the profile
-    // opens only after a refresh.
+    // Restart: the session is kept, the token is not. The profile opens
+    // after resuming from the sealed record, with no request to the Auth
+    // server, and its first sync renews the token.
     final lease = a.profiles.retainedSession!;
     await a.stop();
     a
@@ -219,11 +241,13 @@ Future<void> main(List<String> args) async {
     } on StateError {
       refused = true;
     }
-    check(refused, 'a restarted installation cannot open before refreshing');
+    check(refused, 'a restarted installation cannot open before resuming');
+    final before = a.provider.refreshes;
     check(
-      await a.profiles.refresh(lease) == SignInResult.committed,
-      'refresh after restart',
+      await a.profiles.resume(lease) == SignInResult.committed,
+      'resume after restart',
     );
+    check(a.provider.refreshes == before, 'resuming sends no refresh');
     first = await a.profiles.open(lease);
     check((await titles(first)).length == 2, 'tasks kept across restart');
     await second.tasks.setCompleted(
@@ -233,6 +257,10 @@ Future<void> main(List<String> args) async {
     await second.worker!.settled();
     check(await sync(first) == SyncPhase.idle, 'restarted installation syncs');
     check(
+      a.provider.refreshes == before + 1,
+      'the first sync after resuming renewed the token',
+    );
+    check(
       (await first.tasks.readWorkspace()).tasks
               .where((t) => t.completedAt != null)
               .length ==
@@ -241,10 +269,27 @@ Future<void> main(List<String> args) async {
     );
 
     // Sign-out stops sync and closes the profile; signing in again finds
-    // the same file.
+    // the same file. It also ends the session on the Auth server, that
+    // session only: the second installation keeps syncing.
     final worker = first.worker!;
+    final spent = a.vault.lastRefreshToken;
     check(await a.profiles.signOut(lease.generation), 'signed out');
     check(worker.status.phase == SyncPhase.closed, 'worker closed by sign-out');
+    check(a.provider.revocations.length == 1, 'sign-out sent one revocation');
+    await a.provider.revocations.single;
+    var revoked = false;
+    try {
+      await GithubSignIn(config.backend, config.publishableKey).refresh(spent);
+    } on StateError {
+      revoked = true; // Refused, not unanswered.
+    }
+    check(revoked, 'the signed-out session cannot be renewed on the server');
+    await second.tasks.createTask('Synthetic third');
+    await second.worker!.settled();
+    check(
+      second.worker!.status.phase == SyncPhase.idle,
+      'the other installation still syncs after the sign-out',
+    );
     var closed = false;
     try {
       await first.tasks.readWorkspace();
@@ -255,6 +300,40 @@ Future<void> main(List<String> args) async {
     first = await a.signIn();
     check((await titles(first)).length == 2, 'tasks kept through sign-out');
     check(await sync(first) == SyncPhase.idle, 'syncs after signing in again');
+
+    // Signed out straight after a restart, before any renewal: no access
+    // token is held, so the cleared refresh token is renewed once in the
+    // background and that session ended on the server.
+    final unrenewed = a.profiles.retainedSession!;
+    await a.stop();
+    a.start();
+    check(
+      await a.profiles.resume(unrenewed) == SignInResult.committed,
+      'resume before signing out',
+    );
+    final renewals = a.provider.refreshes;
+    check(await a.profiles.signOut(unrenewed.generation), 'signed out again');
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (a.provider.revocations.length < 2 &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    check(
+      a.provider.revocations.length == 2 &&
+          a.provider.refreshes == renewals + 1,
+      'sign-out without a token renewed once and revoked',
+    );
+    await a.provider.revocations.last;
+    var ended = false;
+    try {
+      await GithubSignIn(
+        config.backend,
+        config.publishableKey,
+      ).refresh(a.provider.lastRenewed!);
+    } on StateError {
+      ended = true;
+    }
+    check(ended, 'the renewed session cannot be renewed again on the server');
     stdout.writeln(
       'PASS: two installations signed in to one synthetic account and '
       'converged through the profile manager; '

@@ -176,7 +176,8 @@ final class SignInCoordinator {
   Uri get backend => _backend;
 
   /// A journal read alone never grants permission to open a profile. Only
-  /// this coordinator's own successful exchange or refresh can do that.
+  /// this coordinator's own successful exchange, refresh or [resume] (which
+  /// opens the sealed token) can do that.
   bool authorizes(SignedInOwner lease, {bool alreadyOpen = false}) {
     if (_closed || lease != _verified) return false;
     final row = _db.select(
@@ -244,7 +245,8 @@ final class SignInCoordinator {
   }
 
   /// Persisted lease metadata for refresh/sign-out. A cold start must first
-  /// refresh successfully before using this identity to reopen an account DB.
+  /// [resume] or refresh successfully before using this identity to reopen
+  /// an account DB.
   SignedInOwner? get retainedSession {
     if (_closed) return null;
     // A refresh past the bound still holds the session: it has not ended.
@@ -332,13 +334,114 @@ final class SignInCoordinator {
 
   /// Invalidates only the caller's generation. No account task data is owned
   /// by the coordinator, including on a failed or repeated sign-out.
+  ///
+  /// Then, without waiting, asks the Auth server to end that session too:
+  /// with the access token this coordinator holds for it while that has
+  /// time left, otherwise by renewing the cleared refresh token once in
+  /// memory and revoking with the answer. Offline, nothing ends it, and the
+  /// server keeps the session until it is revoked or the project's session
+  /// limits end it; this device no longer holds its refresh token. A
+  /// renewal in flight at sign-out is revoked when it is answered (see
+  /// [_revokeIfOrphaned]).
   bool signOut(String generation) {
+    final access = _verified?.generation == generation ? _access : null;
+    final kept = _db.select(
+      "SELECT owner,secret FROM auth_slot WHERE generation=? AND phase='active'",
+      [generation],
+    ).firstOrNull;
     _db.execute('$_clear WHERE generation=?', [generation]);
+    final cleared = _db.updatedRows == 1;
     if (_verified?.generation == generation) {
       _verified = null;
       _access = null;
     }
-    return _db.updatedRows == 1;
+    if (access != null && _now < access.until) {
+      _revoke(access.token);
+    } else if (cleared && kept != null) {
+      _renewAndRevoke(
+        generation,
+        kept['owner'] as String,
+        kept['secret'] as Uint8List,
+      );
+    }
+    return cleared;
+  }
+
+  /// For [signOut] without a usable access token. Never awaited, never
+  /// stored: the refresh token lives in memory only for these requests.
+  void _renewAndRevoke(String generation, String owner, Uint8List sealed) {
+    Future<void> run() async {
+      final token = await _vault.open(
+        _context('session', generation, owner),
+        sealed,
+      );
+      final session = await _provider.refresh(token).timeout(_authTimeout);
+      if (session.backend != _backend || session.owner != owner) return;
+      await _provider.revoke(session.accessToken).timeout(_authTimeout);
+    }
+
+    unawaited(run().then((_) {}, onError: (Object _) {}));
+  }
+
+  /// Best effort and never awaited: the journal has already changed.
+  void _revoke(String accessToken) {
+    final Future<void> sent;
+    try {
+      sent = _provider.revoke(accessToken);
+    } on Object {
+      return;
+    }
+    unawaited(sent.timeout(_authTimeout).then((_) {}, onError: (Object _) {}));
+  }
+
+  /// Lets [lease], the session kept in this journal, open its profile
+  /// without the Auth server: a start with no connection keeps the
+  /// account's tasks usable. Nothing is sent. Opening the sealed token,
+  /// whose context binds this backend, redirect, generation and owner,
+  /// shows that this device wrote the record for this session. The profile
+  /// then has no access token, so sync waits for a refresh, which the
+  /// profile manager asks for when the worker needs one.
+  ///
+  /// [SignInResult.committed] when [lease] may open its profile,
+  /// [SignInResult.ignored] when it is not the kept active session (signed
+  /// out, replaced or being refreshed), [SignInResult.storageUnavailable]
+  /// when the token cannot be opened. The record is kept then: a key that
+  /// was only unavailable may open on the next try, and signing out
+  /// clears it.
+  Future<SignInResult> resume(SignedInOwner lease) async {
+    if (_closed) return SignInResult.ignored;
+    Uint8List? sealed() =>
+        _db.select(
+              "SELECT secret FROM auth_slot WHERE generation=? AND owner=? "
+              "AND backend=? AND redirect=? AND phase='active'",
+              [
+                lease.generation,
+                lease.owner,
+                _backend.toString(),
+                _redirect.toString(),
+              ],
+            ).firstOrNull?['secret']
+            as Uint8List?;
+    final record = sealed();
+    if (record == null) return SignInResult.ignored;
+    if (lease == _verified) return SignInResult.committed;
+    try {
+      // Only whether it opens matters; the token is not kept.
+      await _vault.open(
+        _context('session', lease.generation, lease.owner),
+        record,
+      );
+    } on Object {
+      return _closed ? SignInResult.ignored : SignInResult.storageUnavailable;
+    }
+    // A refresh elsewhere may have replaced the record meanwhile; it is
+    // still this session, but one signed out or replaced is not.
+    if (_closed || sealed() == null) return SignInResult.ignored;
+    if (lease != _verified) {
+      _verified = lease;
+      _access = null;
+    }
+    return SignInResult.committed;
   }
 
   static Map<String, String>? _parameters(String encoded) {
@@ -513,6 +616,49 @@ final class SignInCoordinator {
     String claimed,
     bool Function() mine,
   ) async {
+    VerifiedSession? answer;
+    final result = await _store(
+      generation,
+      code,
+      row,
+      claimed,
+      mine,
+      (session) => answer = session,
+    );
+    final orphan = answer;
+    if (orphan != null && result != SignInResult.committed) {
+      _revokeIfOrphaned(generation, orphan);
+    }
+    return result;
+  }
+
+  /// A session the Auth server issued that this journal did not keep,
+  /// because its generation was signed out, replaced, cancelled or ran out
+  /// meanwhile: nobody holds its refresh token any more, so end it on the
+  /// server. Not when the generation is still there: after a late answer
+  /// the slot may hold the same server session through a token put back.
+  /// Best effort: a failed read sends nothing and does not change the
+  /// result already settled.
+  void _revokeIfOrphaned(String generation, VerifiedSession session) {
+    if (_closed || session.accessToken.isEmpty) return;
+    try {
+      final kept = _db.select('SELECT 1 FROM auth_slot WHERE generation=?', [
+        generation,
+      ]).isNotEmpty;
+      if (!kept) _revoke(session.accessToken);
+    } on Object {
+      // Nothing to report: the slot state is already correct.
+    }
+  }
+
+  Future<SignInResult> _store(
+    String generation,
+    String? code,
+    Row row,
+    String claimed,
+    bool Function() mine,
+    void Function(VerifiedSession) answered,
+  ) async {
     final exchange = code != null;
     bool held() => mine() && _current(generation, claimed);
     final owner = row['owner'] as String?;
@@ -556,6 +702,7 @@ final class SignInCoordinator {
           return SignInResult.reauthenticate;
         }
       }
+      answered(session);
       if (!held()) return SignInResult.ignored;
       if (session.backend != _backend ||
           !isAccountUuid(session.owner) ||

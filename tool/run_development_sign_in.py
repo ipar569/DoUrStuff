@@ -8,8 +8,11 @@ complete  stands in for the GitHub page in the browser: after you choose
           same PKCE challenge and redirect through a magic link sent to a new
           synthetic user, and opens the resulting callback with an implicit
           VIEW intent, as the browser would.
-stop      stops the app, removes the port mapping and deletes the synthetic
+stop      stops the app, removes the port mappings and deletes the synthetic
           users and the session directory.
+
+start also maps port 3000, where tool/local_auth_page.py serves the page for
+the local Auth server's browser errors; run that alongside to see it.
 
 The package embeds only the local URL, the local publishable key and the
 server epoch: no token. Nothing here accepts a remote backend. The callback,
@@ -36,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'app.dourstuff.dourstuff'
 RECEIVER = 'app.dourstuff.callbackprobe'
 PORT = '54321'
+ERROR_PAGE = '3000'  # The local Auth server's site URL; see local_auth_page.py.
 DEVTOOLS = '9333'
 MAIL = 'http://127.0.0.1:54324'
 APK = ROOT / 'build/app/outputs/flutter-apk/app-debug.apk'
@@ -79,6 +83,8 @@ def start(args):
                             '--dart-define-from-file', str(work / 'defines.json')])
         # The app reaches the stack on its own loopback; plain http stays local.
         run('Port forward', adb + ['reverse', 'tcp:' + PORT, 'tcp:' + PORT])
+        run('Error page port forward',
+            adb + ['reverse', 'tcp:' + ERROR_PAGE, 'tcp:' + ERROR_PAGE])
         run('Install', adb + ['install', '-r', str(APK)])
         run('Launch', adb + ['shell', 'am', 'start', '-n', PACKAGE + '/.MainActivity'])
     except BaseException:
@@ -188,7 +194,8 @@ def complete(args):
 def stop(args):
     work, session = load(args.session)
     adb = session['adb']
-    for step in (['shell', 'am', 'force-stop', PACKAGE], ['reverse', '--remove', 'tcp:' + PORT]):
+    for step in (['shell', 'am', 'force-stop', PACKAGE], ['reverse', '--remove', 'tcp:' + PORT],
+                 ['reverse', '--remove', 'tcp:' + ERROR_PAGE]):
         try:
             subprocess.run(adb + step, capture_output=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):

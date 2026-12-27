@@ -8,6 +8,12 @@ abstract interface class SignInProvider {
   Future<PreparedSignIn> prepareGithub(Uri redirect);
   Future<VerifiedSession> exchange(String code, String verifier);
   Future<VerifiedSession> refresh(String refreshToken);
+
+  /// Ends the session [accessToken] belongs to on the Auth server, that
+  /// session only: the account's other devices stay signed in. Sent after
+  /// sign-out has already happened on this device; nothing waits for it
+  /// and a failure changes nothing here.
+  Future<void> revoke(String accessToken);
 }
 
 final class PreparedSignIn {

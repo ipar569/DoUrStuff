@@ -6,7 +6,101 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — batched delivery, 27 December 2026
+## Current handoff — B1 closes 3.2 and 3.3 locally, 27 December 2026
+
+Branch `claude/b1-close-sign-in` from `origin/main` at `3d58a89`. Batch B1
+of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):
+unit, widget and local-stack checks, no device run, as the batch table
+says. Physical-device evidence for 3.2 and 3.3 is in B5.
+
+The user decided on 27 December 2026:
+
+- **A start without a connection opens the account.** `AccountSession.restore`
+  now calls `AccountProfiles.resume`, which sends nothing: the coordinator
+  opens the kept session's sealed refresh token with its context (backend,
+  redirect, generation, owner) and, if that works and the slot is still
+  that active session, lets the lease open its profile with no access
+  token. The token is not kept. The worker's first request renews the
+  session; until then it reports the backend as unreachable, and a refused
+  renewal keeps the account open and asks for sign-in. A record that does
+  not open (locked or lost key, sealed for another context) is kept and
+  the guest profile shows **Try again**. Previously the account opened only
+  after a completed refresh.
+- **Sign-out also ends the session on the server, as a best effort.** After
+  the slot is cleared, the coordinator sends `POST /auth/v1/logout?scope=local`
+  with the access token it holds while that has time left; otherwise it
+  renews the cleared refresh token once in memory and revokes with the
+  answer. A renewal answered after the sign-out, or for any generation no
+  longer in the slot, is revoked too. Nothing waits for it; a failure
+  changes nothing on the device. Local scope leaves the account's other
+  devices signed in. Offline, nothing ends it, and the local stack sets no
+  session time limit, so such a session stays valid on the server until
+  revoked. (The option offered to the user said it would run out on its
+  own; review found that wrong for this stack, so the renewal path was
+  added within the same decision.)
+
+Local Auth's browser errors: `python tool/local_auth_page.py` serves a page on
+`127.0.0.1:3000`, the stack's site URL, for any path. It tells the user to go
+back to the app, shows only a plain error code, sends a restrictive CSP, and
+logs requests by method and status only. `tool/run_development_sign_in.py`
+maps port 3000 for the emulator. The site URL is unchanged, because changing
+it means recreating the Auth container.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (123 files) |
+| `flutter analyze` | No issues |
+| `flutter test` | 548 passed |
+| `python tool/test_local_auth_page.py` | 4 passed (also a new step in the quality workflow) |
+| `python tool/test_backend_sign_in.py` (local stack, synthetic password user) | PASS (3 refreshes, 5 access tokens on the first installation). A restarted installation could not open before resuming, resumed with no refresh sent, and its first sync renewed the token. Sign-out with a held token sent one revocation; the server then refused the old refresh token, and the other installation still synced. Sign-out straight after another restart and resume, with no token held, renewed once in the background and revoked; the server then refused the renewed refresh token. The synthetic user was deleted |
+| `GET /auth/v1/callback?state=invalid&code=x` on the local stack, with the page running | 303 to `http://127.0.0.1:3000/?error=invalid_request&error_code=bad_oauth_state…`; the page answered 200 with "Sign-in did not finish", the message for an attempt that ran out, and the code `bad_oauth_state` |
+
+New tests: in `test/sign_in_coordinator_test.dart`, resume without the
+Auth server, then renewal; resume refusing another owner, generation,
+pending attempt, closed coordinator, locked vault and a record sealed for
+another context (kept, not destroyed); resume giving no permission when a
+sign-out, a new sign-in or another process's refused renewal happens while
+the record is being opened (fails if the re-check after opening is
+removed); sign-out revoking once, not waiting, and surviving a failed
+revocation; without a usable access token (expired or resumed), one
+background renewal then revocation, nothing offline, nothing for another
+generation; a renewal answered after sign-out revoked, a kept one not, nor
+one answered after the time cap put its token back; the
+adapter's request (`POST /auth/v1/logout?scope=local`, bearer token and
+key). In
+`test/account_profile_sync_test.dart`, a profile opened offline at start
+saves, retries, then renews and uploads; one opened offline and then
+refused stays open and asks for sign-in. In `test/account_sign_in_test.dart`,
+a restart opens the account at once with its tasks and no request; a record
+that cannot be read shows **Try again** and opens once readable; sign-out
+sends the revocation.
+
+Independent review of `aa2e288` found nothing blocking. Fixed from it: the
+claim that an unrevoked server session runs out on its own (wrong here, see
+above), a test for the re-check in `resume`, doc wording on a record that
+does not open, a stale comment, and the page's handling of a query with
+many fields, its 405 `Allow` header, a positive log assertion and no
+address reuse on Windows. A second review of `efb9d88` found nothing
+blocking; from it the orphan check became best effort (a failed read no
+longer reaches the caller) and the put-back case got a test.
+
+Not verified: any device or installed build (B5); the in-app offline start on
+the emulator or Windows (B1 has no device run); the error page in the
+emulator's browser. Because a sign-out made offline cannot end the server
+session, B5's deployment runbook should decide session limits
+(`timebox`, `inactivity_timeout`) for the hosted project. The four Windows reports stay on watch with the debug
+diagnostics (relaxed, not resolved).
+
+### Next
+
+1. B2 (S3): all commands through the worker, snapshot and epoch recovery, the
+   keep mine / keep theirs list, polling on foreground, after local writes
+   and on a timer, the description cap and NUL rejection on both sides, and
+   the automated performance test.
+2. B3 (S4 and protocol v3) after B2; B4 (local UI) in parallel; B5 (S5, R1
+   and all installed-device checks) last.
+
+## Handoff — batched delivery, 27 December 2026
 
 Planning only: no app code change. The user accepted delivering the
 remaining work in the re-plan's
