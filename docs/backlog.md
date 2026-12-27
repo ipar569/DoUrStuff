@@ -568,8 +568,9 @@ and tests for a newer-schema file and an empty `account_state`. Open:
   explanation. Debug builds now write a failure's type and place (never
   its text) for the quick add, the task and name editors, task changes,
   the task list and sign-in steps, each sign-in step's progress, and a
-  quick add ignored while an earlier save runs. Kept open until the cause
-  is known or it does not recur.
+  quick add ignored while an earlier save runs. On watch until the cause
+  is known or it does not recur; since 27 December 2026 (the user's
+  decision) it no longer blocks activation: relaxed, not resolved.
 
 23 December expired sign-in notice. A sign-in waiting for the browser
 whose ten minutes run out now says it took too long, checked just after
