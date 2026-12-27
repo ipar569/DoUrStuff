@@ -6,7 +6,27 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — expired sign-in notice, 23 December 2026
+## Current handoff — batched delivery, 27 December 2026
+
+Planning only: no app code change. The user accepted delivering the
+remaining work in the re-plan's
+[batches](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026),
+each with one review, at most one device run and its evidence in the PR
+that completes it. CI now skips changes to `docs/**` and Markdown only.
+
+The four Windows reports of an add or sign-out doing nothing stay on watch
+with the debug diagnostics; the user relaxed them so they no longer block
+activation (relaxed, not resolved).
+
+### Next
+
+1. B1: a page for local Auth's browser errors, and the user's decisions on
+   opening the account offline at start and on revoking the session at
+   sign-out. This closes 3.2 and 3.3 locally.
+2. B2 (S3), then B3 (S4 and protocol v3); B4 (local UI) in parallel; B5
+   (S5, R1 and all installed-device checks) last.
+
+## Handoff — expired sign-in notice, 23 December 2026
 
 Branch `claude/expired-sign-in-notice` from `origin/main` at `98210bc`. The
 activation item from the 22 December Android run, where the app kept

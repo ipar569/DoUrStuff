@@ -104,8 +104,8 @@ magic-link run. Later on 23 December four of the profile manager's
 activation items were fixed: atomic creation of a new account file, start
 errors, close failures and calls after `close`. The sign-in notice now
 changes when an attempt runs out in the browser. Next is B1 (the remaining
-activation items below), then B2 (S3). Milestone 3.2 also has open a physical device with OEM
-Keystore evidence; the dormant profile lifecycle merged in
+activation items below), then B2 (S3). Milestone 3.2 also has open a
+physical device with OEM Keystore evidence; the dormant profile lifecycle merged in
 PR 38. See the
 [milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
 the [latest handoff](verification/phase-3.md) and the
