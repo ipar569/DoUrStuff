@@ -1,8 +1,16 @@
 name: Quality
 on:
+  # Changes only to documentation need no build or test run. Tag pushes
+  # (release.yml) call these workflows and are not filtered.
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_call:
 permissions:
   contents: read

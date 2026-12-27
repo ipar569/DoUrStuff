@@ -30,6 +30,8 @@ leave that action pending separate authorization without disabling protections.
   skill, proportionate to the actual change. For instruction-only changes, check
   Markdown references, skill validation and the diff; application rebuilds are
   unnecessary locally. Still wait for applicable repository CI checks on the PR.
+  Changes that touch only `docs/**` or Markdown files run no CI by design; such
+  a PR still needs its independent review before merging.
   Update verification/backlog evidence for implementation work and record any
   unverified acceptance gates. Never describe a failed or unrun check as passed.
 
