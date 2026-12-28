@@ -13334,6 +13334,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final ImportJournal importJournal = ImportJournal(this);
   late final AccountState accountState = AccountState(this);
   late final AccountOperations accountOperations = AccountOperations(this);
+  late final Index accountOperationsEntity = Index(
+    'account_operations_entity',
+    'CREATE INDEX account_operations_entity ON account_operations (entity_key, device_epoch, sequence)',
+  );
   late final AccountFieldOutcomes accountFieldOutcomes = AccountFieldOutcomes(
     this,
   );
@@ -13349,6 +13353,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       AccountSnapshotRecords(this);
   late final AccountCommandHistory accountCommandHistory =
       AccountCommandHistory(this);
+  late final Index accountCommandHistoryEntity = Index(
+    'account_command_history_entity',
+    'CREATE INDEX account_command_history_entity ON account_command_history (entity_key)',
+  );
   late final AccountNotificationDirty accountNotificationDirty =
       AccountNotificationDirty(this);
   late final AccountResolutions accountResolutions = AccountResolutions(this);
@@ -13385,6 +13393,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     importJournal,
     accountState,
     accountOperations,
+    accountOperationsEntity,
     accountFieldOutcomes,
     accountOriginals,
     accountRecoveryArchive,
@@ -13393,6 +13402,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     accountSnapshotPages,
     accountSnapshotRecords,
     accountCommandHistory,
+    accountCommandHistoryEntity,
     accountNotificationDirty,
     accountResolutions,
     accountDismissed,

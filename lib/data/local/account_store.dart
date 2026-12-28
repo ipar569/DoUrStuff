@@ -256,12 +256,18 @@ final class AccountStore {
         final wanted = only == null
             ? null
             : SyncEntity(SyncEntityKind.task, [only]).identity;
+        // One task reads only its own rows: a save must not scan the
+        // workspace.
         final rows = await db
             .customSelect(
-              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_json,'\$.entity.kind')='task' "
-              'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(envelope_json,'\$.entity.kind')='task'",
+              wanted == null
+                  ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                        "AND json_extract(record_key,'\$.kind')='task' "
+                        'UNION SELECT entity_key FROM account_operations '
+                        "WHERE json_extract(entity_key,'\$.kind')='task'"
+                  : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' AND record_key=?1 "
+                        'UNION SELECT entity_key FROM account_operations WHERE entity_key=?1',
+              variables: [if (wanted != null) Variable(wanted)],
             )
             .get();
         final times = {
@@ -272,7 +278,10 @@ final class AccountStore {
                     "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command')='task.create' "
                     'THEN h.occurred_at END) AS created '
                     'FROM account_command_history h JOIN account_operations o '
-                    'ON o.operation_id=h.operation_id GROUP BY h.entity_key',
+                    'ON o.operation_id=h.operation_id '
+                    '${wanted == null ? '' : 'WHERE h.entity_key=?1 '}'
+                    'GROUP BY h.entity_key',
+                    variables: [if (wanted != null) Variable(wanted)],
                   )
                   .get())
             row.read<String>('entity_key'): (
@@ -309,27 +318,49 @@ final class AccountStore {
 
   /// Every entity of [kind] this profile knows, downloaded or local,
   /// including hidden ones, with its projection. One read transaction.
-  Future<List<(SyncEntity, AccountProjection)>> entities(SyncEntityKind kind) =>
-      db.transaction(() async {
-        await _guard();
-        final rows = await db
-            .customSelect(
-              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_json,'\$.entity.kind')=? "
-              'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(envelope_json,'\$.entity.kind')=?",
-              variables: [Variable(kind.name), Variable(kind.name)],
-            )
-            .get();
-        final cache = <(String, int?, bool), AccountProjection>{};
-        return List.unmodifiable([
-          for (final row in rows)
-            if (jsonDecode(row.read<String>('entity_key')) case final Map key)
-              if (SyncEntity(kind, (key['key'] as List).cast<String>())
-                  case final entity)
-                (entity, await _projection(entity, cache: cache)),
-        ]);
-      });
+  /// [ofTask] reads only the memberships of that task, through the index.
+  Future<List<(SyncEntity, AccountProjection)>> entities(
+    SyncEntityKind kind, {
+    String? ofTask,
+  }) => db.transaction(() async {
+    await _guard();
+    if (ofTask != null && kind != SyncEntityKind.membership) {
+      throw ArgumentError('Only memberships are read per task.');
+    }
+    // Identities are canonical JSON, {"key":[...],"kind":...}: a task's
+    // memberships share the prefix up to the comma after the task id. The
+    // kind is read from the short identity, never the whole envelope.
+    final prefix = ofTask == null ? null : '{"key":[${jsonEncode(ofTask)},';
+    final rows = await db
+        .customSelect(
+          prefix == null
+              ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                    "AND json_extract(record_key,'\$.kind')=?1 "
+                    'UNION SELECT entity_key FROM account_operations '
+                    "WHERE json_extract(entity_key,'\$.kind')=?1"
+              : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                    "AND record_key>=?2 AND record_key<?3 AND json_extract(record_key,'\$.kind')=?1 "
+                    'UNION SELECT entity_key FROM account_operations '
+                    "WHERE entity_key>=?2 AND entity_key<?3 AND json_extract(entity_key,'\$.kind')=?1",
+          variables: [
+            Variable(kind.name),
+            if (prefix != null) ...[
+              Variable(prefix),
+              // The comma is followed in order by the hyphen.
+              Variable('${prefix.substring(0, prefix.length - 1)}-'),
+            ],
+          ],
+        )
+        .get();
+    final cache = <(String, int?, bool), AccountProjection>{};
+    return List.unmodifiable([
+      for (final row in rows)
+        if (jsonDecode(row.read<String>('entity_key')) case final Map key)
+          if (SyncEntity(kind, (key['key'] as List).cast<String>())
+              case final entity)
+            (entity, await _projection(entity, cache: cache)),
+    ]);
+  });
 
   Future<AccountCursor?> checkpoint() => db.transaction(() async {
     final state = await _guard();
@@ -1805,9 +1836,9 @@ final class AccountStore {
         final rows = await db
             .customSelect(
               "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_json,'\$.entity.kind')='milestone' "
+              "AND json_extract(record_key,'\$.kind')='milestone' "
               'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(envelope_json,'\$.entity.kind')='milestone'",
+              "WHERE json_extract(entity_key,'\$.kind')='milestone'",
             )
             .get();
         final visible = <String>{};
@@ -2372,8 +2403,8 @@ final class AccountStore {
     final rows = await db
         .customSelect(
           "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-          "AND json_extract(record_json,'\$.entity.kind')='tag' "
-          "UNION SELECT entity_key FROM account_operations WHERE json_extract(envelope_json,'\$.entity.kind')='tag'",
+          "AND json_extract(record_key,'\$.kind')='tag' "
+          "UNION SELECT entity_key FROM account_operations WHERE json_extract(entity_key,'\$.kind')='tag'",
         )
         .get();
     for (final row in rows) {

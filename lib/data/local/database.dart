@@ -111,6 +111,18 @@ class AppDatabase extends _$AppDatabase {
           }
           await migrator.createTable(table);
         }
+        for (final index in [
+          accountOperationsEntity,
+          accountCommandHistoryEntity,
+        ]) {
+          if ((await customSelect(
+            'SELECT name FROM sqlite_master WHERE name=?',
+            variables: [Variable(index.entityName)],
+          ).get()).isNotEmpty) {
+            throw StateError('Unexpected account schema; data preserved.');
+          }
+          await migrator.createIndex(index);
+        }
         // Drift's later user_version write is outside this transaction. Commit
         // the marker with the DDL so interruption before beforeOpen completes
         // cannot leave an older marker pointing at already-committed tables.

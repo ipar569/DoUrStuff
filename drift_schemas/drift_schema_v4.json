@@ -1892,6 +1892,20 @@
       "references": [
         26
       ],
+      "type": "index",
+      "data": {
+        "on": 26,
+        "name": "account_operations_entity",
+        "sql": "CREATE INDEX account_operations_entity ON account_operations(entity_key, device_epoch, sequence);",
+        "unique": false,
+        "columns": []
+      }
+    },
+    {
+      "id": 28,
+      "references": [
+        26
+      ],
       "type": "table",
       "data": {
         "name": "account_field_outcomes",
@@ -1972,7 +1986,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "references": [],
       "type": "table",
       "data": {
@@ -2036,9 +2050,9 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "references": [
-        28
+        29
       ],
       "type": "table",
       "data": {
@@ -2114,7 +2128,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 31,
       "references": [],
       "type": "table",
       "data": {
@@ -2164,7 +2178,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 32,
       "references": [],
       "type": "table",
       "data": {
@@ -2230,7 +2244,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 33,
       "references": [],
       "type": "table",
       "data": {
@@ -2266,7 +2280,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 34,
       "references": [],
       "type": "table",
       "data": {
@@ -2316,7 +2330,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 35,
       "references": [
         26
       ],
@@ -2395,7 +2409,21 @@
       }
     },
     {
-      "id": 35,
+      "id": 36,
+      "references": [
+        35
+      ],
+      "type": "index",
+      "data": {
+        "on": 35,
+        "name": "account_command_history_entity",
+        "sql": "CREATE INDEX account_command_history_entity ON account_command_history(entity_key);",
+        "unique": false,
+        "columns": []
+      }
+    },
+    {
+      "id": 37,
       "references": [],
       "type": "table",
       "data": {
@@ -2431,7 +2459,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 38,
       "references": [],
       "type": "table",
       "data": {
@@ -2548,7 +2576,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 39,
       "references": [
         26
       ],
@@ -2842,6 +2870,15 @@
       ]
     },
     {
+      "name": "account_operations_entity",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE INDEX account_operations_entity ON account_operations (entity_key, device_epoch, sequence)"
+        }
+      ]
+    },
+    {
       "name": "account_field_outcomes",
       "sql": [
         {
@@ -2910,6 +2947,15 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE TABLE IF NOT EXISTS \"account_command_history\" (\"operation_id\" TEXT NOT NULL PRIMARY KEY REFERENCES account_operations(operation_id), \"entity_key\" TEXT NOT NULL, \"occurred_at\" INTEGER NOT NULL, \"before_json\" TEXT NOT NULL, \"after_json\" TEXT NOT NULL);"
+        }
+      ]
+    },
+    {
+      "name": "account_command_history_entity",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE INDEX account_command_history_entity ON account_command_history (entity_key)"
         }
       ]
     },

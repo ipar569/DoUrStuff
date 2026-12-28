@@ -732,6 +732,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     final tags = <Tag>[];
     for (final (entity, projection) in await _store.entities(
       SyncEntityKind.membership,
+      ofTask: id,
     )) {
       if (entity.key[0] != id || !projection.visible) continue;
       final tag = _tag(
@@ -833,6 +834,8 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         occurredAtUtc: now,
       );
     }
+    // A task saved without steps, before and now, has no order to change.
+    if (opened.isEmpty && wanted.isEmpty) return;
     final ids = <String>[];
     for (final step in wanted) {
       final before = openedById[step.id];
