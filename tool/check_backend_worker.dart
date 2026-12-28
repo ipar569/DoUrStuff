@@ -522,6 +522,77 @@ Future<void> main(List<String> args) async {
       'view and default arrive',
     );
 
+    // Both clients edit the same task's title and priority; the second
+    // one's edits wait for a choice. Keep mine on the title, keep theirs
+    // on the priority.
+    final onE = AccountTaskRepository(e.store);
+    final shared = await tasks.saveTask(TaskDraft(title: 'Shared'));
+    check(await a.sync() == SyncPhase.idle, 'shared task uploads');
+    check(await e.sync() == SyncPhase.idle, 'shared task downloads');
+    final atA = (await tasks.readWorkspace()).tasks.firstWhere(
+      (t) => t.id == shared.id,
+    );
+    final atE = (await onE.readWorkspace()).tasks.firstWhere(
+      (t) => t.id == shared.id,
+    );
+    await tasks.saveTask(
+      TaskDraft.from(atA)
+        ..title = 'From A'
+        ..priority = TaskPriority.high,
+      base: atA,
+    );
+    check(await a.sync() == SyncPhase.idle, 'first edit uploads');
+    await onE.saveTask(
+      TaskDraft.from(atE)
+        ..title = 'From E'
+        ..priority = TaskPriority.low,
+      base: atE,
+    );
+    check(await e.sync() == SyncPhase.idle, 'second edit uploads');
+    check(e.worker.status.unreconciled, 'second edit waits for a choice');
+    final waiting = await onE.conflicts();
+    check(
+      (waiting.map((c) => '${c.field}:${c.mine}:${c.theirs}').toList()..sort())
+              .join(',') ==
+          'Priority:Low:High,Title:From E:From A',
+      'both fields wait (${waiting.map((c) => '${c.field}:${c.mine}:${c.theirs}').join(',')})',
+    );
+    await onE.keepMine(waiting.firstWhere((c) => c.field == 'Title').id);
+    await onE.keepTheirs(waiting.firstWhere((c) => c.field == 'Priority').id);
+    check(
+      await e.sync() == SyncPhase.idle,
+      'choices are sent (${e.worker.status.failure?.name} '
+      '${e.worker.status.fault})',
+    );
+    final left = await onE.conflicts();
+    final states = await e.db
+        .customSelect('SELECT state FROM account_resolutions')
+        .get();
+    check(
+      left.isEmpty,
+      'nothing waits any more (${left.map((c) => '${c.id} ${c.field}').join(',')}; '
+      '${states.map((r) => r.read<String>('state')).join(',')})',
+    );
+    check(!e.worker.status.unreconciled, 'second client is reconciled');
+    check(
+      (await e.db
+                  .customSelect(
+                    "SELECT count(*) AS n FROM account_resolutions WHERE state='accepted'",
+                  )
+                  .getSingle())
+              .read<int>('n') ==
+          2,
+      'both choices accepted',
+    );
+    check(await a.sync() == SyncPhase.idle, 'first client downloads choices');
+    final settled = (await tasks.readWorkspace()).tasks.firstWhere(
+      (t) => t.id == shared.id,
+    );
+    check(
+      settled.title == 'From E' && settled.priority == TaskPriority.high,
+      'keep mine and keep theirs both reach the first client',
+    );
+
     stdout.writeln(
       'PASS: two workers converged against the local backend; lost answer '
       'and crash after commit each made one revision (${faulty.applies} '
@@ -530,7 +601,8 @@ Future<void> main(List<String> args) async {
       'recovered through a new snapshot; a new server epoch stopped the old '
       'build and the new build moved there with a new identity; tags, '
       'milestones, views, the default view, deletion and undo reached a '
-      'fresh client.',
+      'fresh client; keep mine and keep theirs settled a two-client '
+      'conflict.',
     );
   } finally {
     for (final client in open) {

@@ -38,6 +38,17 @@ final class FakeServer implements AccountSyncTransport {
   /// As after receipt retention: a repeat is known but its receipt is gone.
   var forgetReceipts = false;
 
+  /// Sets a field aside as a conflict when its observed base is not the
+  /// current revision and its value differs, as the server does. Off by
+  /// default: most tests here apply every change.
+  var detectConflicts = false;
+
+  /// Unresolved conflict candidates, and closures by revision.
+  final candidates = <String, RecoveryRecord>{};
+  var candidateCount = 0;
+  final closures = <int, List<RecoveryResolution>>{};
+  final decided = <String, ResolveRecoveryResult>{};
+
   /// A wrong server: promises more changes and sends none.
   var stallPull = false;
   final captures =
@@ -117,12 +128,32 @@ final class FakeServer implements AccountSyncTransport {
           revision++;
           waters[device] = operation.sequence;
           final before = shadows[operation.entity.identity];
+          final conflicts = <String, RecoveryRecord>{
+            if (detectConflicts)
+              for (final MapEntry(key: group, value: patch)
+                  in operation.patches.entries)
+                if ((patch.base, before?.fields[group])
+                    case (ObservedBase(revision: final seen), final current?)
+                    when seen != current.revision &&
+                        canonicalSyncJson(current.value) !=
+                            canonicalSyncJson(patch.value))
+                  group: RecoveryRecord(
+                    id: id(5000 + ++candidateCount),
+                    revision: revision,
+                    operation: operation,
+                    group: group,
+                    disposition: FieldDisposition.conflict,
+                    canonical: current,
+                  ),
+          };
+          candidates.addAll({for (final c in conflicts.values) c.id: c});
           final record = ShadowRecord(
             entity: operation.entity,
             fields: {
               ...?before?.fields,
               for (final patch in operation.patches.entries)
-                patch.key: AcceptedField(revision, patch.value.value),
+                if (!conflicts.containsKey(patch.key))
+                  patch.key: AcceptedField(revision, patch.value.value),
             },
             // As the server keeps it: the latest deletion, which a restore
             // must name and which outlives the restore.
@@ -148,20 +179,35 @@ final class FakeServer implements AccountSyncTransport {
             );
           }
           log.add(
-            RevisionGroup(revision: revision, records: [record], recovery: []),
+            RevisionGroup(
+              revision: revision,
+              records: [record],
+              recovery: conflicts.values.toList(),
+            ),
           );
           final receipt = OperationReceipt(
             operationId: operation.operationId,
             sequence: operation.sequence,
             revision: revision,
-            disposition: ReceiptDisposition.applied,
+            disposition: conflicts.isEmpty
+                ? ReceiptDisposition.applied
+                : conflicts.length == operation.patches.length
+                ? ReceiptDisposition.conflict
+                : ReceiptDisposition.partial,
             fields: [
               for (final patch in operation.patches.entries)
-                FieldOutcome(
-                  group: patch.key,
-                  disposition: FieldDisposition.applied,
-                  accepted: AcceptedField(revision, patch.value.value),
-                ),
+                if (conflicts[patch.key] case final conflict?)
+                  FieldOutcome(
+                    group: patch.key,
+                    disposition: FieldDisposition.conflict,
+                    recoveryId: conflict.id,
+                  )
+                else
+                  FieldOutcome(
+                    group: patch.key,
+                    disposition: FieldDisposition.applied,
+                    accepted: AcceptedField(revision, patch.value.value),
+                  ),
             ],
           );
           receipts[operation.operationId] = receipt;
@@ -175,6 +221,80 @@ final class FakeServer implements AccountSyncTransport {
           ),
         );
       });
+
+  /// One explicit decision, checked as the server checks it: candidate,
+  /// revision, the whole observed record and the next sequence. Held
+  /// successors are not modelled.
+  @override
+  Future<SyncReply<ResolveRecoveryResult>> resolveRecovery(
+    ResolveRecoveryRequest request,
+  ) => _serve('resolve', () {
+    if (request.cursor.serverEpoch != serverEpoch) {
+      return const SyncFailure(SyncFailureCode.serverEpochChanged);
+    }
+    // An exact retry gets the first answer.
+    if (decided[request.operationId] case final first?) {
+      return SyncSuccess(first);
+    }
+    final water = waters[request.deviceEpoch] ?? 0;
+    if (request.sequence > water + 1) {
+      return SyncFailure(
+        SyncFailureCode.sequenceGap,
+        expectedSequence: water + 1,
+      );
+    }
+    if (request.sequence <= water) {
+      return const SyncFailure(SyncFailureCode.payloadMismatch);
+    }
+    final candidate = candidates[request.conflictId];
+    if (candidate == null ||
+        candidate.revision != request.expectedConflictRevision) {
+      return const SyncFailure(SyncFailureCode.recoveryChanged);
+    }
+    final shadow = shadows[candidate.operation.entity.identity];
+    String fields(Map<String, AcceptedField>? f) => canonicalSyncJson({
+      for (final e in (f ?? const {}).entries)
+        e.key: [e.value.revision, e.value.value],
+    });
+    if (fields(shadow?.fields) != fields(request.observedFields)) {
+      return const SyncFailure(SyncFailureCode.recoveryChanged);
+    }
+    revision++;
+    waters[request.deviceEpoch] = request.sequence;
+    final records = <ShadowRecord>[];
+    if (request.replacement case final op?) {
+      final record = ShadowRecord(
+        entity: op.entity,
+        fields: {
+          ...?shadow?.fields,
+          for (final patch in op.patches.entries)
+            patch.key: AcceptedField(revision, patch.value.value),
+        },
+        deleteOperationId: shadow?.deleteOperationId,
+      );
+      shadows[op.entity.identity] = record;
+      records.add(record);
+    }
+    candidates.remove(candidate.id);
+    final closure = RecoveryResolution(
+      conflictId: candidate.id,
+      expectedConflictRevision: candidate.revision,
+      revision: revision,
+      operationId: request.operationId,
+      deviceEpoch: request.deviceEpoch,
+      sequence: request.sequence,
+      choice: request.choice,
+    );
+    closures[revision] = [closure];
+    log.add(RevisionGroup(revision: revision, records: records, recovery: []));
+    return SyncSuccess(
+      decided[request.operationId] = ResolveRecoveryResult(
+        (serverEpoch: serverEpoch, revision: revision),
+        request.sequence,
+        [closure],
+      ),
+    );
+  });
 
   @override
   Future<SyncReply<RecoveryPullResult>> pullWithRecovery(PullRequest request) =>
@@ -200,7 +320,7 @@ final class FakeServer implements AccountSyncTransport {
                   HistoryRevisionGroup(g, [?history[g.revision]]),
               ],
             ),
-            [for (final _ in groups) const []],
+            [for (final g in groups) closures[g.revision] ?? const []],
           ),
         );
       });

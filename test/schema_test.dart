@@ -12,7 +12,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'generated/schema.dart';
 
 void main() {
-  test('fresh schema matches the generated v3 contract', () async {
+  test('fresh schema matches the generated v4 contract', () async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     await db.initializeProfile('guest');
@@ -29,7 +29,7 @@ void main() {
       );
       final db = AppDatabase(fixture.newConnection());
       addTearDown(db.close);
-      await verifier.migrateAndValidate(db, 3);
+      await verifier.migrateAndValidate(db, 4);
       await db.initializeProfile('guest');
       expect(
         (await LocalTaskRepository(db).watchTasks().first).single.title,
@@ -67,7 +67,7 @@ void main() {
       await db.close();
       raw.close();
       final upgraded = sqlite.sqlite3.open(file.path);
-      expect(upgraded.userVersion, 3);
+      expect(upgraded.userVersion, 4);
       expect(legacyRows(upgraded), before);
       expect(upgraded.select('SELECT * FROM account_operations'), isEmpty);
       upgraded.close();
@@ -149,13 +149,13 @@ void main() {
       }
       final check = sqlite.sqlite3.open(file.path);
       try {
-        expect(check.userVersion, 3);
+        expect(check.userVersion, 4);
         expect(legacyRows(check), before);
         expect(
           check.select(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'account_%'",
           ),
-          hasLength(11),
+          hasLength(13),
         );
       } finally {
         check.close();
@@ -194,7 +194,7 @@ void main() {
   });
 
   for (final fail in [false, true]) {
-    test('v2 retained account data survives v3 upgrade (failure=$fail)', () async {
+    test('v2 retained account data survives the upgrade (failure=$fail)', () async {
       final directory = await Directory.systemTemp.createTemp('account-v3-');
       addTearDown(() => directory.delete(recursive: true));
       final fixture = await SchemaVerifier(GeneratedHelper()).schemaAt(2);
@@ -234,7 +234,7 @@ void main() {
       }
       await db.close();
       final check = sqlite.sqlite3.open(file.path);
-      expect(check.userVersion, fail ? 2 : 3);
+      expect(check.userVersion, fail ? 2 : 4);
       for (final entry in before.entries) {
         expect(allRows(check)[entry.key], entry.value, reason: entry.key);
       }
@@ -257,6 +257,64 @@ void main() {
       }
       retained.close();
     });
+
+    test(
+      'v3 retained account data survives v4 upgrade (failure=$fail)',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('account-v4-');
+        addTearDown(() => directory.delete(recursive: true));
+        final fixture = await SchemaVerifier(GeneratedHelper()).schemaAt(3);
+        final file = File('${directory.path}/account.sqlite');
+        fixture.rawDatabase.execute('VACUUM INTO ?', [file.path]);
+        fixture.rawDatabase.close();
+        final raw = sqlite.sqlite3.open(file.path);
+        seedLegacy(raw);
+        for (final sql in [
+          "INSERT INTO account_state VALUES(1,'owner',7,'epoch',15,'{\"device\":3}',1)",
+          "INSERT INTO account_operations VALUES('op','device',4,'entity',' { \"original\": true } ','identity','epoch','pending',NULL,NULL)",
+          "INSERT INTO account_originals VALUES('op','device',4,'identity')",
+          "INSERT INTO account_records VALUES('recovery','candidate',' { \"retained\": true } ')",
+          "INSERT INTO account_command_history VALUES('op','entity',5,'{}',' { \"after\": 1 } ')",
+          "INSERT INTO account_notification_dirty VALUES('entity',3)",
+        ]) {
+          raw.execute(sql);
+        }
+        final before = allRows(raw);
+        if (fail) {
+          raw.execute('CREATE TABLE account_dismissed (unexpected TEXT)');
+        }
+        raw.close();
+        final db = AppDatabase.file(file);
+        if (fail) {
+          await expectLater(db.initializeProfile('guest'), throwsA(anything));
+        } else {
+          await db.initializeProfile('guest');
+          await db.validateDatabaseSchema();
+        }
+        await db.close();
+        final check = sqlite.sqlite3.open(file.path);
+        expect(check.userVersion, fail ? 3 : 4);
+        for (final entry in before.entries) {
+          expect(allRows(check)[entry.key], entry.value, reason: entry.key);
+        }
+        expect(
+          check.select(
+            "SELECT name FROM sqlite_master WHERE name='account_resolutions'",
+          ),
+          fail ? isEmpty : hasLength(1),
+        );
+        check.close();
+        final backup = directory.listSync().whereType<File>().singleWhere(
+          (f) => f.path.contains('.backup-'),
+        );
+        final retained = sqlite.sqlite3.open(backup.path);
+        expect(retained.userVersion, 3);
+        for (final entry in before.entries) {
+          expect(allRows(retained)[entry.key], entry.value);
+        }
+        retained.close();
+      },
+    );
   }
 }
 

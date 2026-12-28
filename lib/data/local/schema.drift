@@ -249,3 +249,28 @@ CREATE TABLE account_notification_dirty (
   entity_key TEXT NOT NULL PRIMARY KEY,
   generation INTEGER NOT NULL DEFAULT 1 CHECK (generation > 0)
 );
+
+-- Keep mine / keep theirs decisions on server recovery candidates, in the
+-- order they were made. The device identity and sequence are taken only when
+-- the decision is sent, after all earlier work is accepted; while one is
+-- 'sending', its outcome is unknown and new commands wait. A refused decision
+-- gives its sequence back. request_json is the exact request retried.
+CREATE TABLE account_resolutions (
+  id TEXT NOT NULL PRIMARY KEY,
+  conflict_id TEXT NOT NULL,
+  decision_json TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','sending','accepted','refused')),
+  operation_id TEXT UNIQUE,
+  device_epoch TEXT,
+  sequence INTEGER CHECK (sequence > 0),
+  request_json TEXT,
+  queued_at INTEGER NOT NULL,
+  CHECK ((state = 'queued') = (operation_id IS NULL)),
+  UNIQUE (device_epoch, sequence)
+);
+-- Set-aside or unconfirmed local work the user chose not to keep. The
+-- operation itself is never deleted.
+CREATE TABLE account_dismissed (
+  operation_id TEXT NOT NULL PRIMARY KEY REFERENCES account_operations(operation_id),
+  dismissed_at INTEGER NOT NULL
+);

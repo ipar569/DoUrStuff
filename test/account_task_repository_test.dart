@@ -508,6 +508,145 @@ void main() {
     },
   );
 
+  test('a conflict is kept mine or theirs, and set-aside work too', () async {
+    server.detectConflicts = true;
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    await tasks.createTask('Shared');
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    var mine = (await tasks.readWorkspace()).tasks.single;
+    final theirs = (await other.readWorkspace()).tasks.single;
+    await tasks.saveTask(
+      TaskDraft.from(mine)
+        ..title = 'From A'
+        ..priority = TaskPriority.high,
+      base: mine,
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    // B edits the same fields without having seen A's change.
+    await other.saveTask(
+      TaskDraft.from(theirs)
+        ..title = 'From B'
+        ..priority = TaskPriority.low,
+      base: theirs,
+    );
+    expect(await b.sync(), SyncPhase.idle);
+    expect(b.worker.status.unreconciled, isTrue);
+    expect(await tasks.conflicts(), isEmpty, reason: "A's change was kept");
+    var list = await other.conflicts();
+    expect(
+      {for (final c in list) c.field: (c.mine, c.theirs)},
+      {'Title': ('From B', 'From A'), 'Priority': ('Low', 'High')},
+    );
+    expect(list.every((c) => c.canKeepMine), isTrue);
+    expect(list.first.subject, 'Task "From A"');
+
+    // Keep mine on the title. While the choice is in flight, with its
+    // answer lost, new edits wait.
+    final title = list.firstWhere((c) => c.field == 'Title');
+    await other.keepMine(title.id);
+    expect(await other.conflicts(), hasLength(1));
+    var lose = true;
+    server.dropAnswer = (call) => call == 'resolve' && lose;
+    expect(await b.sync(), isNot(SyncPhase.idle));
+    final open = (await other.readWorkspace()).tasks.single;
+    await expectLater(
+      other.saveTask(TaskDraft.from(open)..title = 'Blocked', base: open),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          AccountStore.choiceInFlight,
+        ),
+      ),
+    );
+    lose = false;
+    expect(await b.sync(), SyncPhase.idle);
+    expect((await other.readWorkspace()).tasks.single.title, 'From B');
+
+    // Keep theirs on the priority.
+    list = await other.conflicts();
+    await other.keepTheirs(list.single.id);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(await other.conflicts(), isEmpty);
+    expect(b.worker.status.unreconciled, isFalse);
+    expect(await a.sync(), SyncPhase.idle);
+    mine = (await tasks.readWorkspace()).tasks.single;
+    expect((mine.title, mine.priority), ('From B', TaskPriority.high));
+
+    // A copy of the file is told its identity is behind: the work it had
+    // not sent is set aside for review.
+    await tasks.saveTask(TaskDraft.from(mine)..title = 'Set aside', base: mine);
+    await tasks.saveTask(
+      TaskDraft(title: 'Second set aside', description: 'Kept'),
+    );
+    var once = true;
+    server.refuse = (call) {
+      if (call != 'apply' || !once) return null;
+      once = false;
+      return SyncFailureCode.sequenceGap;
+    };
+    expect(await a.sync(), SyncPhase.idle);
+    expect(a.worker.status.unreconciled, isTrue);
+    list = await tasks.conflicts();
+    expect(
+      [for (final c in list) c.field],
+      ['Title', 'Description, Deleted or not, Priority, Status, Title'],
+    );
+    expect(list.first.mine, 'Set aside');
+    expect(list.first.theirs, 'From B');
+    expect(list.last.theirs, 'Not there');
+    await tasks.keepTheirs(list.first.id);
+    await tasks.keepMine(list.last.id);
+    expect(await tasks.conflicts(), isEmpty);
+    expect(await a.sync(), SyncPhase.idle);
+    expect(a.worker.status.unreconciled, isFalse);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(
+      {for (final t in (await other.readWorkspace()).tasks) t.title},
+      {'From B', 'Second set aside'},
+    );
+  });
+
+  test('choices made together bind to what the earlier one changed', () async {
+    server.detectConflicts = true;
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    await tasks.createTask('Shared');
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    final mine = (await tasks.readWorkspace()).tasks.single;
+    final theirs = (await other.readWorkspace()).tasks.single;
+    await tasks.saveTask(
+      TaskDraft.from(mine)
+        ..title = 'From A'
+        ..priority = TaskPriority.high,
+      base: mine,
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    await other.saveTask(
+      TaskDraft.from(theirs)
+        ..title = 'From B'
+        ..priority = TaskPriority.low,
+      base: theirs,
+    );
+    expect(await b.sync(), SyncPhase.idle);
+    final list = await other.conflicts();
+    // Both are chosen before anything is sent: the second must not carry
+    // the record as it was before the first was accepted.
+    await other.keepMine(list.firstWhere((c) => c.field == 'Title').id);
+    await other.keepTheirs(list.firstWhere((c) => c.field == 'Priority').id);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(await other.conflicts(), isEmpty);
+    expect(b.worker.status.unreconciled, isFalse);
+    expect(await a.sync(), SyncPhase.idle);
+    final settled = (await tasks.readWorkspace()).tasks.single;
+    expect((settled.title, settled.priority), ('From B', TaskPriority.high));
+  });
+
   group('preview session', () {
     AccountPreviewConfig config({String? url, String? token}) =>
         AccountPreviewConfig(
@@ -702,6 +841,44 @@ void main() {
     notice.value = 'Preview. Syncing.';
     await tester.pumpAndSettle();
     expect(find.text('Preview. Syncing.'), findsOneWidget);
+
+    // Both devices rename the same task: this one's change waits for a
+    // choice, made on the screen.
+    server.detectConflicts = true;
+    final onB = AccountTaskRepository(storeB);
+    final a = AccountTaskRepository(storeA);
+    final seenByA = (await a.readWorkspace()).tasks.firstWhere(
+      (t) => t.title == 'Mine',
+    );
+    final seenByB = (await onB.readWorkspace()).tasks.firstWhere(
+      (t) => t.title == 'Mine',
+    );
+    await a.saveTask(TaskDraft.from(seenByA)..title = 'From A', base: seenByA);
+    await sync(workerA);
+    await onB.saveTask(
+      TaskDraft.from(seenByB)..title = 'From B',
+      base: seenByB,
+    );
+    await sync(workerB);
+    await tester.pumpAndSettle();
+    expect(find.text('1 change waits for your choice.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('review')));
+    await tester.pumpAndSettle();
+    expect(find.text('Task "From A" · Title'), findsOneWidget);
+    expect(find.text('This device: From B'), findsOneWidget);
+    expect(find.text('Kept now: From A'), findsOneWidget);
+    await tester.tap(find.text('Keep mine'));
+    await tester.pumpAndSettle();
+    expect(find.text('Changes to review'), findsNothing);
+    await workerB.settled();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('waiting')), findsNothing);
+    expect(find.text('From B'), findsOneWidget);
+    await sync(workerA);
+    expect(
+      (await a.readWorkspace()).tasks.map((t) => t.title),
+      contains('From B'),
+    );
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });

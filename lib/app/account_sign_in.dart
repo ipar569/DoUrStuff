@@ -357,8 +357,8 @@ final class AccountSession extends ChangeNotifier {
     bool paused = false,
   }) {
     final scope =
-        'Signed in (development) and syncing with $backend. Tags, steps, '
-        'saved views, delete, repeat and reminders are not available here. '
+        'Signed in (development) and syncing with $backend. Repeating '
+        'tasks, reminders and snoozing are not available here. '
         'Tasks saved on this device before sign-in stay here and are not '
         'copied to the account.';
     final state = status == null
@@ -367,10 +367,9 @@ final class AccountSession extends ChangeNotifier {
             SyncPhase.idle when paused => 'Sync is paused.',
             SyncPhase.idle =>
               status.unreconciled
-                  ? 'Last sync completed, but some changes on this device '
-                        'wait for recovery, which is not built yet.'
-                  : 'Last sync completed. A change the server did not '
-                        'accept is not shown here.',
+                  ? 'Last sync completed. Some changes on this device wait '
+                        'for your choice.'
+                  : 'Last sync completed.',
             SyncPhase.syncing => 'Syncing.',
             SyncPhase.retrying =>
               'The backend could not be reached. Changes are kept on this '
@@ -379,8 +378,8 @@ final class AccountSession extends ChangeNotifier {
               'The session has ended. Changes are kept on this device; '
                   'choose Sign in again from the account menu.',
             SyncPhase.recoveryRequired =>
-              'Sync stopped: this profile needs recovery, which is not built '
-                  'yet. Changes are kept on this device.',
+              'Sync stopped: the backend was restored and this version cannot '
+                  'follow it. Changes are kept on this device.',
             SyncPhase.blocked =>
               'Sync is blocked. Changes are kept on this device.',
             SyncPhase.accountDeleted => 'This account was deleted.',

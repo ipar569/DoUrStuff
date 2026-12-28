@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/account_sync.dart';
+import '../../domain/account_sync_rpc.dart';
 import '../../domain/account_sync_policy.dart';
 import '../../domain/account_task_validation.dart';
 import '../../domain/account_view_validation.dart';
 import '../../domain/ports.dart';
 import '../../domain/query.dart';
+import '../../domain/sync_conflict.dart';
 import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart';
 import 'account_bulk.dart';
@@ -21,7 +23,7 @@ import 'account_store.dart';
 /// tasks, reminders and snoozing are refused, never dropped silently. Every
 /// write is one or more local account commands in one transaction, whose
 /// bases are the values this projection showed; nothing is sent from here.
-final class AccountTaskRepository implements TaskRepository {
+final class AccountTaskRepository implements TaskRepository, ConflictReview {
   AccountTaskRepository(
     this._store, {
     this.clock = const SystemClock(),
@@ -77,6 +79,286 @@ final class AccountTaskRepository implements TaskRepository {
   /// Refuses further calls and completes when those in flight have ended.
   /// The owner calls this before closing the file: a transaction cut off by
   /// the close fails in the database isolate, where nothing can catch it.
+  /// What waits for a keep mine / keep theirs choice: changes of this
+  /// device the server kept aside, then work set aside on this device.
+  @override
+  Future<List<SyncConflict>> conflicts() => _gate(_conflicts);
+
+  Future<List<SyncConflict>> _conflicts() => _store.db.transaction(() async {
+    final review = await _store.review();
+    return [
+      for (final candidate in review.candidates)
+        await _candidateConflict(candidate),
+      for (final operation in review.setAside)
+        await _setAsideConflict(operation),
+    ];
+  });
+
+  /// Keeps this device's change: sent over what is kept now.
+  @override
+  Future<void> keepMine(String id) => _gate(() => _choose(id, mine: true));
+
+  /// Keeps what the account has now and drops this device's change.
+  @override
+  Future<void> keepTheirs(String id) => _gate(() => _choose(id, mine: false));
+
+  Future<void> _choose(String id, {required bool mine}) async {
+    final now = clock.nowUtc();
+    final [kind, key] = id.split(':');
+    await _store.db.transaction(() async {
+      final review = await _store.review();
+      if (kind == 'server') {
+        final candidate = review.candidates
+            .where((c) => c.id == key)
+            .firstOrNull;
+        if (candidate == null) {
+          throw StateError('Nothing to review here any more.');
+        }
+        final command = mine ? await _keepMineCommand(candidate) : null;
+        if (mine && command == null) {
+          throw StateError('This change cannot be kept any more.');
+        }
+        await _store.queueResolution(key, command: command, nowUtc: now);
+        return;
+      }
+      final operation = review.setAside
+          .where((o) => o.operationId == key)
+          .firstOrNull;
+      if (operation == null) {
+        throw StateError('Nothing to review here any more.');
+      }
+      if (mine) await _reissue(operation, now);
+      await _store.dismiss(key, now);
+    });
+    onCommitted?.call();
+  }
+
+  /// The command that sends [candidate]'s value as a new change, or null
+  /// when it cannot apply over what the account has now.
+  Future<String?> _keepMineCommand(RecoveryRecord candidate) async {
+    final entity = candidate.operation.entity;
+    final group = candidate.group;
+    final value = candidate.operation.patches[group]!.value;
+    final shadow = (await _store.projection(entity)).accepted;
+    final single =
+        entity.kind == SyncEntityKind.membership ||
+        entity.kind == SyncEntityKind.preference;
+    if (!single && shadow?.fields['existence']?.value != true) return null;
+    if (group == 'existence') {
+      if (value != false) return null;
+      return switch (entity.kind) {
+        SyncEntityKind.task => 'task.delete',
+        SyncEntityKind.tag => 'tag.delete',
+        SyncEntityKind.milestone => 'milestone.delete',
+        SyncEntityKind.view => 'view.delete',
+        _ => null,
+      };
+    }
+    return switch ((entity.kind, group)) {
+      (SyncEntityKind.task, 'status_group') => 'task.status',
+      (SyncEntityKind.task, 'milestone_order') => 'task.milestone_order',
+      (SyncEntityKind.task, _) => 'task.edit',
+      (SyncEntityKind.tag, 'name') => 'tag.edit',
+      (SyncEntityKind.milestone, 'title' || 'completion') => 'milestone.edit',
+      (SyncEntityKind.view, 'name' || 'query') => 'view.edit',
+      (SyncEntityKind.membership, 'membership') => 'task.tag',
+      (SyncEntityKind.preference, 'value') => 'preference.set',
+      _ => null,
+    };
+  }
+
+  /// Commits [operation]'s change again with today's bases: only the parts
+  /// that differ from what is shown now, under a new sequence.
+  Future<void> _reissue(AccountOperation operation, DateTime now) async {
+    final entity = operation.entity;
+    final current = await _store.projection(entity);
+    final create = operation.command.endsWith('.create');
+    final dependencies = <OperationDependency>[];
+    for (final dependency in operation.dependencies) {
+      final view = await _store.projection(dependency.entity);
+      if (!view.visible) {
+        throw StateError('It depends on something that is gone.');
+      }
+      dependencies.addAll(_pendingExistence(dependency.entity, view));
+    }
+    if (operation.command == 'task.restore' || (create && !current.visible)) {
+      if (current.visible) return;
+      if (create && current.values.isNotEmpty) {
+        throw StateError('It was deleted since; restore it first.');
+      }
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: operation.command,
+        patches: operation.patches,
+        dependencies: dependencies,
+        restore: operation.restore,
+        occurredAtUtc: now,
+      );
+      return;
+    }
+    final changed = {
+      for (final MapEntry(key: group, value: patch)
+          in operation.patches.entries)
+        if (canonicalSyncJson(current.values[group]) !=
+            canonicalSyncJson(patch.value))
+          group: patch.value,
+    };
+    if (changed.isEmpty) return;
+    // A create of something that exists now becomes edits of it.
+    final commands = <String, Map<String, Object?>>{};
+    for (final MapEntry(key: group, value: value) in changed.entries) {
+      final command = create
+          ? await _keepMineCommand(
+              RecoveryRecord(
+                id: operation.operationId,
+                revision: 0,
+                operation: operation,
+                group: group,
+                disposition: FieldDisposition.recovery,
+              ),
+            )
+          : operation.command;
+      if (command == null) {
+        throw StateError('This change cannot be kept any more.');
+      }
+      (commands[command] ??= {})[group] = value;
+    }
+    for (final MapEntry(key: command, value: values) in commands.entries) {
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: command,
+        patches: {
+          for (final MapEntry(key: group, value: value) in values.entries)
+            group: FieldPatch(current.baseOf(group), value),
+        },
+        dependencies: command.endsWith('.create') ? dependencies : const [],
+        occurredAtUtc: now,
+      );
+    }
+  }
+
+  Future<SyncConflict> _candidateConflict(RecoveryRecord candidate) async {
+    final entity = candidate.operation.entity;
+    final shadow = (await _store.projection(entity)).accepted;
+    final group = candidate.group;
+    final kept = shadow?.fields[group];
+    return SyncConflict(
+      id: 'server:${candidate.id}',
+      subject: await _subject(entity, candidate.operation),
+      field: _fieldLabel(group),
+      mine: await _describe(group, candidate.operation.patches[group]!.value),
+      theirs: shadow == null
+          ? 'Not there'
+          : shadow.fields['existence']?.value == false && group != 'existence'
+          ? 'Deleted'
+          : await _describe(group, kept?.value),
+      canKeepMine: await _keepMineCommand(candidate) != null,
+    );
+  }
+
+  Future<SyncConflict> _setAsideConflict(AccountOperation operation) async {
+    final current = await _store.projection(operation.entity);
+    final groups = operation.patches.keys.toList()..sort();
+    return SyncConflict(
+      id: 'local:${operation.operationId}',
+      subject: await _subject(operation.entity, operation),
+      field: groups.map(_fieldLabel).join(', '),
+      mine: [
+        for (final group in groups)
+          await _describe(group, operation.patches[group]!.value),
+      ].join('; '),
+      theirs: current.values.isEmpty
+          ? 'Not there'
+          : [
+              for (final group in groups)
+                await _describe(group, current.values[group]),
+            ].join('; '),
+      canKeepMine: true,
+    );
+  }
+
+  Future<String> _subject(SyncEntity entity, AccountOperation operation) async {
+    Future<String> name(SyncEntity of, String group) async {
+      final value =
+          (await _store.projection(of)).values[group] ??
+          (of == entity ? operation.patches[group]?.value : null);
+      final text = value is Map ? value['name'] : value;
+      return text is String && text.isNotEmpty ? '"$text"' : 'untitled';
+    }
+
+    return switch (entity.kind) {
+      SyncEntityKind.task => 'Task ${await name(entity, 'title')}',
+      SyncEntityKind.tag => 'Tag ${await name(entity, 'name')}',
+      SyncEntityKind.milestone => 'Step ${await name(entity, 'title')}',
+      SyncEntityKind.view => 'View ${await name(entity, 'name')}',
+      SyncEntityKind.membership =>
+        'Tag ${await name(_tagEntity(entity.key[1]), 'name')} on task '
+            '${await name(_entity(entity.key[0]), 'title')}',
+      SyncEntityKind.preference => 'Default view',
+    };
+  }
+
+  static String _fieldLabel(String group) => switch (group) {
+    'title' => 'Title',
+    'description' => 'Description',
+    'priority' => 'Priority',
+    'status_group' => 'Status',
+    'due' => 'Due',
+    'estimate' => 'Estimate',
+    'existence' => 'Deleted or not',
+    'milestone_order' => 'Step order',
+    'membership' => 'Tagged or not',
+    'name' => 'Name',
+    'query' => 'Filters',
+    'completion' => 'Done or not',
+    'parent' => 'Task',
+    'value' => 'Default view',
+    _ => group,
+  };
+
+  Future<String> _describe(String group, Object? value) async {
+    switch ((group, value)) {
+      case ('existence', final bool exists):
+        return exists ? 'Kept' : 'Deleted';
+      case ('membership', final bool tagged):
+        return tagged ? 'Tagged' : 'Not tagged';
+      case ('completion', _):
+        return value == null ? 'Not done' : 'Done';
+      case ('status_group', {'status': final String status}):
+        return TaskStatus.values
+                .where((s) => s.wire == status)
+                .firstOrNull
+                ?.label ??
+            status;
+      case ('priority', final String priority):
+        return switch (priority) {
+          'none' => 'No priority',
+          'low' => 'Low',
+          'medium' => 'Medium',
+          'high' => 'High',
+          _ => priority,
+        };
+      case ('name', {'name': final String name}):
+        return name;
+      case ('milestone_order', {'ordered_ids': final List ids}):
+        return '${ids.length} steps in an order';
+      case ('query', _):
+        return 'Changed filters';
+      case ('value', final String view):
+        final name = (await _store.projection(_viewEntity(view)))
+            .values['name'];
+        return name is String ? name : 'A removed view';
+      case (_, null):
+        return 'None';
+      case (_, final String text):
+        return text.isEmpty ? 'Empty' : text;
+      default:
+        return 'Changed';
+    }
+  }
+
   Future<void> close() async {
     _closed = true;
     await Future.wait(_inFlight.toList());

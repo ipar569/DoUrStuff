@@ -56,9 +56,10 @@ final class SyncStatus {
   /// Never the error's text.
   final String? fault;
 
-  /// The pass finished, but some local work waits for review: operations
-  /// that cannot be matched to a receipt, or work set aside when this
-  /// installation took a new device identity.
+  /// The pass finished, but something waits for a keep mine / keep theirs
+  /// choice: a change of this device the server could not apply as sent,
+  /// an operation that cannot be matched to a receipt, or work set aside
+  /// when this installation took a new device identity.
   final bool unreconciled;
 }
 
@@ -460,9 +461,28 @@ final class AccountSyncWorker {
 
   /// Uploads what is pending and downloads changes.
   Future<SyncFailureCode?> _exchange() async {
+    var decided = false;
     while (_started) {
       final batch = await _store.pendingBatch();
-      if (batch.isEmpty) break;
+      if (batch.isEmpty) {
+        // Keep mine / keep theirs decisions go once earlier work is in.
+        final choice = await _store.nextResolution(
+          (await _store.checkpoint())!,
+        );
+        if (choice == null) break;
+        final reply = await _transport.resolveRecovery(choice);
+        if (_closed) return null;
+        await _store.resolutionAnswered(choice, reply);
+        if (reply case SyncFailure(:final code)
+            when !AccountStore.resolutionEnded.contains(code)) {
+          return _failed(reply, code);
+        }
+        // Accepted, or ended: an ended choice returns to the list with the
+        // downloaded state. Download before the next one, which binds to
+        // what this one changed.
+        decided = true;
+        break;
+      }
       final request = ApplyRequest(
         cursor: (await _store.checkpoint())!,
         operations: batch,
@@ -488,6 +508,7 @@ final class AccountSyncWorker {
           await _store.applyPull(request, value);
           if (!value.changes.hasMore) {
             _unreconciled = (await _store.syncState()).unreconciled;
+            if (decided && await _store.resolutionQueued()) _again = true;
             return null;
           }
           if (value.changes.through.revision <= request.after.revision) {

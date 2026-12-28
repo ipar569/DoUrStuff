@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../domain/sync_conflict.dart';
 import '../domain/task.dart';
+import 'conflict_review.dart';
 import '../domain/query.dart';
 import 'task_editor.dart';
 import 'query_editor.dart';
@@ -58,6 +60,24 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   late StreamSubscription<Workspace> subscription;
   late Timer timer;
   Workspace? workspace;
+
+  /// How many changes wait for a choice, for a repository that has them.
+  int waiting = 0;
+
+  void _countWaiting() {
+    if (widget.repository case final ConflictReview review) {
+      review.conflicts().then(
+        (items) {
+          if (mounted && items.length != waiting) {
+            setState(() => waiting = items.length);
+          }
+        },
+        // A failed count leaves the last one; the next change counts again.
+        onError: (Object _) {},
+      );
+    }
+  }
+
   TaskQuery query = TaskQuery();
   String? activeView, error, loadError;
   CivilDate? captureDate;
@@ -79,6 +99,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         if (!mounted) return;
         // Every committed change, and the first read after launch.
         widget.reminders?.reconcile();
+        _countWaiting();
         setState(() {
           workspace = w;
           loadError = null;
@@ -703,6 +724,36 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                                               ),
                                             ),
                                           ),
+                                  ),
+                                if (widget.repository
+                                    case final ConflictReview review
+                                    when waiting > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 12,
+                                      children: [
+                                        Text(
+                                          waiting == 1
+                                              ? '1 change waits for your choice.'
+                                              : '$waiting changes wait for your choice.',
+                                          key: const ValueKey('waiting'),
+                                        ),
+                                        OutlinedButton(
+                                          key: const ValueKey('review'),
+                                          onPressed: () async {
+                                            await showConflictReview(
+                                              context,
+                                              review,
+                                            );
+                                            _countWaiting();
+                                          },
+                                          child: const Text('Review'),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 captureForm(),
                                 const SizedBox(height: 24),
