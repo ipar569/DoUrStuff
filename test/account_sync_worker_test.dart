@@ -299,6 +299,13 @@ final class Client {
   late AccountSyncWorker worker;
   var jitter = 1.0;
 
+  /// The server epoch this build is made for.
+  var buildEpoch = epoch;
+
+  /// Device identities this client takes when it needs a new one.
+  static var _devices = 900000;
+  final identities = <String>[];
+
   /// How far this device's clock is ahead of the server's.
   var skew = Duration.zero;
 
@@ -309,11 +316,16 @@ final class Client {
     worker = AccountSyncWorker(
       store: store,
       transport: server,
-      serverEpoch: epoch,
+      serverEpoch: buildEpoch,
       pollInterval: pollInterval,
       nowUtc: () => server.now.add(skew),
       schedule: schedule.call,
       jitter: () => jitter,
+      newDeviceEpoch: () {
+        final device = id(++_devices);
+        identities.add(device);
+        return device;
+      },
     );
   }
 
@@ -371,6 +383,8 @@ final class Client {
           .accepted
           ?.fields['title']
           ?.value;
+
+  Future<String> device() async => (await store.syncState()).deviceEpoch;
 
   Future<List<String>> states() async => [
     for (final row
@@ -639,14 +653,9 @@ void main() {
   });
 
   test(
-    'conditions that need recovery stop without uploading on a guess',
+    'what this build cannot recover from stops without uploading on a guess',
     () async {
-      for (final code in [
-        SyncFailureCode.serverEpochChanged,
-        SyncFailureCode.cursorExpired,
-        SyncFailureCode.sequenceGap,
-        SyncFailureCode.payloadMismatch,
-      ]) {
+      for (final code in [SyncFailureCode.serverEpochChanged]) {
         final a = await client(code.name);
         await a.sync();
         await a.create(7, 'First');
@@ -661,6 +670,7 @@ void main() {
         expect(a.worker.status.failure, code);
         expect(a.schedule.pending, isEmpty);
         expect(await a.states(), ['pending']);
+        expect(a.identities, isEmpty);
         server.calls.clear();
         a.worker.kick();
         await a.worker.settled();
@@ -670,24 +680,182 @@ void main() {
     },
   );
 
+  test('an expired cursor downloads a new snapshot and continues', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    await b.create(8, 'From b');
+    b.worker.kick();
+    await b.worker.settled();
+    await a.create(7, 'First');
+    var refused = 0;
+    server.refuse = (call) => call == 'apply' && refused++ == 0
+        ? SyncFailureCode.cursorExpired
+        : null;
+    server.calls.clear();
+    a.worker.kick();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(server.calls, [
+      'apply',
+      'snapshot_begin',
+      'snapshot_page',
+      'apply',
+      'pull',
+    ]);
+    expect(await a.states(), ['acknowledged']);
+    expect(await a.title(8), 'From b');
+    expect(a.identities, isEmpty);
+
+    // Expired again straight after: one new snapshot per pass, then stop.
+    await a.create(9, 'Second');
+    server.refuse = (call) =>
+        call == 'apply' ? SyncFailureCode.cursorExpired : null;
+    a.worker.kick();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.cursorExpired);
+    expect(await a.states(), ['acknowledged', 'pending']);
+  });
+
+  for (final code in [
+    SyncFailureCode.sequenceGap,
+    SyncFailureCode.payloadMismatch,
+  ]) {
+    test('${code.name} sets work aside under a new identity', () async {
+      final a = await client('a');
+      await a.sync();
+      await a.create(7, 'First');
+      final first = await a.device();
+      var refused = 0;
+      server.refuse = (call) => call == 'apply' && refused++ == 0 ? code : null;
+      server.calls.clear();
+      a.worker.kick();
+      await a.worker.settled();
+      expect(a.worker.status.phase, SyncPhase.idle);
+      expect(a.worker.status.unreconciled, isTrue);
+      expect(server.calls, ['apply', 'register', 'pull']);
+      expect(await a.device(), a.identities.single);
+      expect(await a.states(), ['pending'], reason: 'set aside, never sent');
+      expect(server.waters[first], 0);
+      expect(server.waters[a.identities.single], 0);
+      expect(
+        (await a.store.projection(SyncEntity(SyncEntityKind.task, [id(7)])))
+            .visible,
+        isFalse,
+      );
+
+      await a.create(8, 'Again');
+      a.worker.kick();
+      await a.worker.settled();
+      expect(server.batches.last, [1]);
+      expect(server.waters[a.identities.single], 1);
+      expect(await a.title(8), 'Again');
+
+      // A later pass can recover again: each identity is new.
+      await a.create(9, 'Third');
+      server.refuse = (call) => call == 'apply' ? code : null;
+      a.worker.kick();
+      await a.worker.settled();
+      expect(a.worker.status.phase, SyncPhase.idle);
+      expect(a.identities, hasLength(2));
+      expect(await a.states(), ['pending', 'acknowledged', 'pending']);
+    });
+  }
+
   test(
-    'a device identity the server knows further than this file stops',
+    'a device identity the server knows further than this file is replaced',
     () async {
       final a = await client('a');
       await a.sync();
       await a.create(7, 'First');
-      final device = (await a.store.syncState()).deviceEpoch;
+      final first = await a.device();
       // As after restoring an old copy of the file: the server already holds
       // sequence 1 and 2 from this device.
-      server.waters[device] = 2;
+      server.waters[first] = 2;
       await restart(a);
       server.calls.clear();
-      expect(await a.sync(), SyncPhase.recoveryRequired);
-      expect(a.worker.status.failure, isNull);
-      expect(server.calls, ['register']);
+      expect(await a.sync(), SyncPhase.idle);
+      expect(a.worker.status.unreconciled, isTrue);
+      expect(server.calls, ['register', 'register', 'pull']);
+      expect(await a.device(), a.identities.single);
       expect(await a.states(), ['pending']);
+      expect(server.waters[first], 2);
+      expect(server.batches, isEmpty);
     },
   );
+
+  test('a build for a restored backend moves to its epoch with a new '
+      'identity', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    await a.create(7, 'Kept');
+    a.worker.kick();
+    await a.worker.settled();
+    await a.create(8, 'Lost');
+    a.worker.kick();
+    await a.worker.settled();
+    await a.create(9, 'Unsent');
+    final first = await a.device();
+
+    // The backend is restored from a backup taken after a's first operation
+    // and given a new epoch. The old build only learns that it is outdated.
+    server
+      ..serverEpoch = id(98)
+      ..shadows.remove(SyncEntity(SyncEntityKind.task, [id(8)]).identity)
+      ..waters[first] = 1
+      ..log.clear();
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.serverEpochChanged);
+    expect(server.calls, ['apply']);
+    expect(a.identities, isEmpty);
+
+    // A build for the new epoch registers a new identity there first.
+    a.buildEpoch = id(98);
+    await restart(a);
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.idle);
+    expect(server.calls, [
+      'register',
+      'snapshot_begin',
+      'snapshot_page',
+      'pull',
+    ]);
+    expect(a.worker.status.unreconciled, isTrue);
+    final state = await a.store.syncState();
+    expect(state.cursor?.serverEpoch, id(98));
+    expect(state.deviceEpoch, a.identities.single);
+    expect(state.nextSequence, 1);
+    expect(await a.states(), ['acknowledged', 'reconcile', 'pending']);
+    expect(await a.title(7), 'Kept');
+    expect(await a.title(8), isNull);
+    expect(server.waters[first], 1);
+
+    // New work goes to the new epoch under the new identity.
+    await a.create(10, 'After');
+    a.worker.kick();
+    await a.worker.settled();
+    expect(server.batches.last, [1]);
+    expect(await a.title(10), 'After');
+  });
+
+  test('a new epoch that refuses the new identity changes nothing', () async {
+    final a = await client('a');
+    await a.sync();
+    await a.create(7, 'First');
+    final first = await a.device();
+    a.buildEpoch = id(98);
+    await restart(a);
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.serverEpochChanged);
+    expect(server.calls, ['register']);
+    expect(await a.device(), first);
+    expect((await a.store.syncState()).cursor?.serverEpoch, epoch);
+    expect(await a.states(), ['pending']);
+  });
 
   test('pending work is sent in order, 32 at a time', () async {
     final a = await client('a');

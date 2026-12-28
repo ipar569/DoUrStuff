@@ -313,12 +313,17 @@ final class AccountStore {
         .customSelect('SELECT device_epoch,next_sequence FROM profile_metadata')
         .getSingle();
     final epoch = state.readNullable<String>('server_epoch');
+    // Work set aside under an earlier device identity never blocks: it is
+    // reported as unreconciled below and waits for review.
     final foreign = epoch == null
         ? const <QueryRow>[]
         : await db
               .customSelect(
-                "SELECT 1 FROM account_operations WHERE transport_state='pending' AND origin_server_epoch<>? LIMIT 1",
-                variables: [Variable(epoch)],
+                "SELECT 1 FROM account_operations WHERE transport_state='pending' AND origin_server_epoch<>? AND device_epoch=? LIMIT 1",
+                variables: [
+                  Variable(epoch),
+                  Variable(profile.read<String>('device_epoch')),
+                ],
               )
               .get();
     return AccountSyncState(
@@ -816,6 +821,7 @@ final class AccountStore {
         .customSelect('SELECT device_epoch,next_sequence FROM profile_metadata')
         .getSingle();
     var needsRecovery = state.read<int>('requires_recovery') != 0;
+    _forked = false;
     var revision = request.after.revision;
     var count = 0;
     for (final raw in groups) {
@@ -849,7 +855,7 @@ final class AccountStore {
     }
     await db.customStatement(
       'UPDATE account_state SET cursor=?,requires_recovery=? WHERE singleton=1',
-      [revision, needsRecovery ? 1 : 0],
+      [revision, needsRecovery || _forked ? 1 : 0],
     );
   });
 
@@ -938,6 +944,7 @@ final class AccountStore {
       }
       if (value['operation'] != null) {
         final operation = decodeAccountOperation(value['operation']);
+        await _releaseForked(operation);
         await _retainOriginal(operation);
         if (kind == 'recovery') {
           await _archiveRecovery(value, encoded, operation);
@@ -1094,7 +1101,62 @@ final class AccountStore {
     );
   });
 
-  Future<void> installSnapshot(DateTime nowUtc) => db.transaction(() async {
+  /// Gives this installation a new device identity, which the server has
+  /// already registered with no sequence consumed. Used when the current one
+  /// cannot continue: the server was restored under a new epoch, it holds
+  /// operations from this identity that this file never wrote (a copied or
+  /// restored profile), or it expects another sequence.
+  ///
+  /// Nothing is deleted or sent. Operations still pending under the earlier
+  /// identity are set aside: they are not uploaded, not shown as current
+  /// values and wait for review; acknowledged history stays as it is. New
+  /// commands start again at sequence 1.
+  Future<void> rotateIdentity(String deviceEpoch) => db.transaction(() async {
+    await _guard();
+    _touched();
+    await _rotate(deviceEpoch);
+  });
+
+  Future<void> _rotate(String deviceEpoch) async {
+    if (!isAccountUuid(deviceEpoch)) {
+      throw ArgumentError('Device epoch must be a lowercase UUID.');
+    }
+    final current = await db
+        .customSelect('SELECT device_epoch FROM profile_metadata')
+        .getSingle();
+    final used = await db
+        .customSelect(
+          'SELECT 1 FROM account_originals WHERE device_epoch=? '
+          'UNION ALL SELECT 1 FROM account_operations WHERE device_epoch=? LIMIT 1',
+          variables: [Variable(deviceEpoch), Variable(deviceEpoch)],
+        )
+        .get();
+    if (current.read<String>('device_epoch') == deviceEpoch ||
+        used.isNotEmpty) {
+      throw StateError('Device identity already used.');
+    }
+    // Undelivered work holds no claim on a server identity: another copy
+    // of this file may have used the same one. Its envelopes stay.
+    await db.customStatement(
+      "DELETE FROM account_originals WHERE operation_id IN (SELECT operation_id FROM account_operations WHERE transport_state='pending' AND device_epoch=?)",
+      [current.read<String>('device_epoch')],
+    );
+    await db.customStatement(
+      'UPDATE profile_metadata SET device_epoch=?,next_sequence=1 WHERE singleton=1',
+      [deviceEpoch],
+    );
+    await db.customStatement(
+      'UPDATE account_state SET requires_recovery=0 WHERE singleton=1',
+    );
+  }
+
+  /// Installs the staged snapshot. With [deviceEpoch], this installation
+  /// takes that new device identity in the same transaction (see
+  /// [rotateIdentity]); the worker passes one when the server epoch changed.
+  Future<void> installSnapshot(
+    DateTime nowUtc, {
+    String? deviceEpoch,
+  }) => db.transaction(() async {
     final state = await _guard();
     _touched();
     final stage = await db
@@ -1113,13 +1175,17 @@ final class AccountStore {
             manifest.at.revision < state.read<int>('cursor'))) {
       throw StateError('Incomplete or stale snapshot.');
     }
+    if (deviceEpoch != null) await _rotate(deviceEpoch);
+    _forked = false;
     final profile = await db
         .customSelect('SELECT * FROM profile_metadata')
         .getSingle();
     final oldEpoch = state.readNullable<String>('server_epoch');
     final needsRecovery =
-        state.read<int>('requires_recovery') != 0 ||
-        (oldEpoch != null && oldEpoch != manifest.at.serverEpoch) ||
+        deviceEpoch == null && state.read<int>('requires_recovery') != 0 ||
+        (deviceEpoch == null &&
+            oldEpoch != null &&
+            oldEpoch != manifest.at.serverEpoch) ||
         (manifest.deviceHighWaters[profile.read<String>('device_epoch')] ??
                 0) >=
             profile.read<int>('next_sequence');
@@ -1149,6 +1215,7 @@ final class AccountStore {
             (manifest.deviceHighWaters[operation.deviceEpoch] ?? 0)) {
           throw StateError('Snapshot original exceeds its device watermark.');
         }
+        await _releaseForked(operation);
         await _retainOriginal(operation);
         if (row.read<String>('record_kind') == 'recovery') {
           final previous = await db
@@ -1185,9 +1252,30 @@ final class AccountStore {
         manifest.at.serverEpoch,
         manifest.at.revision,
         _json(manifest.deviceHighWaters),
-        needsRecovery ? 1 : 0,
+        needsRecovery || _forked ? 1 : 0,
       ],
     );
+    if (oldEpoch != null && oldEpoch != manifest.at.serverEpoch) {
+      // A restored backend can lack changes the earlier one acknowledged.
+      // Those it does not show as consumed go to review with the rest of
+      // the earlier work instead of being silently dropped.
+      final acknowledged = await db
+          .customSelect(
+            "SELECT operation_id,device_epoch,sequence FROM account_operations WHERE transport_state='acknowledged' AND receipt_epoch IS NOT ?",
+            variables: [Variable(manifest.at.serverEpoch)],
+          )
+          .get();
+      for (final row in acknowledged) {
+        if (row.read<int>('sequence') >
+            (manifest.deviceHighWaters[row.read<String>('device_epoch')] ??
+                0)) {
+          await db.customStatement(
+            "UPDATE account_operations SET transport_state='reconcile' WHERE operation_id=?",
+            [row.read<String>('operation_id')],
+          );
+        }
+      }
+    }
     // Watermarks prove consumption only, never per-field acceptance. Preserve
     // all originals and receipts and require explicit reconciliation.
     for (final watermark in manifest.deviceHighWaters.entries) {
@@ -1280,12 +1368,21 @@ final class AccountStore {
         jsonDecode(rows.single.read<String>('record_json')),
       );
     }
+    // Only this identity's operations take part, in their local order.
+    // Work set aside by an earlier identity (see [rotateIdentity]) restarts
+    // no sequence here and is never shown as a current value.
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
     final operations = await db
         .customSelect(
-          'SELECT * FROM account_operations WHERE entity_key=? '
+          'SELECT * FROM account_operations WHERE entity_key=? AND device_epoch=? '
           '${beforeSequence == null ? '' : 'AND sequence < ? '}ORDER BY sequence',
           variables: [
             Variable(entity.identity),
+            Variable(device),
             if (beforeSequence != null) Variable(beforeSequence),
           ],
         )
@@ -1949,6 +2046,39 @@ final class AccountStore {
     await db.customStatement('DELETE FROM account_snapshot_records');
     await db.customStatement('DELETE FROM account_snapshot_pages');
     await db.customStatement('DELETE FROM account_snapshot');
+  }
+
+  /// Set while a download is stored when it showed that another copy of
+  /// this file used the current identity: see [_releaseForked].
+  bool _forked = false;
+
+  /// Before a downloaded original is retained: a local operation that the
+  /// server never acknowledged and that holds the same identity and
+  /// sequence under another operation was written by another copy of this
+  /// file. It gives up its claim on that identity; its envelope stays for
+  /// review. Under the current identity this also needs a new one.
+  Future<void> _releaseForked(AccountOperation operation) async {
+    final forked = await db
+        .customSelect(
+          'SELECT o.operation_id,p.device_epoch=m.device_epoch AS current '
+          'FROM account_originals o '
+          'JOIN account_operations p ON p.operation_id=o.operation_id '
+          'CROSS JOIN profile_metadata m '
+          "WHERE o.device_epoch=? AND o.sequence=? AND o.operation_id<>? AND p.transport_state='pending'",
+          variables: [
+            Variable(operation.deviceEpoch),
+            Variable(operation.sequence),
+            Variable(operation.operationId),
+          ],
+        )
+        .get();
+    for (final row in forked) {
+      await db.customStatement(
+        'DELETE FROM account_originals WHERE operation_id=?',
+        [row.read<String>('operation_id')],
+      );
+      if (row.read<bool>('current')) _forked = true;
+    }
   }
 
   Future<void> _retainOriginal(AccountOperation operation) async {
