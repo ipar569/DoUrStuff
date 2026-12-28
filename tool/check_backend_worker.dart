@@ -7,11 +7,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dourstuff/data/local/account_store.dart';
+import 'package:dourstuff/data/local/account_task_repository.dart';
 import 'package:dourstuff/data/local/database.dart' show AppDatabase;
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/data/sync/supabase_sync_transport.dart';
 import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
+import 'package:dourstuff/domain/query.dart';
+import 'package:dourstuff/domain/task.dart';
 import 'package:uuid/uuid.dart';
 
 import 'check_backend_transport.dart' show check, env;
@@ -427,13 +430,107 @@ Future<void> main(List<String> args) async {
     await a.worker.settled();
     check(a.worker.status.phase == SyncPhase.idle, 'new epoch accepts work');
 
+    // Every command the account repository offers, written before the first
+    // upload so that children name their unsent parents, reaches a fresh
+    // client exactly.
+    final tasks = AccountTaskRepository(a.store);
+    // Work set aside at the epoch change stays as it was.
+    final held = [
+      for (final s in await a.states())
+        if (s != 'acknowledged') s,
+    ];
+    final home = await tasks.saveTag('Home');
+    final trip = await tasks.saveTask(
+      TaskDraft(
+        title: 'Plan trip',
+        tagIds: [home],
+        milestones: [
+          const Milestone(title: 'Book'),
+          const Milestone(title: 'Pack'),
+        ],
+      ),
+    );
+    final view = await tasks.saveView('Home things', TaskQuery(tags: {home}));
+    await tasks.setDefaultView(view);
+    check(
+      await a.sync() == SyncPhase.idle,
+      'dependent commands upload (${a.worker.status.failure?.name} '
+      '${a.worker.status.fault})',
+    );
+    final work = await tasks.saveTag('Work');
+    final opened = (await tasks.readWorkspace()).tasks.firstWhere(
+      (t) => t.id == trip.id,
+    );
+    final book = opened.milestones.first;
+    await tasks.saveTask(
+      TaskDraft.from(opened)
+        ..tagIds = [work]
+        ..milestones = [
+          const Milestone(title: 'Insure'),
+          Milestone(
+            id: book.id,
+            title: book.title,
+            completedAt: DateTime.now().toUtc(),
+          ),
+        ],
+      base: opened,
+    );
+    await tasks.saveView('Home', TaskQuery(tags: {home}), id: view);
+    final receipt = await tasks.deleteTasks([trip.id]);
+    check(
+      await a.sync() == SyncPhase.idle,
+      'edits and deletion upload (${a.worker.status.failure?.name} '
+      '${a.worker.status.fault})',
+    );
+    await tasks.restoreTasks(receipt);
+    await tasks.deleteTag(home);
+    check(
+      await a.sync() == SyncPhase.idle,
+      'restore uploads (${a.worker.status.failure?.name} '
+      '${a.worker.status.fault})',
+    );
+    final heldAfter = [
+      for (final s in await a.states())
+        if (s != 'acknowledged') s,
+    ];
+    check(
+      heldAfter.join(',') == held.join(','),
+      'every command was accepted (${held.join(',')} -> '
+      '${heldAfter.join(',')})',
+    );
+    final e = client('client-e', real).rebuilt(epoch2);
+    await e.open();
+    open.add(e);
+    check(await e.sync() == SyncPhase.idle, 'fresh client bootstraps');
+    final seen = await AccountTaskRepository(e.store).readWorkspace();
+    final copy = seen.tasks.firstWhere((t) => t.id == trip.id);
+    check(
+      [for (final t in copy.tags) t.name].join(',') == 'Work',
+      'tags arrive',
+    );
+    check(
+      [for (final m in copy.milestones) m.title].join(',') == 'Insure,Book',
+      'milestones arrive in order',
+    );
+    check(copy.milestones.last.completedAt != null, 'completion arrives');
+    check(
+      [for (final t in seen.tags) t.name].join(',') == 'Work',
+      'deleted tag is gone',
+    );
+    check(
+      seen.views.single.name == 'Home' && seen.defaultViewId == view,
+      'view and default arrive',
+    );
+
     stdout.writeln(
       'PASS: two workers converged against the local backend; lost answer '
       'and crash after commit each made one revision (${faulty.applies} '
       'uploads); invalid token halted the worker; a copied file took a new '
       'identity and set its undelivered work aside; an expired cursor '
       'recovered through a new snapshot; a new server epoch stopped the old '
-      'build and the new build moved there with a new identity.',
+      'build and the new build moved there with a new identity; tags, '
+      'milestones, views, the default view, deletion and undo reached a '
+      'fresh client.',
     );
   } finally {
     for (final client in open) {

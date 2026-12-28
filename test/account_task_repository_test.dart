@@ -12,6 +12,7 @@ import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:dourstuff/domain/ports.dart';
+import 'package:dourstuff/domain/query.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -343,25 +344,26 @@ void main() {
     },
   );
 
-  test('what the preview cannot store is refused, never dropped', () async {
+  test('what an account cannot store is refused, never dropped', () async {
     final (a, tasks) = await client('a');
     await a.sync();
     await tasks.createTask('Plain');
     final task = (await tasks.readWorkspace()).tasks.single;
-    for (final draft in [
-      TaskDraft(title: 'Tagged', tagIds: [id(7)]),
-      TaskDraft(
-        title: 'Stepped',
-        milestones: [const Milestone(title: 'One')],
+    await expectLater(
+      tasks.saveTask(
+        TaskDraft(
+          title: 'Repeating',
+          due: Due.date(CivilDate(2026, 12, 24)),
+          repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+        ),
       ),
-      TaskDraft(
-        title: 'Repeating',
-        due: Due.date(CivilDate(2026, 12, 24)),
-        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
-      ),
-    ]) {
-      await expectLater(tasks.saveTask(draft), throwsArgumentError);
-    }
+      throwsArgumentError,
+    );
+    // A tag that does not exist fails the whole save: no task without it.
+    await expectLater(
+      tasks.saveTask(TaskDraft(title: 'Tagged', tagIds: [id(7)])),
+      throwsStateError,
+    );
     // A description over the account cap, or with a control character, is
     // refused with the reason, for a new task and an edit alike.
     for (final description in ['a' * 8001, 'bell\u0007']) {
@@ -383,9 +385,10 @@ void main() {
         throwsArgumentError,
       );
     }
-    await expectLater(tasks.deleteTasks([task.id]), throwsUnsupportedError);
-    await expectLater(tasks.saveTag('Home'), throwsUnsupportedError);
     await expectLater(tasks.snoozeTask(task.id, null), throwsUnsupportedError);
+    await expectLater(tasks.saveTag('  '), throwsArgumentError);
+    await expectLater(tasks.deleteTag(id(9)), throwsStateError);
+    await expectLater(tasks.setDefaultView(id(9)), throwsStateError);
     await expectLater(
       tasks.setCompleted(id(404), completed: true),
       throwsStateError,
@@ -393,6 +396,117 @@ void main() {
     expect((await operations(a)).length, 1);
     expect((await tasks.readWorkspace()).tasks.single.title, 'Plain');
   });
+
+  test(
+    'tags, milestones, views, deletion and undo reach another device',
+    () async {
+      final (a, tasks) = await client('a');
+      final (b, other) = await client('b');
+      await a.sync();
+      await b.sync();
+
+      // Everything below is written before the first upload: children of
+      // pending work name the operation that creates their parent.
+      final home = await tasks.saveTag('  Home ');
+      expect(await tasks.saveTag('home'), home, reason: 'same name, same tag');
+      final work = await tasks.saveTag('Work');
+      await expectLater(tasks.saveTag('HOME', id: work), throwsArgumentError);
+      final task = await tasks.saveTask(
+        TaskDraft(
+          title: 'Plan trip',
+          tagIds: [home],
+          milestones: [
+            const Milestone(title: 'Book'),
+            const Milestone(title: 'Pack'),
+          ],
+        ),
+      );
+      expect([for (final t in task.tags) t.name], ['Home']);
+      expect([for (final m in task.milestones) m.title], ['Book', 'Pack']);
+      final view = await tasks.saveView(
+        'Home things',
+        TaskQuery(tags: {home}, statuses: {TaskStatus.todo}),
+      );
+      await tasks.setDefaultView(view);
+      final pending = await operations(a);
+      final byCommand = {for (final op in pending) op['command']: op};
+      expect(
+        (byCommand['task.tag']!['dependencies'] as List).length,
+        2,
+        reason: 'the task and the tag are both unsent',
+      );
+      expect(
+        (byCommand['milestone.create']!['dependencies'] as List).length,
+        1,
+      );
+      expect(
+        (byCommand['preference.set']!['dependencies'] as List).length,
+        1,
+        reason: 'the view is unsent',
+      );
+
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      var seen = await other.readWorkspace();
+      var copy = seen.tasks.single;
+      expect([for (final t in copy.tags) t.name], ['Home']);
+      expect([for (final m in copy.milestones) m.title], ['Book', 'Pack']);
+      expect({for (final t in seen.tags) t.name}, {'Home', 'Work'});
+      expect(seen.views.single.name, 'Home things');
+      expect(seen.views.single.query.tags, {home});
+      expect(seen.defaultViewId, view);
+
+      // B edits: retag, complete one step, drop one, add and reorder.
+      final book = copy.milestones.first;
+      copy = await other.saveTask(
+        TaskDraft.from(copy)
+          ..tagIds = [work]
+          ..milestones = [
+            const Milestone(title: 'Insure'),
+            Milestone(
+              id: book.id,
+              title: book.title,
+              completedAt: clock.nowUtc(),
+            ),
+          ],
+        base: copy,
+      );
+      expect([for (final t in copy.tags) t.name], ['Work']);
+      expect([for (final m in copy.milestones) m.title], ['Insure', 'Book']);
+      await other.saveTag('Office', id: work);
+      await other.saveView('Home things', TaskQuery(tags: {home}), id: view);
+      await other.setDefaultView(null);
+      expect(await b.sync(), SyncPhase.idle);
+      expect(await a.sync(), SyncPhase.idle);
+      seen = await tasks.readWorkspace();
+      final mine = seen.tasks.single;
+      expect([for (final t in mine.tags) t.name], ['Office']);
+      expect([for (final m in mine.milestones) m.title], ['Insure', 'Book']);
+      expect(mine.milestones.last.completedAt, isNotNull);
+      expect(seen.views.single.query.statuses, isEmpty);
+      expect(seen.defaultViewId, isNull);
+
+      // Deletion: undo waits for the server, then brings the task back.
+      final receipt = await tasks.deleteTasks([mine.id]);
+      expect((await tasks.readWorkspace()).tasks, isEmpty);
+      await expectLater(tasks.restoreTasks(receipt), throwsStateError);
+      expect(await a.sync(), SyncPhase.idle);
+      await tasks.restoreTasks(receipt);
+      expect((await tasks.readWorkspace()).tasks.single.title, 'Plan trip');
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      expect((await other.readWorkspace()).tasks.single.title, 'Plan trip');
+
+      // Deleting a tag or view removes it everywhere.
+      await tasks.deleteTag(home);
+      await tasks.deleteView(view);
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      seen = await other.readWorkspace();
+      expect([for (final t in seen.tags) t.name], ['Office']);
+      expect(seen.views, isEmpty);
+    },
+  );
 
   group('preview session', () {
     AccountPreviewConfig config({String? url, String? token}) =>

@@ -124,6 +124,11 @@ final class FakeServer implements AccountSyncTransport {
               for (final patch in operation.patches.entries)
                 patch.key: AcceptedField(revision, patch.value.value),
             },
+            // As the server keeps it: the latest deletion, which a restore
+            // must name and which outlives the restore.
+            deleteOperationId: operation.patches['existence']?.value == false
+                ? operation.operationId
+                : before?.deleteOperationId,
           );
           shadows[operation.entity.identity] = record;
           final status = operation.patches['status_group'];

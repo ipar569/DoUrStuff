@@ -3,20 +3,24 @@ import 'dart:async';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/account_sync.dart';
+import '../../domain/account_sync_policy.dart';
 import '../../domain/account_task_validation.dart';
+import '../../domain/account_view_validation.dart';
 import '../../domain/ports.dart';
 import '../../domain/query.dart';
+import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart';
+import 'account_bulk.dart';
 import 'account_store.dart';
 
 /// The task screen's view of one account profile: accepted state with this
 /// device's own operations laid over it, as [AccountStore] projects it.
 ///
-/// Development preview only. It reads and writes the scalar task fields
-/// (title, description, priority, estimate, due and status). Tags, milestones,
-/// saved views, deletion, repeating tasks and reminders are refused, never
-/// dropped silently. Every write is one local account command whose bases are
-/// the values this projection showed; nothing is sent from here.
+/// It reads and writes tasks with their tags and milestones, tags, saved
+/// views and the default view, and deletes and restores tasks. Repeating
+/// tasks, reminders and snoozing are refused, never dropped silently. Every
+/// write is one or more local account commands in one transaction, whose
+/// bases are the values this projection showed; nothing is sent from here.
 final class AccountTaskRepository implements TaskRepository {
   AccountTaskRepository(
     this._store, {
@@ -31,7 +35,8 @@ final class AccountTaskRepository implements TaskRepository {
   final void Function()? onCommitted;
 
   static const unavailable =
-      'Not available for account tasks in this development preview.';
+      'Repeating tasks, reminders and snoozing are not available for account '
+      'tasks yet.';
 
   /// A task this device has only downloaded carries no creation time: the
   /// protocol does not replicate one.
@@ -41,6 +46,17 @@ final class AccountTaskRepository implements TaskRepository {
   );
 
   static SyncEntity _entity(String id) => SyncEntity(SyncEntityKind.task, [id]);
+  static SyncEntity _tagEntity(String id) =>
+      SyncEntity(SyncEntityKind.tag, [id]);
+  static SyncEntity _viewEntity(String id) =>
+      SyncEntity(SyncEntityKind.view, [id]);
+  static SyncEntity _milestoneEntity(String id) =>
+      SyncEntity(SyncEntityKind.milestone, [id]);
+  static SyncEntity _membership(String task, String tag) =>
+      SyncEntity(SyncEntityKind.membership, [task, tag]);
+  static final _defaultView = SyncEntity(SyncEntityKind.preference, [
+    'default_view',
+  ]);
 
   final _inFlight = <Future<void>>{};
   var _closed = false;
@@ -68,21 +84,130 @@ final class AccountTaskRepository implements TaskRepository {
 
   Future<Workspace> readWorkspace() => _gate(_readWorkspace);
 
-  Future<Workspace> _readWorkspace() async {
+  Future<Workspace> _readWorkspace() => _store.db.transaction(() async {
+    final tags = <String, Tag>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.tag,
+    )) {
+      if (!projection.visible) continue;
+      if (_tag(entity.key.single, projection) case final tag?) {
+        tags[tag.id] = tag;
+      }
+    }
+    final tagsOf = <String, List<Tag>>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.membership,
+    )) {
+      final tag = tags[entity.key[1]];
+      if (projection.visible && tag != null) {
+        (tagsOf[entity.key[0]] ??= []).add(tag);
+      }
+    }
+    final milestonesOf = <String, Map<String, Milestone>>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.milestone,
+    )) {
+      final parent = projection.values['parent'];
+      if (!projection.visible || parent is! String) continue;
+      if (_milestone(entity.key.single, projection) case final step?) {
+        (milestonesOf[parent] ??= {})[step.id!] = step;
+      }
+    }
     final tasks =
         [
           for (final view in await _store.tasks())
-            if (view.projection.visible) ?_task(view),
+            if (view.projection.visible)
+              ?_task(
+                view,
+                tags: tagsOf[view.id],
+                milestones: milestonesOf[view.id],
+              ),
         ]..sort((a, b) {
           final order = a.createdAt.compareTo(b.createdAt);
           return order != 0 ? order : a.id.compareTo(b.id);
         });
-    return Workspace(List.unmodifiable(tasks), const [], const [], null);
+    final views = <SavedView>[];
+    final invalidViews = <String, String>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.view,
+    )) {
+      if (!projection.visible) continue;
+      final name = projection.values['name'];
+      try {
+        views.add(
+          SavedView(
+            entity.key.single,
+            name as String,
+            _query(projection.values['query']),
+          ),
+        );
+      } on Object {
+        invalidViews[entity.key.single] = name is String ? name : '';
+      }
+    }
+    views.sort((a, b) {
+      final order = a.name.compareTo(b.name);
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
+    final selected = (await _store.projection(_defaultView)).values['value'];
+    return Workspace(
+      List.unmodifiable(tasks),
+      List.unmodifiable(
+        tags.values.toList()..sort((a, b) {
+          final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return order != 0 ? order : a.id.compareTo(b.id);
+        }),
+      ),
+      List.unmodifiable(views),
+      views.any((v) => v.id == selected) ? selected as String : null,
+      invalidViews: Map.unmodifiable(invalidViews),
+    );
+  });
+
+  static Tag? _tag(String id, AccountProjection projection) {
+    final name = projection.values['name'];
+    return name is Map && name['name'] is String
+        ? Tag(id, name['name'] as String)
+        : null;
+  }
+
+  static Milestone? _milestone(String id, AccountProjection projection) {
+    final title = projection.values['title'];
+    final completion = projection.values['completion'];
+    if (title is! String || completion is! int?) return null;
+    return Milestone(
+      id: id,
+      title: title,
+      completedAt: completion == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(completion, isUtc: true),
+    );
+  }
+
+  /// Account filters use wire status tokens; the domain query, enum names.
+  static TaskQuery _query(Object? value) {
+    if (!validAccountViewQuery(value)) {
+      throw const FormatException('Unsupported saved view.');
+    }
+    final map = (value as Map).cast<String, Object?>();
+    return TaskQuery.fromJson({
+      ...map,
+      'statuses': [
+        for (final status in map['statuses'] as List)
+          status == TaskStatus.inProgress.wire
+              ? TaskStatus.inProgress.name
+              : status,
+      ],
+    });
   }
 
   /// Null for values this build cannot show. Accepted state is validated on
   /// the way in, so this guards against a newer protocol, not corruption.
-  static Task? _task(AccountTaskView view) {
+  static Task? _task(
+    AccountTaskView view, {
+    List<Tag>? tags,
+    Map<String, Milestone>? milestones,
+  }) {
     final values = view.projection.values;
     try {
       final group = values['status_group'] as Map;
@@ -100,6 +225,21 @@ final class AccountTaskRepository implements TaskRepository {
             : DateTime.fromMillisecondsSinceEpoch(completed, isUtc: true),
         due: _due(values['due']),
         estimateMinutes: values['estimate_minutes'] as int?,
+        tags: List.unmodifiable(
+          (tags ?? const <Tag>[]).toList()..sort((a, b) {
+            final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+            return order != 0 ? order : a.id.compareTo(b.id);
+          }),
+        ),
+        milestones: milestones == null
+            ? const []
+            : List.unmodifiable([
+                for (final id in projectMilestoneOrder(
+                  values['milestone_order'],
+                  milestones.keys.toSet(),
+                ))
+                  milestones[id]!,
+              ]),
       );
     } on Object {
       return null;
@@ -190,14 +330,8 @@ final class AccountTaskRepository implements TaskRepository {
     draft.validate();
     final problem = accountDescriptionProblem(draft.description);
     if (problem != null) throw ArgumentError(problem);
-    if (draft.tagIds.isNotEmpty ||
-        draft.milestones.isNotEmpty ||
-        draft.repeat != null ||
-        draft.reminders.isNotEmpty) {
-      throw ArgumentError(
-        'Tags, milestones, repeating and reminders are not available for '
-        'account tasks in this development preview.',
-      );
+    if (draft.repeat != null || draft.reminders.isNotEmpty) {
+      throw ArgumentError(unavailable);
     }
     final now = clock.nowUtc();
     final title = draft.title.trim();
@@ -294,13 +428,211 @@ final class AccountTaskRepository implements TaskRepository {
           );
         }
       }
-      final view = (await _store.tasks(only: id)).firstOrNull;
-      final task = view != null && view.projection.visible ? _task(view) : null;
+      await _setTags(id, {...?base?.tags.map((t) => t.id)}, draft.tagIds, now);
+      await _setMilestones(
+        id,
+        base?.milestones ?? const [],
+        draft.milestones,
+        now,
+      );
+      final task = await _readTask(id);
       if (task == null) throw StateError('Task is no longer available.');
       return task;
     });
     onCommitted?.call();
     return saved;
+  }
+
+  /// One task with its tags and milestones, or null when it is not shown.
+  Future<Task?> _readTask(String id) async {
+    final view = (await _store.tasks(only: id)).firstOrNull;
+    if (view == null || !view.projection.visible) return null;
+    final tags = <Tag>[];
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.membership,
+    )) {
+      if (entity.key[0] != id || !projection.visible) continue;
+      final tag = _tag(
+        entity.key[1],
+        await _store.projection(_tagEntity(entity.key[1])),
+      );
+      if (tag != null) tags.add(tag);
+    }
+    final milestones = <String, Milestone>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.milestone,
+    )) {
+      if (!projection.visible || projection.values['parent'] != id) continue;
+      if (_milestone(entity.key.single, projection) case final step?) {
+        milestones[step.id!] = step;
+      }
+    }
+    return _task(view, tags: tags, milestones: milestones);
+  }
+
+  /// What a child command needs when [entity] exists only as this device's
+  /// work the server has not accepted: the operation that created it.
+  static List<OperationDependency> _pendingExistence(
+    SyncEntity entity,
+    AccountProjection projection,
+  ) => switch (projection.baseOf('existence')) {
+    PredecessorBase(:final operationId, :final sequence) => [
+      OperationDependency(
+        entity: entity,
+        operationId: operationId,
+        sequence: sequence,
+      ),
+    ],
+    _ => const [],
+  };
+
+  /// Adds and removes the tags the editor changed. A pair that already has
+  /// the wanted state is left alone.
+  Future<void> _setTags(
+    String task,
+    Set<String> opened,
+    List<String> wanted,
+    DateTime now,
+  ) async {
+    final taskEntity = _entity(task);
+    for (final tag in {...opened, ...wanted}) {
+      final add = wanted.contains(tag);
+      if (add == opened.contains(tag)) continue;
+      final pair = _membership(task, tag);
+      final current = await _store.projection(pair);
+      if (current.visible == add) continue;
+      final tagEntity = _tagEntity(tag);
+      final tagView = await _store.projection(tagEntity);
+      if (!tagView.visible) {
+        if (add) throw StateError('Tag is no longer available.');
+        continue;
+      }
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: pair,
+        command: 'task.tag',
+        patches: {'membership': FieldPatch(current.baseOf('membership'), add)},
+        dependencies: [
+          ..._pendingExistence(taskEntity, await _store.projection(taskEntity)),
+          ..._pendingExistence(tagEntity, tagView),
+        ],
+        occurredAtUtc: now,
+      );
+    }
+  }
+
+  /// Creates, edits, deletes and orders milestones as the editor left them.
+  /// A milestone without an ID, or one the editor did not open, is new.
+  Future<void> _setMilestones(
+    String task,
+    List<Milestone> opened,
+    List<Milestone> wanted,
+    DateTime now,
+  ) async {
+    final taskEntity = _entity(task);
+    final openedById = {
+      for (final step in opened)
+        if (step.id != null) step.id!: step,
+    };
+    final kept = {
+      for (final step in wanted)
+        if (openedById.containsKey(step.id)) step.id!,
+    };
+    for (final id in openedById.keys) {
+      if (kept.contains(id)) continue;
+      final entity = _milestoneEntity(id);
+      final current = await _store.projection(entity);
+      if (current.values['existence'] != true) continue;
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: 'milestone.delete',
+        patches: {'existence': FieldPatch(current.baseOf('existence'), false)},
+        occurredAtUtc: now,
+      );
+    }
+    final ids = <String>[];
+    for (final step in wanted) {
+      final before = openedById[step.id];
+      final title = before != null && step.title == before.title
+          ? before.title
+          : step.title.trim();
+      final completion = step.completedAt?.millisecondsSinceEpoch;
+      if (before == null) {
+        final id = const Uuid().v4();
+        ids.add(id);
+        await _store.commitCommand(
+          operationId: const Uuid().v4(),
+          entity: _milestoneEntity(id),
+          command: 'milestone.create',
+          patches: {
+            for (final entry in {
+              'existence': true,
+              'title': title,
+              'completion': completion,
+              'parent': task,
+            }.entries)
+              entry.key: FieldPatch(const AbsentBase(), entry.value),
+          },
+          dependencies: _pendingExistence(
+            taskEntity,
+            await _store.projection(taskEntity),
+          ),
+          occurredAtUtc: now,
+        );
+        continue;
+      }
+      ids.add(before.id!);
+      final entity = _milestoneEntity(before.id!);
+      final current = await _store.projection(entity);
+      if (!current.visible) {
+        throw StateError('A milestone was removed since the task was opened.');
+      }
+      final changes = <String, (Object?, Object?, Object?)>{
+        'title': (before.title, current.values['title'], title),
+        'completion': (
+          before.completedAt?.millisecondsSinceEpoch,
+          current.values['completion'],
+          completion,
+        ),
+      }..removeWhere((_, v) => v.$1 == v.$3);
+      if (changes.values.any((v) => v.$1 != v.$2)) {
+        throw StateError('Task changed since it was opened.');
+      }
+      if (changes.isEmpty) continue;
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: 'milestone.edit',
+        patches: {
+          for (final entry in changes.entries)
+            entry.key: FieldPatch(current.baseOf(entry.key), entry.value.$3),
+        },
+        occurredAtUtc: now,
+      );
+    }
+    final shown = await _store.visibleMilestoneOrder(taskEntity);
+    if (canonicalSyncJson(shown) == canonicalSyncJson(ids)) return;
+    final taskView = await _store.projection(taskEntity);
+    await _store.commitCommand(
+      operationId: const Uuid().v4(),
+      entity: taskEntity,
+      command: 'task.milestone_order',
+      patches: {
+        'milestone_order': FieldPatch(taskView.baseOf('milestone_order'), {
+          'ordered_ids': ids,
+        }),
+      },
+      dependencies: [
+        ..._pendingExistence(taskEntity, taskView),
+        for (final id in ids)
+          ..._pendingExistence(
+            _milestoneEntity(id),
+            await _store.projection(_milestoneEntity(id)),
+          ),
+      ],
+      occurredAtUtc: now,
+    );
   }
 
   @override
@@ -342,24 +674,248 @@ final class AccountTaskRepository implements TaskRepository {
   Future<void> snoozeTask(String id, DateTime? until) async =>
       throw UnsupportedError(unavailable);
   @override
-  Future<DeleteReceipt> deleteTasks(Iterable<String> ids) async =>
-      throw UnsupportedError(unavailable);
+  Future<DeleteReceipt> deleteTasks(Iterable<String> ids) =>
+      _gate(() => _deleteTasks(ids));
+
+  Future<DeleteReceipt> _deleteTasks(Iterable<String> ids) async {
+    final now = clock.nowUtc();
+    final receipt = await _store.db.transaction(() async {
+      final targets = <BulkTaskTarget>[];
+      for (final id in ids.toSet()) {
+        final current = await _store.projection(_entity(id));
+        if (!current.visible) {
+          throw StateError('A selected task is no longer available.');
+        }
+        targets.add(BulkTaskTarget.delete(id, current.baseOf('existence')));
+      }
+      if (targets.isEmpty) return const DeleteReceipt({});
+      final operations = await _store.commitBulk(
+        batchId: const Uuid().v4(),
+        targets: targets,
+        occurredAtUtc: now,
+      );
+      return DeleteReceipt(
+        Map.unmodifiable({
+          for (final operation in operations)
+            operation.entity.key.single: operation.operationId,
+        }),
+      );
+    });
+    if (receipt.operations.isNotEmpty) onCommitted?.call();
+    return receipt;
+  }
+
+  /// Restoring needs the server's record of the deletion: a deletion that
+  /// has not been accepted yet cannot be undone.
   @override
-  Future<void> restoreTasks(DeleteReceipt receipt) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> restoreTasks(DeleteReceipt receipt) =>
+      _gate(() => _restoreTasks(receipt));
+
+  Future<void> _restoreTasks(DeleteReceipt receipt) async {
+    final now = clock.nowUtc();
+    final restored = await _store.db.transaction(() async {
+      final targets = <BulkTaskTarget>[];
+      for (final MapEntry(key: id, value: deletion)
+          in receipt.operations.entries) {
+        final current = await _store.projection(_entity(id));
+        final proposal = current.proposals
+            .where((p) => p.operation.operationId == deletion)
+            .firstOrNull;
+        final target = proposal == null
+            ? null
+            : await _store.undoTarget(proposal.operation);
+        if (target == null) {
+          throw StateError(
+            proposal != null && proposal.outcomes.isEmpty
+                ? 'Undo is available once the deletion has synced.'
+                : 'Deletion changed; undo is no longer available.',
+          );
+        }
+        targets.add(target);
+      }
+      if (targets.isEmpty) return false;
+      await _store.commitBulk(
+        batchId: const Uuid().v4(),
+        targets: targets,
+        occurredAtUtc: now,
+      );
+      return true;
+    });
+    if (restored) onCommitted?.call();
+  }
+
   @override
-  Future<String> saveTag(String name, {String? id}) async =>
-      throw UnsupportedError(unavailable);
+  Future<String> saveTag(String name, {String? id}) =>
+      _gate(() => _saveTag(name, id: id));
+
+  Future<String> _saveTag(String name, {String? id}) async {
+    final clean = cleanTagName(name);
+    if (clean.isEmpty || clean.length > 80) {
+      throw ArgumentError('Use a name between 1 and 80 characters.');
+    }
+    final value = {'name': clean, 'normalized_name': normalizedTagName(clean)};
+    if (!validAccountTagName(value)) {
+      throw ArgumentError(
+        'The name contains a character that cannot be stored.',
+      );
+    }
+    final now = clock.nowUtc();
+    final (key, changed) = await _store.db.transaction(() async {
+      for (final (entity, projection) in await _store.entities(
+        SyncEntityKind.tag,
+      )) {
+        final other = projection.values['name'];
+        if (projection.visible &&
+            entity.key.single != id &&
+            other is Map &&
+            other['normalized_name'] == value['normalized_name']) {
+          if (id == null) return (entity.key.single, false);
+          throw ArgumentError('A tag with that name already exists.');
+        }
+      }
+      if (id == null) {
+        final key = const Uuid().v4();
+        await _store.commitCommand(
+          operationId: const Uuid().v4(),
+          entity: _tagEntity(key),
+          command: 'tag.create',
+          patches: {
+            'existence': FieldPatch(const AbsentBase(), true),
+            'name': FieldPatch(const AbsentBase(), value),
+          },
+          occurredAtUtc: now,
+        );
+        return (key, true);
+      }
+      final current = await _store.projection(_tagEntity(id));
+      if (!current.visible) throw StateError('Item is no longer available.');
+      if (canonicalSyncJson(current.values['name']) ==
+          canonicalSyncJson(value)) {
+        return (id, false);
+      }
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: _tagEntity(id),
+        command: 'tag.edit',
+        patches: {'name': FieldPatch(current.baseOf('name'), value)},
+        occurredAtUtc: now,
+      );
+      return (id, true);
+    });
+    if (changed) onCommitted?.call();
+    return key;
+  }
+
   @override
-  Future<void> deleteTag(String id) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> deleteTag(String id) =>
+      _gate(() => _deleteEntity(_tagEntity(id), 'tag.delete'));
+
   @override
-  Future<String> saveView(String name, TaskQuery query, {String? id}) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> deleteView(String id) =>
+      _gate(() => _deleteEntity(_viewEntity(id), 'view.delete'));
+
+  Future<void> _deleteEntity(SyncEntity entity, String command) async {
+    final now = clock.nowUtc();
+    await _store.db.transaction(() async {
+      final current = await _store.projection(entity);
+      if (!current.visible) throw StateError('Item is no longer available.');
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: command,
+        patches: {'existence': FieldPatch(current.baseOf('existence'), false)},
+        occurredAtUtc: now,
+      );
+    });
+    onCommitted?.call();
+  }
+
   @override
-  Future<void> deleteView(String id) async =>
-      throw UnsupportedError(unavailable);
+  Future<String> saveView(String name, TaskQuery query, {String? id}) =>
+      _gate(() => _saveView(name, query, id: id));
+
+  Future<String> _saveView(String name, TaskQuery query, {String? id}) async {
+    final clean = cleanTagName(name);
+    if (clean.isEmpty || clean.length > 80) {
+      throw ArgumentError('Use a name between 1 and 80 characters.');
+    }
+    final encoded = encodeAccountViewQuery(query);
+    if (!validAccountViewName(clean) || !validAccountViewQuery(encoded)) {
+      throw ArgumentError('This view cannot be saved in an account.');
+    }
+    final now = clock.nowUtc();
+    final (key, changed) = await _store.db.transaction(() async {
+      if (id == null) {
+        final key = const Uuid().v4();
+        await _store.commitCommand(
+          operationId: const Uuid().v4(),
+          entity: _viewEntity(key),
+          command: 'view.create',
+          patches: {
+            'existence': FieldPatch(const AbsentBase(), true),
+            'name': FieldPatch(const AbsentBase(), clean),
+            'query': FieldPatch(const AbsentBase(), encoded),
+          },
+          occurredAtUtc: now,
+        );
+        return (key, true);
+      }
+      final current = await _store.projection(_viewEntity(id));
+      if (!current.visible) throw StateError('Item is no longer available.');
+      final patches = {
+        for (final entry in {'name': clean, 'query': encoded}.entries)
+          if (canonicalSyncJson(current.values[entry.key]) !=
+              canonicalSyncJson(entry.value))
+            entry.key: FieldPatch(current.baseOf(entry.key), entry.value),
+      };
+      if (patches.isEmpty) return (id, false);
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: _viewEntity(id),
+        command: 'view.edit',
+        patches: patches,
+        occurredAtUtc: now,
+      );
+      return (id, true);
+    });
+    if (changed) onCommitted?.call();
+    return key;
+  }
+
   @override
-  Future<void> setDefaultView(String? id) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> setDefaultView(String? id) => _gate(() => _setDefaultView(id));
+
+  Future<void> _setDefaultView(String? id) async {
+    final now = clock.nowUtc();
+    final changed = await _store.db.transaction(() async {
+      final dependencies = <OperationDependency>[];
+      if (id != null) {
+        final view = await _store.projection(_viewEntity(id));
+        if (!view.visible) throw StateError('Item is no longer available.');
+        dependencies.addAll(_pendingExistence(_viewEntity(id), view));
+      }
+      final current = await _store.projection(_defaultView);
+      if (current.values['value'] == id) return false;
+      final FieldBase base;
+      try {
+        base = current.baseOf('value');
+      } on StateError {
+        // Cleared by a view deletion not yet accepted: the base it will
+        // have is not known until then.
+        throw StateError(
+          'The default view is changing; try again after it syncs.',
+        );
+      }
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: _defaultView,
+        command: 'preference.set',
+        patches: {'value': FieldPatch(base, id)},
+        dependencies: dependencies,
+        occurredAtUtc: now,
+      );
+      return true;
+    });
+    if (changed) onCommitted?.call();
+  }
 }

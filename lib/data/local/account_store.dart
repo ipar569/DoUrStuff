@@ -298,6 +298,30 @@ final class AccountStore {
         return List.unmodifiable(result);
       });
 
+  /// Every entity of [kind] this profile knows, downloaded or local,
+  /// including hidden ones, with its projection. One read transaction.
+  Future<List<(SyncEntity, AccountProjection)>> entities(SyncEntityKind kind) =>
+      db.transaction(() async {
+        await _guard();
+        final rows = await db
+            .customSelect(
+              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+              "AND json_extract(record_json,'\$.entity.kind')=? "
+              'UNION SELECT entity_key FROM account_operations '
+              "WHERE json_extract(envelope_json,'\$.entity.kind')=?",
+              variables: [Variable(kind.name), Variable(kind.name)],
+            )
+            .get();
+        final cache = <(String, int?, bool), AccountProjection>{};
+        return List.unmodifiable([
+          for (final row in rows)
+            if (jsonDecode(row.read<String>('entity_key')) case final Map key)
+              if (SyncEntity(kind, (key['key'] as List).cast<String>())
+                  case final entity)
+                (entity, await _projection(entity, cache: cache)),
+        ]);
+      });
+
   Future<AccountCursor?> checkpoint() => db.transaction(() async {
     final state = await _guard();
     final epoch = state.readNullable<String>('server_epoch');
