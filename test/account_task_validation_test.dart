@@ -1,26 +1,82 @@
+import 'dart:convert';
+
+import 'package:dourstuff/data/local/account_command_validation.dart';
+import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_task_validation.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
 
 void main() {
-  test('description validation matches draft UTF-16 boundaries', () {
-    for (final text in ['', '  body\n😀  ', 'a' * 100000, '😀' * 50000]) {
+  test('account descriptions are capped to fit one operation', () {
+    for (final text in [
+      '',
+      '  body\n\t\r😀  ',
+      'a' * maxAccountDescriptionUnits,
+      '😀' * (maxAccountDescriptionUnits ~/ 2),
+    ]) {
       expect(validAccountDescription(text), isTrue);
-      expect(
-        () => TaskDraft(title: 'X', description: text).validate(),
-        returnsNormally,
-      );
+      expect(accountDescriptionProblem(text), isNull);
     }
-    for (final text in ['a' * 100001, '${'😀' * 50000}a']) {
+    for (final text in [
+      'a' * (maxAccountDescriptionUnits + 1),
+      '${'😀' * (maxAccountDescriptionUnits ~/ 2)}a',
+      'a\u0000b',
+      'a\u0001b',
+      'a\u000bb',
+      'a\u001fb',
+      'a\ud800',
+      '\udc00a',
+    ]) {
       expect(validAccountDescription(text), isFalse);
-      expect(
-        () => TaskDraft(title: 'X', description: text).validate(),
-        throwsArgumentError,
-      );
+      expect(accountDescriptionProblem(text), isNotNull);
     }
     for (final value in [null, 1, true, [], {}]) {
       expect(validAccountDescription(value), isFalse);
     }
+    // The guest limit is unchanged: a longer guest description stays valid
+    // there, and only an account refuses it.
+    expect(
+      () => TaskDraft(title: 'X', description: 'a' * 100000).validate(),
+      returnsNormally,
+    );
+  });
+
+  test('the largest valid edit fits one operation', () {
+    // Worst cases per unit: three bytes for a description, six for a title,
+    // whose control characters are not refused. Base and new value both
+    // travel, from a predecessor base, which is the longer kind.
+    final device = const Uuid().v4();
+    final previous = const Uuid().v4();
+    final description = '€' * maxAccountDescriptionUnits;
+    final title = '\u0001' * 500;
+    // A timed due is at most about 120 bytes longer than this date, twice;
+    // the margin below covers it without a time-zone database.
+    final due = {'kind': 'date', 'date': '9999-12-31'};
+    final status = {'status': 'completed', 'completed_at': -8640000000000000};
+    FieldPatch patch(Object? value) =>
+        FieldPatch(PredecessorBase(previous, 9007199254740990, value), value);
+    final operation = AccountOperation(
+      operationId: const Uuid().v4(),
+      deviceEpoch: device,
+      sequence: 9007199254740991,
+      entity: SyncEntity(SyncEntityKind.task, [const Uuid().v4()]),
+      command: 'task.edit',
+      patches: {
+        'title': patch(title),
+        'description': patch(description),
+        'priority': patch('medium'),
+        'estimate_minutes': patch(5256000),
+        'due': patch(due),
+        'status_group': patch(status),
+      },
+      provenance: {'occurred_at': -8640000000000000},
+    );
+    expect(validLocalAccountCommand(operation), isTrue);
+    final bytes = utf8.encode(jsonEncode(operation.toJson())).length;
+    // PostgreSQL's JSONB text adds a space after each ':' and ','; leave
+    // room for that.
+    expect(bytes + 2 * 120, lessThan(maxAccountOperationBytes - 4096));
   });
 
   test('estimate validation matches nullable whole-minute draft range', () {

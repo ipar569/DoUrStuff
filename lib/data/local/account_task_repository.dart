@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/account_sync.dart';
+import '../../domain/account_task_validation.dart';
 import '../../domain/ports.dart';
 import '../../domain/query.dart';
 import '../../domain/task.dart';
@@ -187,6 +188,8 @@ final class AccountTaskRepository implements TaskRepository {
     RecurrenceScope scope = RecurrenceScope.thisOccurrence,
   }) async {
     draft.validate();
+    final problem = accountDescriptionProblem(draft.description);
+    if (problem != null) throw ArgumentError(problem);
     if (draft.tagIds.isNotEmpty ||
         draft.milestones.isNotEmpty ||
         draft.repeat != null ||

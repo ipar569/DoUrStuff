@@ -362,6 +362,27 @@ void main() {
     ]) {
       await expectLater(tasks.saveTask(draft), throwsArgumentError);
     }
+    // A description over the account cap, or with a control character, is
+    // refused with the reason, for a new task and an edit alike.
+    for (final description in ['a' * 8001, 'bell\u0007']) {
+      await expectLater(
+        tasks.saveTask(TaskDraft(title: 'Long', description: description)),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('In an account'),
+          ),
+        ),
+      );
+      await expectLater(
+        tasks.saveTask(
+          TaskDraft.from(task)..description = description,
+          base: task,
+        ),
+        throwsArgumentError,
+      );
+    }
     await expectLater(tasks.deleteTasks([task.id]), throwsUnsupportedError);
     await expectLater(tasks.saveTag('Home'), throwsUnsupportedError);
     await expectLater(tasks.snoozeTask(task.id, null), throwsUnsupportedError);

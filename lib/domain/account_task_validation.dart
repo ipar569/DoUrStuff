@@ -18,10 +18,40 @@ bool validAccountStatusGroup(Object? value) {
   };
 }
 
-/// Match TaskDraft's UTF-16 description limit without trimming user content.
-/// The independent transport byte limit still applies to the whole operation.
+/// The most UTF-16 units an account description may have. Lower than the
+/// guest limit so that every valid edit, which carries its base value and
+/// its new value, fits one 64-KiB operation; see [accountDescriptionProblem].
+const maxAccountDescriptionUnits = 8000;
+
+/// Why [value] cannot be an account description, or null when it can. Never
+/// trims or rewrites the text. NUL and unpaired surrogates cannot be stored
+/// by the server, and other control characters (tab, line feed and carriage
+/// return aside) would take six bytes each in JSON; refusing them keeps
+/// every remaining unit at three bytes or fewer.
+String? accountDescriptionProblem(String value) {
+  if (value.length > maxAccountDescriptionUnits) {
+    return 'In an account, a description can have at most 8,000 characters.';
+  }
+  final units = value.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final c = units[i];
+    if (c < 0x20 && c != 0x09 && c != 0x0a && c != 0x0d) {
+      return 'In an account, a description cannot contain control characters '
+          'other than tabs and line breaks.';
+    }
+    if (c >= 0xdc00 && c <= 0xdfff ||
+        c >= 0xd800 &&
+            c <= 0xdbff &&
+            (++i == units.length || units[i] < 0xdc00 || units[i] > 0xdfff)) {
+      return 'The description contains a character that cannot be stored.';
+    }
+  }
+  return null;
+}
+
+/// The server's rule, `sync_private.valid_description`, on both sides.
 bool validAccountDescription(Object? value) =>
-    value is String && value.length <= 100000;
+    value is String && accountDescriptionProblem(value) == null;
 
 bool validAccountEstimate(Object? value) =>
     value == null || (value is int && value >= 1 && value <= 5256000);

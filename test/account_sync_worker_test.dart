@@ -709,12 +709,28 @@ void main() {
   test('a batch stays under the request size bound', () async {
     final a = await client('a');
     await a.sync();
-    final long = 'x' * 60000;
-    for (var i = 0; i < 20; i++) {
-      await a.create(100 + i, 'Task $i', description: long);
+    // Descriptions are capped at 8,000 units, so only edits, which carry
+    // their base value as well, are large enough to reach the 1 MiB bound
+    // within 32 operations.
+    await a.create(100, 'Long', description: '€' * 8000);
+    final entity = SyncEntity(SyncEntityKind.task, [id(100)]);
+    for (var i = 0; i < 30; i++) {
+      final seen = await a.store.projection(entity);
+      await a.store.commitCommand(
+        operationId: id(5000 + i),
+        entity: entity,
+        command: 'task.edit',
+        patches: {
+          'description': FieldPatch(
+            seen.baseOf('description'),
+            (i.isEven ? '₹' : '€') * 8000,
+          ),
+        },
+        occurredAtUtc: start,
+      );
     }
     final batch = await a.store.pendingBatch();
-    expect(batch.length, inInclusiveRange(2, 19));
+    expect(batch.length, inInclusiveRange(2, 30));
     // The codec enforces the 1 MiB bound when it encodes.
     applyCodec.encodeRequest(
       ApplyRequest(cursor: (await a.store.checkpoint())!, operations: batch),
@@ -722,7 +738,7 @@ void main() {
     a.worker.kick();
     await a.worker.settled();
     expect(a.worker.status.phase, SyncPhase.idle);
-    expect(server.batches.expand((b) => b), [for (var i = 1; i <= 20; i++) i]);
+    expect(server.batches.expand((b) => b), [for (var i = 1; i <= 31; i++) i]);
   });
 
   test('work committed during a pass is picked up by the next', () async {

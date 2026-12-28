@@ -114,12 +114,28 @@ def main():
         require(other.pull()["groups"][0]["recovery"][0]["canonical"] is None and f.state() == before, "No owner data leaks or changes")
         passed_check("partial conflicts, dependent field chains, nullable clear and account isolation")
 
-        # The domain permits more text than a single 64-KiB wire operation can
-        # carry. Validate the domain limit directly without claiming it uploads.
-        for text_value, valid in (("a" * 100000, True), ("a" * 100001, False),
-                                  ("😀" * 50000, True), ("😀" * 50000 + "a", False)):
+        # B2: account descriptions are capped at 8,000 UTF-16 units with no
+        # control character other than tab, LF and CR, so every valid edit fits
+        # one 64-KiB operation.
+        for text_value, valid in (("a" * 8000, True), ("a" * 8001, False),
+                                  ("😀" * 4000, True), ("😀" * 4000 + "a", False),
+                                  ("tab\tlf\ncr\r", True), ("a\x01b", False),
+                                  ("a\x0bb", False), ("a\x1fb", False)):
             result = sql(f"select sync_private.valid_description({literal(json.dumps(text_value, ensure_ascii=False))}::jsonb);")
-            require(result == ("t" if valid else "f"), "SQL UTF-16 domain description limit")
+            require(result == ("t" if valid else "f"), "SQL account description cap")
+        f = TaskFixture(backend, epoch)
+        seq = 0
+        for value in ("a" * 8001, "bell\x07"):
+            seq += 1
+            op = add_fields(f.create(seq, task=uid()), value, 1)
+            require(f.apply(op)["result"]["results"][0]["rejection_code"] == "invalid_description",
+                    "Description over the cap or with a control character is a consumed rejection")
+        seq += 1
+        require(f.apply(add_fields(f.create(seq, task=uid()), "€" * 8000, 1))["result"]["results"][0]["disposition"] == "applied",
+                "Description at the cap accepted")
+        # The transport bound still applies to the whole operation: exactly
+        # 64 KiB reaches validation (and is refused for its description, as no
+        # valid operation can be that large), one byte more consumes nothing.
         f = TaskFixture(backend, epoch)
         op = add_fields(f.create())
         used = len(json.dumps(op, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -129,8 +145,17 @@ def main():
         before = f.state()
         code, _ = backend.request("POST", "/rest/v1/rpc/sync_apply", f.token, {"request": f.request(too_large)})
         require(code == 400 and f.state() == before, "One byte over wire limit consumes nothing")
-        require(f.apply(op)["result"]["results"][0]["disposition"] == "applied", "Exact 64-KiB extended create accepted")
-        passed_check("UTF-16 description semantics and explicit 64-KiB transport boundary")
+        require(f.apply(op)["result"]["results"][0]["rejection_code"] == "invalid_description",
+                "Exact 64-KiB operation reaches validation")
+        # NUL cannot be stored in JSONB. A request carrying one is refused
+        # before any decision and consumes nothing; the client never sends it.
+        f = TaskFixture(backend, epoch)
+        before = f.state()
+        code, _ = backend.request("POST", "/rest/v1/rpc/sync_apply", f.token,
+                                  {"request": f.request(add_fields(f.create(), "a\u0000b", 1))})
+        require(code >= 400 and code < 500 and f.state() == before, "NUL refused without consuming a sequence")
+        print(f"NUL request status: {code}", flush=True)
+        passed_check("account description cap, 64-KiB transport boundary and NUL refusal")
         if args.wire_output:
             args.wire_output.write_text(json.dumps(backend.wire, indent=2), encoding="utf-8")
     finally:
