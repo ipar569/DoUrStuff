@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:uuid/uuid.dart';
+
 import '../../domain/account_sync_codec.dart';
 import '../../domain/account_sync_rpc.dart';
 import '../local/account_store.dart';
@@ -18,8 +20,10 @@ enum SyncPhase {
   /// The server refused the session. Waits for [AccountSyncWorker.resume].
   signInRequired,
 
-  /// Local and server state need a recovery this worker does not perform.
-  /// Nothing is uploaded on a guess. Waits for [AccountSyncWorker.resume].
+  /// Local and server state need a recovery this worker cannot perform: the
+  /// server moved to an epoch this build does not know (the app needs an
+  /// update), or a recovery did not clear the problem in one pass. Nothing
+  /// is uploaded on a guess. Waits for [AccountSyncWorker.resume].
   recoveryRequired,
 
   /// The server or a reply could not be understood. Retried slowly.
@@ -52,8 +56,10 @@ final class SyncStatus {
   /// Never the error's text.
   final String? fault;
 
-  /// The pass finished, but some local operations cannot be matched to a
-  /// receipt and wait for a recovery this worker does not perform.
+  /// The pass finished, but something waits for a keep mine / keep theirs
+  /// choice: a change of this device the server could not apply as sent,
+  /// an operation that cannot be matched to a receipt, or work set aside
+  /// when this installation took a new device identity.
   final bool unreconciled;
 }
 
@@ -73,10 +79,24 @@ typedef SyncSchedule = void Function() Function(
 /// continues from what SQLite holds. An upload whose answer was lost is sent
 /// again unchanged; the server answers a repeat with the original receipt.
 ///
-/// Not done here: recovery after an expired cursor, a changed server epoch
-/// or missing local history. Those stop the worker in
-/// [SyncPhase.recoveryRequired]. Operations the store has marked for
-/// reconciliation are left as they are and reported in the status.
+/// Recovery happens here too, without uploading anything on a guess:
+///
+/// * An expired download cursor: a new snapshot of the same epoch replaces
+///   the downloaded state. Pending work stays pending.
+/// * A build for a new server epoch (the backend was restored or replaced):
+///   a new device identity is registered under that epoch, a snapshot of it
+///   is downloaded and installed with the new identity in one transaction.
+/// * Local history that cannot continue (the server holds operations of
+///   this identity that this file never wrote, holds another operation
+///   under the same sequence, or expects another sequence), as after a
+///   copied or restored file: a new device identity is registered and
+///   taken.
+///
+/// A new identity sets aside what the earlier one had not delivered: it is
+/// never uploaded or shown as a current value, and waits for review (see
+/// [SyncStatus.unreconciled]). At most one recovery of each kind runs per
+/// pass. A server epoch newer than the build stops the worker in
+/// [SyncPhase.recoveryRequired], as does a problem a recovery did not clear.
 ///
 /// A worker belongs to one owner, one store and one transport for its whole
 /// life: the device is registered once per worker.
@@ -89,9 +109,11 @@ final class AccountSyncWorker {
     DateTime Function()? nowUtc,
     SyncSchedule? schedule,
     double Function()? jitter,
+    String Function()? newDeviceEpoch,
   }) : _nowUtc = nowUtc ?? (() => DateTime.now().toUtc()),
        _schedule = schedule ?? _timer,
-       _jitter = jitter ?? Random().nextDouble;
+       _jitter = jitter ?? Random().nextDouble,
+       _newDeviceEpoch = newDeviceEpoch ?? const Uuid().v4;
 
   static const firstRetry = Duration(seconds: 2);
   static const longestRetry = Duration(minutes: 5);
@@ -106,6 +128,11 @@ final class AccountSyncWorker {
   final DateTime Function() _nowUtc;
   final SyncSchedule _schedule;
   final double Function() _jitter;
+  final String Function() _newDeviceEpoch;
+
+  /// Registered under the build's epoch for a snapshot not yet installed.
+  /// Kept for the worker's life so an interrupted download continues with it.
+  String? _candidate;
 
   /// How often an idle worker looks for server changes. Null turns it off.
   final Duration? pollInterval;
@@ -341,6 +368,25 @@ final class AccountSyncWorker {
   /// [suspend] or [close].
   Future<SyncFailureCode?> _once() async {
     var state = await _store.syncState();
+    var rotated = false, resnapshot = false;
+    final cursorEpoch = state.cursor?.serverEpoch;
+    if (cursorEpoch != null && cursorEpoch != _serverEpoch) {
+      // This build serves a new server epoch: the backend was restored or
+      // replaced. Nothing is uploaded or pulled under the earlier one.
+      if (!_started) return null;
+      final candidate = _candidate ??= _newDeviceEpoch();
+      final failure = await _registerNew(candidate);
+      if (failure != null || _closed) return failure;
+      final installed = await _bootstrap(_serverEpoch, deviceEpoch: candidate);
+      if (installed != null || _closed) return installed;
+      state = await _store.syncState();
+      if (state.cursor?.serverEpoch != _serverEpoch) {
+        return null; // Suspended while paging.
+      }
+      _candidate = null;
+      _registered = true;
+      rotated = true;
+    }
     final epoch = state.cursor?.serverEpoch ?? _serverEpoch;
     if (!_registered) {
       final request = RegisterDeviceRequest(
@@ -354,13 +400,16 @@ final class AccountSyncWorker {
           return _failed(reply, code);
         case SyncSuccess(:final value):
           validateRegisterDeviceReply(request, value);
+          _registered = true;
           if (state.cursor != null && value.highWater >= state.nextSequence) {
             // The server holds operations from this device identity that
             // this file never wrote: a restored or copied profile.
-            throw const _LocalRecovery();
+            final failure = await _rotate(epoch);
+            if (failure != null || _closed) return failure;
+            rotated = true;
+            state = await _store.syncState();
           }
       }
-      _registered = true;
     }
     if (state.cursor == null) {
       if (!_started) return null;
@@ -369,11 +418,71 @@ final class AccountSyncWorker {
       state = await _store.syncState();
       if (state.cursor == null) return null; // Suspended while paging.
     }
-    if (state.requiresRecovery) throw const _LocalRecovery();
 
+    while (true) {
+      if (state.requiresRecovery) {
+        if (rotated || !_started) throw const _LocalRecovery();
+        final failure = await _rotate(epoch);
+        if (failure != null || _closed) return failure;
+        rotated = true;
+        state = await _store.syncState();
+        continue;
+      }
+      final failure = await _exchange();
+      if (_closed) return null;
+      switch (failure) {
+        case SyncFailureCode.cursorExpired when !resnapshot && _started:
+          // Downloaded state is too old to continue: download it again.
+          resnapshot = true;
+          final again = await _bootstrap(epoch, fresh: true);
+          if (again != null || _closed) return again;
+          state = await _store.syncState();
+          continue;
+        case SyncFailureCode.sequenceGap || SyncFailureCode.payloadMismatch
+            when !rotated && _started:
+          // The server expects another sequence from this identity, or
+          // holds another operation under it: another file used it too.
+          final again = await _rotate(epoch);
+          if (again != null || _closed) return again;
+          rotated = true;
+          state = await _store.syncState();
+          continue;
+        default:
+          if (failure == null && _started) {
+            // Missing history found while downloading is recovered above,
+            // once per pass.
+            state = await _store.syncState();
+            if (state.requiresRecovery) continue;
+          }
+          return failure;
+      }
+    }
+  }
+
+  /// Uploads what is pending and downloads changes.
+  Future<SyncFailureCode?> _exchange() async {
+    var decided = false;
     while (_started) {
       final batch = await _store.pendingBatch();
-      if (batch.isEmpty) break;
+      if (batch.isEmpty) {
+        // Keep mine / keep theirs decisions go once earlier work is in.
+        final choice = await _store.nextResolution(
+          (await _store.checkpoint())!,
+        );
+        if (choice == null) break;
+        final reply = await _transport.resolveRecovery(choice);
+        if (_closed) return null;
+        await _store.resolutionAnswered(choice, reply);
+        if (reply case SyncFailure(:final code)
+            when !AccountStore.resolutionEnded.contains(code)) {
+          return _failed(reply, code);
+        }
+        // Accepted, or ended: an ended choice returns to the list with the
+        // downloaded state. Download before the next one, which binds to
+        // what this one changed.
+        decided = true;
+        break;
+      }
       final request = ApplyRequest(
         cursor: (await _store.checkpoint())!,
         operations: batch,
@@ -398,9 +507,8 @@ final class AccountSyncWorker {
         case SyncSuccess(:final value):
           await _store.applyPull(request, value);
           if (!value.changes.hasMore) {
-            state = await _store.syncState();
-            if (state.requiresRecovery) throw const _LocalRecovery();
-            _unreconciled = state.unreconciled;
+            _unreconciled = (await _store.syncState()).unreconciled;
+            if (decided && await _store.resolutionQueued()) _again = true;
             return null;
           }
           if (value.changes.through.revision <= request.after.revision) {
@@ -411,6 +519,39 @@ final class AccountSyncWorker {
     }
     // More to download: continue in a fresh pass straight away.
     _again = true;
+    return null;
+  }
+
+  /// Registers [deviceEpoch], which must be new to the server, under this
+  /// build's epoch.
+  Future<SyncFailureCode?> _registerNew(
+    String deviceEpoch, [
+    String? serverEpoch,
+  ]) async {
+    final request = RegisterDeviceRequest(
+      deviceEpoch: deviceEpoch,
+      serverEpoch: serverEpoch ?? _serverEpoch,
+    );
+    final reply = await _transport.registerDevice(request);
+    if (_closed) return null;
+    switch (reply) {
+      case SyncFailure(:final code):
+        return _failed(reply, code);
+      case SyncSuccess(:final value):
+        validateRegisterDeviceReply(request, value);
+        // A fresh random identity the server already used: never continue
+        // on it.
+        if (value.highWater != 0) throw const _LocalRecovery();
+        return null;
+    }
+  }
+
+  /// Takes a new device identity: registered first, then committed locally.
+  Future<SyncFailureCode?> _rotate(String serverEpoch) async {
+    final candidate = _newDeviceEpoch();
+    final failure = await _registerNew(candidate, serverEpoch);
+    if (failure != null || _closed) return failure;
+    await _store.rotateIdentity(candidate);
     return null;
   }
 
@@ -425,9 +566,16 @@ final class AccountSyncWorker {
   /// Installs the first snapshot. Staged pages survive a restart, so this
   /// continues a download that was cut short. A capture that runs out, by
   /// the server's word or by this device's clock, is begun again once.
-  Future<SyncFailureCode?> _bootstrap(String epoch) async {
+  ///
+  /// With [fresh], a staged capture is not reused: the download state is
+  /// replaced after the cursor expired. With [deviceEpoch], the install also
+  /// takes that new identity, already registered under [epoch].
+  Future<SyncFailureCode?> _bootstrap(
+    String epoch, {
+    bool fresh = false,
+    String? deviceEpoch,
+  }) async {
     bool live(SnapshotManifest m) => m.expiresAtUtc.isAfter(_nowUtc());
-    var fresh = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       var manifest = fresh ? null : await _store.stagedManifest();
       if (manifest == null ||
@@ -481,7 +629,7 @@ final class AccountSyncWorker {
         );
       }
       if (!expired && live(manifest)) {
-        await _store.installSnapshot(_nowUtc());
+        await _store.installSnapshot(_nowUtc(), deviceEpoch: deviceEpoch);
         return null;
       }
       // The capture ran out while paging: ask once for a new one.

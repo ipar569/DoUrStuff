@@ -12462,6 +12462,837 @@ class AccountNotificationDirtyCompanion
   }
 }
 
+class AccountResolutions extends Table
+    with TableInfo<AccountResolutions, AccountResolution> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  AccountResolutions(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL PRIMARY KEY',
+  );
+  static const VerificationMeta _conflictIdMeta = const VerificationMeta(
+    'conflictId',
+  );
+  late final GeneratedColumn<String> conflictId = GeneratedColumn<String>(
+    'conflict_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _decisionJsonMeta = const VerificationMeta(
+    'decisionJson',
+  );
+  late final GeneratedColumn<String> decisionJson = GeneratedColumn<String>(
+    'decision_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  late final GeneratedColumn<String> state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'queued\' CHECK (state IN (\'queued\', \'sending\', \'accepted\', \'refused\'))',
+    defaultValue: const CustomExpression('\'queued\''),
+  );
+  static const VerificationMeta _operationIdMeta = const VerificationMeta(
+    'operationId',
+  );
+  late final GeneratedColumn<String> operationId = GeneratedColumn<String>(
+    'operation_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'UNIQUE',
+  );
+  static const VerificationMeta _deviceEpochMeta = const VerificationMeta(
+    'deviceEpoch',
+  );
+  late final GeneratedColumn<String> deviceEpoch = GeneratedColumn<String>(
+    'device_epoch',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _sequenceMeta = const VerificationMeta(
+    'sequence',
+  );
+  late final GeneratedColumn<int> sequence = GeneratedColumn<int>(
+    'sequence',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'CHECK (sequence > 0)',
+  );
+  static const VerificationMeta _requestJsonMeta = const VerificationMeta(
+    'requestJson',
+  );
+  late final GeneratedColumn<String> requestJson = GeneratedColumn<String>(
+    'request_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: '',
+  );
+  static const VerificationMeta _queuedAtMeta = const VerificationMeta(
+    'queuedAt',
+  );
+  late final GeneratedColumn<int> queuedAt = GeneratedColumn<int>(
+    'queued_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conflictId,
+    decisionJson,
+    state,
+    operationId,
+    deviceEpoch,
+    sequence,
+    requestJson,
+    queuedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'account_resolutions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AccountResolution> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conflict_id')) {
+      context.handle(
+        _conflictIdMeta,
+        conflictId.isAcceptableOrUnknown(data['conflict_id']!, _conflictIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_conflictIdMeta);
+    }
+    if (data.containsKey('decision_json')) {
+      context.handle(
+        _decisionJsonMeta,
+        decisionJson.isAcceptableOrUnknown(
+          data['decision_json']!,
+          _decisionJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_decisionJsonMeta);
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    }
+    if (data.containsKey('operation_id')) {
+      context.handle(
+        _operationIdMeta,
+        operationId.isAcceptableOrUnknown(
+          data['operation_id']!,
+          _operationIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('device_epoch')) {
+      context.handle(
+        _deviceEpochMeta,
+        deviceEpoch.isAcceptableOrUnknown(
+          data['device_epoch']!,
+          _deviceEpochMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sequence')) {
+      context.handle(
+        _sequenceMeta,
+        sequence.isAcceptableOrUnknown(data['sequence']!, _sequenceMeta),
+      );
+    }
+    if (data.containsKey('request_json')) {
+      context.handle(
+        _requestJsonMeta,
+        requestJson.isAcceptableOrUnknown(
+          data['request_json']!,
+          _requestJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('queued_at')) {
+      context.handle(
+        _queuedAtMeta,
+        queuedAt.isAcceptableOrUnknown(data['queued_at']!, _queuedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_queuedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {deviceEpoch, sequence},
+  ];
+  @override
+  AccountResolution map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AccountResolution(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conflictId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conflict_id'],
+      )!,
+      decisionJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}decision_json'],
+      )!,
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state'],
+      )!,
+      operationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}operation_id'],
+      ),
+      deviceEpoch: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_epoch'],
+      ),
+      sequence: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sequence'],
+      ),
+      requestJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}request_json'],
+      ),
+      queuedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}queued_at'],
+      )!,
+    );
+  }
+
+  @override
+  AccountResolutions createAlias(String alias) {
+    return AccountResolutions(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const [
+    'CHECK((state = \'queued\')=(operation_id IS NULL))',
+    'UNIQUE(device_epoch, sequence)',
+  ];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class AccountResolution extends DataClass
+    implements Insertable<AccountResolution> {
+  final String id;
+  final String conflictId;
+  final String decisionJson;
+  final String state;
+  final String? operationId;
+  final String? deviceEpoch;
+  final int? sequence;
+  final String? requestJson;
+  final int queuedAt;
+  const AccountResolution({
+    required this.id,
+    required this.conflictId,
+    required this.decisionJson,
+    required this.state,
+    this.operationId,
+    this.deviceEpoch,
+    this.sequence,
+    this.requestJson,
+    required this.queuedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conflict_id'] = Variable<String>(conflictId);
+    map['decision_json'] = Variable<String>(decisionJson);
+    map['state'] = Variable<String>(state);
+    if (!nullToAbsent || operationId != null) {
+      map['operation_id'] = Variable<String>(operationId);
+    }
+    if (!nullToAbsent || deviceEpoch != null) {
+      map['device_epoch'] = Variable<String>(deviceEpoch);
+    }
+    if (!nullToAbsent || sequence != null) {
+      map['sequence'] = Variable<int>(sequence);
+    }
+    if (!nullToAbsent || requestJson != null) {
+      map['request_json'] = Variable<String>(requestJson);
+    }
+    map['queued_at'] = Variable<int>(queuedAt);
+    return map;
+  }
+
+  AccountResolutionsCompanion toCompanion(bool nullToAbsent) {
+    return AccountResolutionsCompanion(
+      id: Value(id),
+      conflictId: Value(conflictId),
+      decisionJson: Value(decisionJson),
+      state: Value(state),
+      operationId: operationId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(operationId),
+      deviceEpoch: deviceEpoch == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deviceEpoch),
+      sequence: sequence == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sequence),
+      requestJson: requestJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestJson),
+      queuedAt: Value(queuedAt),
+    );
+  }
+
+  factory AccountResolution.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AccountResolution(
+      id: serializer.fromJson<String>(json['id']),
+      conflictId: serializer.fromJson<String>(json['conflict_id']),
+      decisionJson: serializer.fromJson<String>(json['decision_json']),
+      state: serializer.fromJson<String>(json['state']),
+      operationId: serializer.fromJson<String?>(json['operation_id']),
+      deviceEpoch: serializer.fromJson<String?>(json['device_epoch']),
+      sequence: serializer.fromJson<int?>(json['sequence']),
+      requestJson: serializer.fromJson<String?>(json['request_json']),
+      queuedAt: serializer.fromJson<int>(json['queued_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conflict_id': serializer.toJson<String>(conflictId),
+      'decision_json': serializer.toJson<String>(decisionJson),
+      'state': serializer.toJson<String>(state),
+      'operation_id': serializer.toJson<String?>(operationId),
+      'device_epoch': serializer.toJson<String?>(deviceEpoch),
+      'sequence': serializer.toJson<int?>(sequence),
+      'request_json': serializer.toJson<String?>(requestJson),
+      'queued_at': serializer.toJson<int>(queuedAt),
+    };
+  }
+
+  AccountResolution copyWith({
+    String? id,
+    String? conflictId,
+    String? decisionJson,
+    String? state,
+    Value<String?> operationId = const Value.absent(),
+    Value<String?> deviceEpoch = const Value.absent(),
+    Value<int?> sequence = const Value.absent(),
+    Value<String?> requestJson = const Value.absent(),
+    int? queuedAt,
+  }) => AccountResolution(
+    id: id ?? this.id,
+    conflictId: conflictId ?? this.conflictId,
+    decisionJson: decisionJson ?? this.decisionJson,
+    state: state ?? this.state,
+    operationId: operationId.present ? operationId.value : this.operationId,
+    deviceEpoch: deviceEpoch.present ? deviceEpoch.value : this.deviceEpoch,
+    sequence: sequence.present ? sequence.value : this.sequence,
+    requestJson: requestJson.present ? requestJson.value : this.requestJson,
+    queuedAt: queuedAt ?? this.queuedAt,
+  );
+  AccountResolution copyWithCompanion(AccountResolutionsCompanion data) {
+    return AccountResolution(
+      id: data.id.present ? data.id.value : this.id,
+      conflictId: data.conflictId.present
+          ? data.conflictId.value
+          : this.conflictId,
+      decisionJson: data.decisionJson.present
+          ? data.decisionJson.value
+          : this.decisionJson,
+      state: data.state.present ? data.state.value : this.state,
+      operationId: data.operationId.present
+          ? data.operationId.value
+          : this.operationId,
+      deviceEpoch: data.deviceEpoch.present
+          ? data.deviceEpoch.value
+          : this.deviceEpoch,
+      sequence: data.sequence.present ? data.sequence.value : this.sequence,
+      requestJson: data.requestJson.present
+          ? data.requestJson.value
+          : this.requestJson,
+      queuedAt: data.queuedAt.present ? data.queuedAt.value : this.queuedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountResolution(')
+          ..write('id: $id, ')
+          ..write('conflictId: $conflictId, ')
+          ..write('decisionJson: $decisionJson, ')
+          ..write('state: $state, ')
+          ..write('operationId: $operationId, ')
+          ..write('deviceEpoch: $deviceEpoch, ')
+          ..write('sequence: $sequence, ')
+          ..write('requestJson: $requestJson, ')
+          ..write('queuedAt: $queuedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conflictId,
+    decisionJson,
+    state,
+    operationId,
+    deviceEpoch,
+    sequence,
+    requestJson,
+    queuedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AccountResolution &&
+          other.id == this.id &&
+          other.conflictId == this.conflictId &&
+          other.decisionJson == this.decisionJson &&
+          other.state == this.state &&
+          other.operationId == this.operationId &&
+          other.deviceEpoch == this.deviceEpoch &&
+          other.sequence == this.sequence &&
+          other.requestJson == this.requestJson &&
+          other.queuedAt == this.queuedAt);
+}
+
+class AccountResolutionsCompanion extends UpdateCompanion<AccountResolution> {
+  final Value<String> id;
+  final Value<String> conflictId;
+  final Value<String> decisionJson;
+  final Value<String> state;
+  final Value<String?> operationId;
+  final Value<String?> deviceEpoch;
+  final Value<int?> sequence;
+  final Value<String?> requestJson;
+  final Value<int> queuedAt;
+  final Value<int> rowid;
+  const AccountResolutionsCompanion({
+    this.id = const Value.absent(),
+    this.conflictId = const Value.absent(),
+    this.decisionJson = const Value.absent(),
+    this.state = const Value.absent(),
+    this.operationId = const Value.absent(),
+    this.deviceEpoch = const Value.absent(),
+    this.sequence = const Value.absent(),
+    this.requestJson = const Value.absent(),
+    this.queuedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AccountResolutionsCompanion.insert({
+    required String id,
+    required String conflictId,
+    required String decisionJson,
+    this.state = const Value.absent(),
+    this.operationId = const Value.absent(),
+    this.deviceEpoch = const Value.absent(),
+    this.sequence = const Value.absent(),
+    this.requestJson = const Value.absent(),
+    required int queuedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conflictId = Value(conflictId),
+       decisionJson = Value(decisionJson),
+       queuedAt = Value(queuedAt);
+  static Insertable<AccountResolution> custom({
+    Expression<String>? id,
+    Expression<String>? conflictId,
+    Expression<String>? decisionJson,
+    Expression<String>? state,
+    Expression<String>? operationId,
+    Expression<String>? deviceEpoch,
+    Expression<int>? sequence,
+    Expression<String>? requestJson,
+    Expression<int>? queuedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conflictId != null) 'conflict_id': conflictId,
+      if (decisionJson != null) 'decision_json': decisionJson,
+      if (state != null) 'state': state,
+      if (operationId != null) 'operation_id': operationId,
+      if (deviceEpoch != null) 'device_epoch': deviceEpoch,
+      if (sequence != null) 'sequence': sequence,
+      if (requestJson != null) 'request_json': requestJson,
+      if (queuedAt != null) 'queued_at': queuedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AccountResolutionsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conflictId,
+    Value<String>? decisionJson,
+    Value<String>? state,
+    Value<String?>? operationId,
+    Value<String?>? deviceEpoch,
+    Value<int?>? sequence,
+    Value<String?>? requestJson,
+    Value<int>? queuedAt,
+    Value<int>? rowid,
+  }) {
+    return AccountResolutionsCompanion(
+      id: id ?? this.id,
+      conflictId: conflictId ?? this.conflictId,
+      decisionJson: decisionJson ?? this.decisionJson,
+      state: state ?? this.state,
+      operationId: operationId ?? this.operationId,
+      deviceEpoch: deviceEpoch ?? this.deviceEpoch,
+      sequence: sequence ?? this.sequence,
+      requestJson: requestJson ?? this.requestJson,
+      queuedAt: queuedAt ?? this.queuedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conflictId.present) {
+      map['conflict_id'] = Variable<String>(conflictId.value);
+    }
+    if (decisionJson.present) {
+      map['decision_json'] = Variable<String>(decisionJson.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(state.value);
+    }
+    if (operationId.present) {
+      map['operation_id'] = Variable<String>(operationId.value);
+    }
+    if (deviceEpoch.present) {
+      map['device_epoch'] = Variable<String>(deviceEpoch.value);
+    }
+    if (sequence.present) {
+      map['sequence'] = Variable<int>(sequence.value);
+    }
+    if (requestJson.present) {
+      map['request_json'] = Variable<String>(requestJson.value);
+    }
+    if (queuedAt.present) {
+      map['queued_at'] = Variable<int>(queuedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountResolutionsCompanion(')
+          ..write('id: $id, ')
+          ..write('conflictId: $conflictId, ')
+          ..write('decisionJson: $decisionJson, ')
+          ..write('state: $state, ')
+          ..write('operationId: $operationId, ')
+          ..write('deviceEpoch: $deviceEpoch, ')
+          ..write('sequence: $sequence, ')
+          ..write('requestJson: $requestJson, ')
+          ..write('queuedAt: $queuedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class AccountDismissed extends Table
+    with TableInfo<AccountDismissed, AccountDismissedData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  AccountDismissed(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _operationIdMeta = const VerificationMeta(
+    'operationId',
+  );
+  late final GeneratedColumn<String> operationId = GeneratedColumn<String>(
+    'operation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints:
+        'NOT NULL PRIMARY KEY REFERENCES account_operations(operation_id)',
+  );
+  static const VerificationMeta _dismissedAtMeta = const VerificationMeta(
+    'dismissedAt',
+  );
+  late final GeneratedColumn<int> dismissedAt = GeneratedColumn<int>(
+    'dismissed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [operationId, dismissedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'account_dismissed';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AccountDismissedData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('operation_id')) {
+      context.handle(
+        _operationIdMeta,
+        operationId.isAcceptableOrUnknown(
+          data['operation_id']!,
+          _operationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_operationIdMeta);
+    }
+    if (data.containsKey('dismissed_at')) {
+      context.handle(
+        _dismissedAtMeta,
+        dismissedAt.isAcceptableOrUnknown(
+          data['dismissed_at']!,
+          _dismissedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_dismissedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {operationId};
+  @override
+  AccountDismissedData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AccountDismissedData(
+      operationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}operation_id'],
+      )!,
+      dismissedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}dismissed_at'],
+      )!,
+    );
+  }
+
+  @override
+  AccountDismissed createAlias(String alias) {
+    return AccountDismissed(attachedDatabase, alias);
+  }
+
+  @override
+  bool get dontWriteConstraints => true;
+}
+
+class AccountDismissedData extends DataClass
+    implements Insertable<AccountDismissedData> {
+  final String operationId;
+  final int dismissedAt;
+  const AccountDismissedData({
+    required this.operationId,
+    required this.dismissedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['operation_id'] = Variable<String>(operationId);
+    map['dismissed_at'] = Variable<int>(dismissedAt);
+    return map;
+  }
+
+  AccountDismissedCompanion toCompanion(bool nullToAbsent) {
+    return AccountDismissedCompanion(
+      operationId: Value(operationId),
+      dismissedAt: Value(dismissedAt),
+    );
+  }
+
+  factory AccountDismissedData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AccountDismissedData(
+      operationId: serializer.fromJson<String>(json['operation_id']),
+      dismissedAt: serializer.fromJson<int>(json['dismissed_at']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'operation_id': serializer.toJson<String>(operationId),
+      'dismissed_at': serializer.toJson<int>(dismissedAt),
+    };
+  }
+
+  AccountDismissedData copyWith({String? operationId, int? dismissedAt}) =>
+      AccountDismissedData(
+        operationId: operationId ?? this.operationId,
+        dismissedAt: dismissedAt ?? this.dismissedAt,
+      );
+  AccountDismissedData copyWithCompanion(AccountDismissedCompanion data) {
+    return AccountDismissedData(
+      operationId: data.operationId.present
+          ? data.operationId.value
+          : this.operationId,
+      dismissedAt: data.dismissedAt.present
+          ? data.dismissedAt.value
+          : this.dismissedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountDismissedData(')
+          ..write('operationId: $operationId, ')
+          ..write('dismissedAt: $dismissedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(operationId, dismissedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AccountDismissedData &&
+          other.operationId == this.operationId &&
+          other.dismissedAt == this.dismissedAt);
+}
+
+class AccountDismissedCompanion extends UpdateCompanion<AccountDismissedData> {
+  final Value<String> operationId;
+  final Value<int> dismissedAt;
+  final Value<int> rowid;
+  const AccountDismissedCompanion({
+    this.operationId = const Value.absent(),
+    this.dismissedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AccountDismissedCompanion.insert({
+    required String operationId,
+    required int dismissedAt,
+    this.rowid = const Value.absent(),
+  }) : operationId = Value(operationId),
+       dismissedAt = Value(dismissedAt);
+  static Insertable<AccountDismissedData> custom({
+    Expression<String>? operationId,
+    Expression<int>? dismissedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (operationId != null) 'operation_id': operationId,
+      if (dismissedAt != null) 'dismissed_at': dismissedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AccountDismissedCompanion copyWith({
+    Value<String>? operationId,
+    Value<int>? dismissedAt,
+    Value<int>? rowid,
+  }) {
+    return AccountDismissedCompanion(
+      operationId: operationId ?? this.operationId,
+      dismissedAt: dismissedAt ?? this.dismissedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (operationId.present) {
+      map['operation_id'] = Variable<String>(operationId.value);
+    }
+    if (dismissedAt.present) {
+      map['dismissed_at'] = Variable<int>(dismissedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountDismissedCompanion(')
+          ..write('operationId: $operationId, ')
+          ..write('dismissedAt: $dismissedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -12503,6 +13334,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final ImportJournal importJournal = ImportJournal(this);
   late final AccountState accountState = AccountState(this);
   late final AccountOperations accountOperations = AccountOperations(this);
+  late final Index accountOperationsEntity = Index(
+    'account_operations_entity',
+    'CREATE INDEX account_operations_entity ON account_operations (entity_key, device_epoch, sequence)',
+  );
   late final AccountFieldOutcomes accountFieldOutcomes = AccountFieldOutcomes(
     this,
   );
@@ -12518,8 +13353,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       AccountSnapshotRecords(this);
   late final AccountCommandHistory accountCommandHistory =
       AccountCommandHistory(this);
+  late final Index accountCommandHistoryEntity = Index(
+    'account_command_history_entity',
+    'CREATE INDEX account_command_history_entity ON account_command_history (entity_key)',
+  );
   late final AccountNotificationDirty accountNotificationDirty =
       AccountNotificationDirty(this);
+  late final AccountResolutions accountResolutions = AccountResolutions(this);
+  late final AccountDismissed accountDismissed = AccountDismissed(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -12552,6 +13393,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     importJournal,
     accountState,
     accountOperations,
+    accountOperationsEntity,
     accountFieldOutcomes,
     accountOriginals,
     accountRecoveryArchive,
@@ -12560,7 +13402,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     accountSnapshotPages,
     accountSnapshotRecords,
     accountCommandHistory,
+    accountCommandHistoryEntity,
     accountNotificationDirty,
+    accountResolutions,
+    accountDismissed,
   ];
 }
 
@@ -19102,6 +19947,29 @@ final class $AccountOperationsReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<AccountDismissed, List<AccountDismissedData>>
+  _accountDismissedRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.accountDismissed,
+    aliasName:
+        'account_operations__operation_id__account_dismissed__operation_id',
+  );
+
+  $AccountDismissedProcessedTableManager get accountDismissedRefs {
+    final manager = $AccountDismissedTableManager($_db, $_db.accountDismissed)
+        .filter(
+          (f) => f.operationId.operationId.sqlEquals(
+            $_itemColumn<String>('operation_id')!,
+          ),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _accountDismissedRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $AccountOperationsFilterComposer
@@ -19204,6 +20072,31 @@ class $AccountOperationsFilterComposer
           }) => $AccountCommandHistoryFilterComposer(
             $db: $db,
             $table: $db.accountCommandHistory,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> accountDismissedRefs(
+    Expression<bool> Function($AccountDismissedFilterComposer f) f,
+  ) {
+    final $AccountDismissedFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.operationId,
+      referencedTable: $db.accountDismissed,
+      getReferencedColumn: (t) => t.operationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $AccountDismissedFilterComposer(
+            $db: $db,
+            $table: $db.accountDismissed,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -19378,6 +20271,31 @@ class $AccountOperationsAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> accountDismissedRefs<T extends Object>(
+    Expression<T> Function($AccountDismissedAnnotationComposer a) f,
+  ) {
+    final $AccountDismissedAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.operationId,
+      referencedTable: $db.accountDismissed,
+      getReferencedColumn: (t) => t.operationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $AccountDismissedAnnotationComposer(
+            $db: $db,
+            $table: $db.accountDismissed,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $AccountOperationsTableManager
@@ -19396,6 +20314,7 @@ class $AccountOperationsTableManager
           PrefetchHooks Function({
             bool accountFieldOutcomesRefs,
             bool accountCommandHistoryRefs,
+            bool accountDismissedRefs,
           })
         > {
   $AccountOperationsTableManager(_$AppDatabase db, AccountOperations table)
@@ -19473,12 +20392,14 @@ class $AccountOperationsTableManager
               ({
                 accountFieldOutcomesRefs = false,
                 accountCommandHistoryRefs = false,
+                accountDismissedRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (accountFieldOutcomesRefs) db.accountFieldOutcomes,
                     if (accountCommandHistoryRefs) db.accountCommandHistory,
+                    if (accountDismissedRefs) db.accountDismissed,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -19525,6 +20446,27 @@ class $AccountOperationsTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (accountDismissedRefs)
+                        await $_getPrefetchedData<
+                          AccountOperation,
+                          AccountOperations,
+                          AccountDismissedData
+                        >(
+                          currentTable: table,
+                          referencedTable: $AccountOperationsReferences
+                              ._accountDismissedRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $AccountOperationsReferences(
+                                db,
+                                table,
+                                p0,
+                              ).accountDismissedRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.operationId == item.operationId,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -19548,6 +20490,7 @@ typedef $AccountOperationsProcessedTableManager =
       PrefetchHooks Function({
         bool accountFieldOutcomesRefs,
         bool accountCommandHistoryRefs,
+        bool accountDismissedRefs,
       })
     >;
 typedef $AccountFieldOutcomesCreateCompanionBuilder =
@@ -21735,6 +22678,568 @@ typedef $AccountNotificationDirtyProcessedTableManager =
       AccountNotificationDirtyData,
       PrefetchHooks Function()
     >;
+typedef $AccountResolutionsCreateCompanionBuilder =
+    AccountResolutionsCompanion Function({
+      required String id,
+      required String conflictId,
+      required String decisionJson,
+      Value<String> state,
+      Value<String?> operationId,
+      Value<String?> deviceEpoch,
+      Value<int?> sequence,
+      Value<String?> requestJson,
+      required int queuedAt,
+      Value<int> rowid,
+    });
+typedef $AccountResolutionsUpdateCompanionBuilder =
+    AccountResolutionsCompanion Function({
+      Value<String> id,
+      Value<String> conflictId,
+      Value<String> decisionJson,
+      Value<String> state,
+      Value<String?> operationId,
+      Value<String?> deviceEpoch,
+      Value<int?> sequence,
+      Value<String?> requestJson,
+      Value<int> queuedAt,
+      Value<int> rowid,
+    });
+
+class $AccountResolutionsFilterComposer
+    extends Composer<_$AppDatabase, AccountResolutions> {
+  $AccountResolutionsFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conflictId => $composableBuilder(
+    column: $table.conflictId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get decisionJson => $composableBuilder(
+    column: $table.decisionJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get operationId => $composableBuilder(
+    column: $table.operationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceEpoch => $composableBuilder(
+    column: $table.deviceEpoch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestJson => $composableBuilder(
+    column: $table.requestJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get queuedAt => $composableBuilder(
+    column: $table.queuedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $AccountResolutionsOrderingComposer
+    extends Composer<_$AppDatabase, AccountResolutions> {
+  $AccountResolutionsOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conflictId => $composableBuilder(
+    column: $table.conflictId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get decisionJson => $composableBuilder(
+    column: $table.decisionJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get operationId => $composableBuilder(
+    column: $table.operationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get deviceEpoch => $composableBuilder(
+    column: $table.deviceEpoch,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get requestJson => $composableBuilder(
+    column: $table.requestJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get queuedAt => $composableBuilder(
+    column: $table.queuedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $AccountResolutionsAnnotationComposer
+    extends Composer<_$AppDatabase, AccountResolutions> {
+  $AccountResolutionsAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get conflictId => $composableBuilder(
+    column: $table.conflictId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get decisionJson => $composableBuilder(
+    column: $table.decisionJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<String> get operationId => $composableBuilder(
+    column: $table.operationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get deviceEpoch => $composableBuilder(
+    column: $table.deviceEpoch,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sequence =>
+      $composableBuilder(column: $table.sequence, builder: (column) => column);
+
+  GeneratedColumn<String> get requestJson => $composableBuilder(
+    column: $table.requestJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get queuedAt =>
+      $composableBuilder(column: $table.queuedAt, builder: (column) => column);
+}
+
+class $AccountResolutionsTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          AccountResolutions,
+          AccountResolution,
+          $AccountResolutionsFilterComposer,
+          $AccountResolutionsOrderingComposer,
+          $AccountResolutionsAnnotationComposer,
+          $AccountResolutionsCreateCompanionBuilder,
+          $AccountResolutionsUpdateCompanionBuilder,
+          (
+            AccountResolution,
+            BaseReferences<
+              _$AppDatabase,
+              AccountResolutions,
+              AccountResolution
+            >,
+          ),
+          AccountResolution,
+          PrefetchHooks Function()
+        > {
+  $AccountResolutionsTableManager(_$AppDatabase db, AccountResolutions table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $AccountResolutionsFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $AccountResolutionsOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $AccountResolutionsAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conflictId = const Value.absent(),
+                Value<String> decisionJson = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<String?> operationId = const Value.absent(),
+                Value<String?> deviceEpoch = const Value.absent(),
+                Value<int?> sequence = const Value.absent(),
+                Value<String?> requestJson = const Value.absent(),
+                Value<int> queuedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountResolutionsCompanion(
+                id: id,
+                conflictId: conflictId,
+                decisionJson: decisionJson,
+                state: state,
+                operationId: operationId,
+                deviceEpoch: deviceEpoch,
+                sequence: sequence,
+                requestJson: requestJson,
+                queuedAt: queuedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conflictId,
+                required String decisionJson,
+                Value<String> state = const Value.absent(),
+                Value<String?> operationId = const Value.absent(),
+                Value<String?> deviceEpoch = const Value.absent(),
+                Value<int?> sequence = const Value.absent(),
+                Value<String?> requestJson = const Value.absent(),
+                required int queuedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AccountResolutionsCompanion.insert(
+                id: id,
+                conflictId: conflictId,
+                decisionJson: decisionJson,
+                state: state,
+                operationId: operationId,
+                deviceEpoch: deviceEpoch,
+                sequence: sequence,
+                requestJson: requestJson,
+                queuedAt: queuedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<AccountResolutions, AccountResolution>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    AccountResolutions,
+                    AccountResolution
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $AccountResolutionsProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      AccountResolutions,
+      AccountResolution,
+      $AccountResolutionsFilterComposer,
+      $AccountResolutionsOrderingComposer,
+      $AccountResolutionsAnnotationComposer,
+      $AccountResolutionsCreateCompanionBuilder,
+      $AccountResolutionsUpdateCompanionBuilder,
+      (
+        AccountResolution,
+        BaseReferences<_$AppDatabase, AccountResolutions, AccountResolution>,
+      ),
+      AccountResolution,
+      PrefetchHooks Function()
+    >;
+typedef $AccountDismissedCreateCompanionBuilder =
+    AccountDismissedCompanion Function({
+      required String operationId,
+      required int dismissedAt,
+      Value<int> rowid,
+    });
+typedef $AccountDismissedUpdateCompanionBuilder =
+    AccountDismissedCompanion Function({
+      Value<String> operationId,
+      Value<int> dismissedAt,
+      Value<int> rowid,
+    });
+
+final class $AccountDismissedReferences
+    extends
+        BaseReferences<_$AppDatabase, AccountDismissed, AccountDismissedData> {
+  $AccountDismissedReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static AccountOperations _operationIdTable(_$AppDatabase db) =>
+      db.accountOperations.createAlias(
+        'account_dismissed__operation_id__account_operations__operation_id',
+      );
+
+  $AccountOperationsProcessedTableManager get operationId {
+    final $_column = $_itemColumn<String>('operation_id')!;
+
+    final manager = $AccountOperationsTableManager(
+      $_db,
+      $_db.accountOperations,
+    ).filter((f) => f.operationId.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_operationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $AccountDismissedFilterComposer
+    extends Composer<_$AppDatabase, AccountDismissed> {
+  $AccountDismissedFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get dismissedAt => $composableBuilder(
+    column: $table.dismissedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $AccountOperationsFilterComposer get operationId {
+    final $AccountOperationsFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.operationId,
+      referencedTable: $db.accountOperations,
+      getReferencedColumn: (t) => t.operationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $AccountOperationsFilterComposer(
+            $db: $db,
+            $table: $db.accountOperations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $AccountDismissedOrderingComposer
+    extends Composer<_$AppDatabase, AccountDismissed> {
+  $AccountDismissedOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get dismissedAt => $composableBuilder(
+    column: $table.dismissedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $AccountOperationsOrderingComposer get operationId {
+    final $AccountOperationsOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.operationId,
+      referencedTable: $db.accountOperations,
+      getReferencedColumn: (t) => t.operationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $AccountOperationsOrderingComposer(
+            $db: $db,
+            $table: $db.accountOperations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $AccountDismissedAnnotationComposer
+    extends Composer<_$AppDatabase, AccountDismissed> {
+  $AccountDismissedAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get dismissedAt => $composableBuilder(
+    column: $table.dismissedAt,
+    builder: (column) => column,
+  );
+
+  $AccountOperationsAnnotationComposer get operationId {
+    final $AccountOperationsAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.operationId,
+      referencedTable: $db.accountOperations,
+      getReferencedColumn: (t) => t.operationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $AccountOperationsAnnotationComposer(
+            $db: $db,
+            $table: $db.accountOperations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $AccountDismissedTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          AccountDismissed,
+          AccountDismissedData,
+          $AccountDismissedFilterComposer,
+          $AccountDismissedOrderingComposer,
+          $AccountDismissedAnnotationComposer,
+          $AccountDismissedCreateCompanionBuilder,
+          $AccountDismissedUpdateCompanionBuilder,
+          (AccountDismissedData, $AccountDismissedReferences),
+          AccountDismissedData,
+          PrefetchHooks Function({bool operationId})
+        > {
+  $AccountDismissedTableManager(_$AppDatabase db, AccountDismissed table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $AccountDismissedFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $AccountDismissedOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $AccountDismissedAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> operationId = const Value.absent(),
+                Value<int> dismissedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountDismissedCompanion(
+                operationId: operationId,
+                dismissedAt: dismissedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String operationId,
+                required int dismissedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AccountDismissedCompanion.insert(
+                operationId: operationId,
+                dismissedAt: dismissedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<AccountDismissed, AccountDismissedData>(table),
+                  $AccountDismissedReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({operationId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (operationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.operationId,
+                        referencedTable: $AccountDismissedReferences
+                            ._operationIdTable(db),
+                        referencedColumn: $AccountDismissedReferences
+                            ._operationIdTable(db)
+                            .operationId,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $AccountDismissedProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      AccountDismissed,
+      AccountDismissedData,
+      $AccountDismissedFilterComposer,
+      $AccountDismissedOrderingComposer,
+      $AccountDismissedAnnotationComposer,
+      $AccountDismissedCreateCompanionBuilder,
+      $AccountDismissedUpdateCompanionBuilder,
+      (AccountDismissedData, $AccountDismissedReferences),
+      AccountDismissedData,
+      PrefetchHooks Function({bool operationId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -21800,4 +23305,8 @@ class $AppDatabaseManager {
       $AccountCommandHistoryTableManager(_db, _db.accountCommandHistory);
   $AccountNotificationDirtyTableManager get accountNotificationDirty =>
       $AccountNotificationDirtyTableManager(_db, _db.accountNotificationDirty);
+  $AccountResolutionsTableManager get accountResolutions =>
+      $AccountResolutionsTableManager(_db, _db.accountResolutions);
+  $AccountDismissedTableManager get accountDismissed =>
+      $AccountDismissedTableManager(_db, _db.accountDismissed);
 }

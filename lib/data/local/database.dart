@@ -7,7 +7,7 @@ import 'package:uuid/uuid.dart';
 
 part 'database.g.dart';
 
-const localSchemaVersion = 3;
+const localSchemaVersion = 4;
 
 /// Called before Drift starts its migration transaction. VACUUM INTO includes
 /// committed WAL contents, unlike copying just the main database file.
@@ -83,7 +83,7 @@ class AppDatabase extends _$AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) => migrator.createAll(),
     onUpgrade: (migrator, from, to) async {
-      if (from < 1 || from > 2 || to != 3) {
+      if (from < 1 || from > 3 || to != 4) {
         throw StateError('Unsupported migration $from -> $to; data preserved.');
       }
       await transaction(() async {
@@ -99,8 +99,9 @@ class AppDatabase extends _$AppDatabase {
             accountSnapshotPages,
             accountSnapshotRecords,
           ],
-          accountCommandHistory,
-          accountNotificationDirty,
+          if (from <= 2) ...[accountCommandHistory, accountNotificationDirty],
+          accountResolutions,
+          accountDismissed,
         ]) {
           if ((await customSelect(
             'SELECT name FROM sqlite_master WHERE name=?',
@@ -110,10 +111,22 @@ class AppDatabase extends _$AppDatabase {
           }
           await migrator.createTable(table);
         }
+        for (final index in [
+          accountOperationsEntity,
+          accountCommandHistoryEntity,
+        ]) {
+          if ((await customSelect(
+            'SELECT name FROM sqlite_master WHERE name=?',
+            variables: [Variable(index.entityName)],
+          ).get()).isNotEmpty) {
+            throw StateError('Unexpected account schema; data preserved.');
+          }
+          await migrator.createIndex(index);
+        }
         // Drift's later user_version write is outside this transaction. Commit
         // the marker with the DDL so interruption before beforeOpen completes
         // cannot leave an older marker pointing at already-committed tables.
-        await customStatement('PRAGMA user_version = 3');
+        await customStatement('PRAGMA user_version = 4');
       });
     },
     beforeOpen: (_) async {

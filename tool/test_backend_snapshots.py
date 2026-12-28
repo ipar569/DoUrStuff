@@ -186,14 +186,16 @@ def main():
 
         # Large but valid accepted operation candidates force byte-limited pages
         # before the 200-record count. Canonical content stays unchanged.
+        # Descriptions are capped at 8,000 units (B2): 140 candidates of
+        # 24,000 bytes each pass the 3-MiB page budget, as 70 of 50,000 did.
         f = TaskFixture(backend,epoch); f.apply(f.create())
-        for offset in range(0,70,10):
-            f.apply(*(f.op(i+2,'x'*50000,observed(1,''),group='description') for i in range(offset,offset+10)))
+        for offset in range(0,140,10):
+            f.apply(*(f.op(i+2,'€'*8000,observed(1,''),group='description') for i in range(offset,offset+10)))
         capture = begin(f)
         pages = [page(f,capture,i) for i in range(capture['page_count'])]
-        require(capture['page_count']>=2 and capture['record_count']==71 and sum(len(p['recovery']) for p in pages)==70,
+        require(capture['page_count']>=2 and capture['record_count']==141 and sum(len(p['recovery']) for p in pages)==140,
                 'Byte bounded recovery pages')
-        require(all(len(json.dumps(p).encode())<4194304 and len(p['recovery'])<=200 for p in pages),'Response bounds')
+        require(all(len(json.dumps(p,ensure_ascii=False).encode())<4194304 and len(p['recovery'])<=200 for p in pages),'Response bounds')
         check('byte-bounded pages preserve large original recovery operations within Dart response limit')
 
         f = TaskFixture(backend,epoch); f.apply(f.create()); capture=begin(f)

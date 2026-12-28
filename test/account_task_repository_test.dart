@@ -12,6 +12,7 @@ import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/domain/account_sync.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:dourstuff/domain/ports.dart';
+import 'package:dourstuff/domain/query.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -343,34 +344,407 @@ void main() {
     },
   );
 
-  test('what the preview cannot store is refused, never dropped', () async {
+  test('what an account cannot store is refused, never dropped', () async {
     final (a, tasks) = await client('a');
     await a.sync();
     await tasks.createTask('Plain');
     final task = (await tasks.readWorkspace()).tasks.single;
-    for (final draft in [
-      TaskDraft(title: 'Tagged', tagIds: [id(7)]),
-      TaskDraft(
-        title: 'Stepped',
-        milestones: [const Milestone(title: 'One')],
+    await expectLater(
+      tasks.saveTask(
+        TaskDraft(
+          title: 'Repeating',
+          due: Due.date(CivilDate(2026, 12, 24)),
+          repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+        ),
       ),
-      TaskDraft(
-        title: 'Repeating',
-        due: Due.date(CivilDate(2026, 12, 24)),
-        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
-      ),
-    ]) {
-      await expectLater(tasks.saveTask(draft), throwsArgumentError);
+      throwsArgumentError,
+    );
+    // A tag that does not exist fails the whole save: no task without it.
+    await expectLater(
+      tasks.saveTask(TaskDraft(title: 'Tagged', tagIds: [id(7)])),
+      throwsStateError,
+    );
+    // A description over the account cap, or with a control character, is
+    // refused with the reason, for a new task and an edit alike.
+    for (final description in ['a' * 8001, 'bell\u0007']) {
+      await expectLater(
+        tasks.saveTask(TaskDraft(title: 'Long', description: description)),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('In an account'),
+          ),
+        ),
+      );
+      await expectLater(
+        tasks.saveTask(
+          TaskDraft.from(task)..description = description,
+          base: task,
+        ),
+        throwsArgumentError,
+      );
     }
-    await expectLater(tasks.deleteTasks([task.id]), throwsUnsupportedError);
-    await expectLater(tasks.saveTag('Home'), throwsUnsupportedError);
     await expectLater(tasks.snoozeTask(task.id, null), throwsUnsupportedError);
+    await expectLater(tasks.saveTag('  '), throwsArgumentError);
+    await expectLater(tasks.deleteTag(id(9)), throwsStateError);
+    await expectLater(tasks.setDefaultView(id(9)), throwsStateError);
     await expectLater(
       tasks.setCompleted(id(404), completed: true),
       throwsStateError,
     );
     expect((await operations(a)).length, 1);
     expect((await tasks.readWorkspace()).tasks.single.title, 'Plain');
+  });
+
+  test(
+    'a description accepted before the cap does not block other edits',
+    () async {
+      final (a, aTasks) = await client('a');
+      await a.sync();
+      await aTasks.saveTask(TaskDraft(title: 'Old notes', description: 'x'));
+      await a.sync();
+      // As the server kept it from before the cap: accepted values stay.
+      final long = 'a' * 9000;
+      final key = server.shadows.keys.single;
+      final shadow = server.shadows[key]!;
+      server.shadows[key] = ShadowRecord(
+        entity: shadow.entity,
+        fields: {
+          ...shadow.fields,
+          'description': AcceptedField(
+            shadow.fields['description']!.revision,
+            long,
+          ),
+        },
+      );
+      // A new device downloads it in its first snapshot.
+      final (b, tasks) = await client('b');
+      await b.sync();
+      final task = (await tasks.readWorkspace()).tasks.single;
+      expect(task.description, long);
+      final renamed = await tasks.saveTask(
+        TaskDraft.from(task)..title = 'Renamed',
+        base: task,
+      );
+      await tasks.setCompleted(task.id, completed: true);
+      expect(renamed.description, long);
+      // Changing the description itself is still checked.
+      final now = (await tasks.readWorkspace()).tasks.single;
+      await expectLater(
+        tasks.saveTask(
+          TaskDraft.from(now)..description = '${long}b',
+          base: now,
+        ),
+        throwsArgumentError,
+      );
+      final sent = (await operations(b)).map((o) => o['command']).toList();
+      expect(sent, ['task.edit', 'task.status']);
+      await b.sync();
+      expect(
+        (await operations(b)).map((o) => o['state']),
+        everyElement('acknowledged'),
+      );
+      // The server (whose value was changed above without a new revision, so
+      // no other device is read here) has both edits and the description.
+      final kept = server.shadows.values.single.fields;
+      expect(
+        (kept['title']!.value, kept['description']!.value),
+        ('Renamed', long),
+      );
+      expect((kept['status_group']!.value as Map)['status'], 'completed');
+    },
+  );
+
+  test(
+    'tags, milestones, views, deletion and undo reach another device',
+    () async {
+      final (a, tasks) = await client('a');
+      final (b, other) = await client('b');
+      await a.sync();
+      await b.sync();
+
+      // Everything below is written before the first upload: children of
+      // pending work name the operation that creates their parent.
+      final home = await tasks.saveTag('  Home ');
+      expect(await tasks.saveTag('home'), home, reason: 'same name, same tag');
+      final work = await tasks.saveTag('Work');
+      await expectLater(tasks.saveTag('HOME', id: work), throwsArgumentError);
+      final task = await tasks.saveTask(
+        TaskDraft(
+          title: 'Plan trip',
+          tagIds: [home],
+          milestones: [
+            const Milestone(title: 'Book'),
+            const Milestone(title: 'Pack'),
+          ],
+        ),
+      );
+      expect([for (final t in task.tags) t.name], ['Home']);
+      expect([for (final m in task.milestones) m.title], ['Book', 'Pack']);
+      final view = await tasks.saveView(
+        'Home things',
+        TaskQuery(tags: {home}, statuses: {TaskStatus.todo}),
+      );
+      await tasks.setDefaultView(view);
+      final pending = await operations(a);
+      final byCommand = {for (final op in pending) op['command']: op};
+      expect(
+        (byCommand['task.tag']!['dependencies'] as List).length,
+        2,
+        reason: 'the task and the tag are both unsent',
+      );
+      expect(
+        (byCommand['milestone.create']!['dependencies'] as List).length,
+        1,
+      );
+      expect(
+        (byCommand['preference.set']!['dependencies'] as List).length,
+        1,
+        reason: 'the view is unsent',
+      );
+
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      var seen = await other.readWorkspace();
+      var copy = seen.tasks.single;
+      expect([for (final t in copy.tags) t.name], ['Home']);
+      expect([for (final m in copy.milestones) m.title], ['Book', 'Pack']);
+      expect({for (final t in seen.tags) t.name}, {'Home', 'Work'});
+      expect(seen.views.single.name, 'Home things');
+      expect(seen.views.single.query.tags, {home});
+      expect(seen.defaultViewId, view);
+
+      // B edits: retag, complete one step, drop one, add and reorder.
+      final book = copy.milestones.first;
+      copy = await other.saveTask(
+        TaskDraft.from(copy)
+          ..tagIds = [work]
+          ..milestones = [
+            const Milestone(title: 'Insure'),
+            Milestone(
+              id: book.id,
+              title: book.title,
+              completedAt: clock.nowUtc(),
+            ),
+          ],
+        base: copy,
+      );
+      expect([for (final t in copy.tags) t.name], ['Work']);
+      expect([for (final m in copy.milestones) m.title], ['Insure', 'Book']);
+      await other.saveTag('Office', id: work);
+      await other.saveView('Home things', TaskQuery(tags: {home}), id: view);
+      await other.setDefaultView(null);
+      expect(await b.sync(), SyncPhase.idle);
+      expect(await a.sync(), SyncPhase.idle);
+      seen = await tasks.readWorkspace();
+      final mine = seen.tasks.single;
+      expect([for (final t in mine.tags) t.name], ['Office']);
+      expect([for (final m in mine.milestones) m.title], ['Insure', 'Book']);
+      expect(mine.milestones.last.completedAt, isNotNull);
+      expect(seen.views.single.query.statuses, isEmpty);
+      expect(seen.defaultViewId, isNull);
+
+      // Deletion: undo waits for the server, then brings the task back.
+      final receipt = await tasks.deleteTasks([mine.id]);
+      expect((await tasks.readWorkspace()).tasks, isEmpty);
+      await expectLater(tasks.restoreTasks(receipt), throwsStateError);
+      expect(await a.sync(), SyncPhase.idle);
+      await tasks.restoreTasks(receipt);
+      expect((await tasks.readWorkspace()).tasks.single.title, 'Plan trip');
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      expect((await other.readWorkspace()).tasks.single.title, 'Plan trip');
+
+      // Deleting a tag or view removes it everywhere.
+      await tasks.deleteTag(home);
+      await tasks.deleteView(view);
+      expect(await a.sync(), SyncPhase.idle);
+      expect(await b.sync(), SyncPhase.idle);
+      seen = await other.readWorkspace();
+      expect([for (final t in seen.tags) t.name], ['Office']);
+      expect(seen.views, isEmpty);
+    },
+  );
+
+  test('a conflict is kept mine or theirs, and set-aside work too', () async {
+    server.detectConflicts = true;
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    await tasks.createTask('Shared');
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    var mine = (await tasks.readWorkspace()).tasks.single;
+    final theirs = (await other.readWorkspace()).tasks.single;
+    await tasks.saveTask(
+      TaskDraft.from(mine)
+        ..title = 'From A'
+        ..priority = TaskPriority.high,
+      base: mine,
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    // B edits the same fields without having seen A's change.
+    await other.saveTask(
+      TaskDraft.from(theirs)
+        ..title = 'From B'
+        ..priority = TaskPriority.low,
+      base: theirs,
+    );
+    expect(await b.sync(), SyncPhase.idle);
+    expect(b.worker.status.unreconciled, isTrue);
+    expect(await tasks.conflicts(), isEmpty, reason: "A's change was kept");
+    var list = await other.conflicts();
+    expect(
+      {for (final c in list) c.field: (c.mine, c.theirs)},
+      {'Title': ('From B', 'From A'), 'Priority': ('Low', 'High')},
+    );
+    expect(list.every((c) => c.canKeepMine), isTrue);
+    expect(list.first.subject, 'Task "From A"');
+
+    // Keep mine on the title. While the choice is in flight, with its
+    // answer lost, new edits wait.
+    final title = list.firstWhere((c) => c.field == 'Title');
+    await other.keepMine(title.id);
+    expect(await other.conflicts(), hasLength(1));
+    var lose = true;
+    server.dropAnswer = (call) => call == 'resolve' && lose;
+    expect(await b.sync(), isNot(SyncPhase.idle));
+    final open = (await other.readWorkspace()).tasks.single;
+    await expectLater(
+      other.saveTask(TaskDraft.from(open)..title = 'Blocked', base: open),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          AccountStore.choiceInFlight,
+        ),
+      ),
+    );
+    lose = false;
+    expect(await b.sync(), SyncPhase.idle);
+    expect((await other.readWorkspace()).tasks.single.title, 'From B');
+
+    // Keep theirs on the priority.
+    list = await other.conflicts();
+    await other.keepTheirs(list.single.id);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(await other.conflicts(), isEmpty);
+    expect(b.worker.status.unreconciled, isFalse);
+    expect(await a.sync(), SyncPhase.idle);
+    mine = (await tasks.readWorkspace()).tasks.single;
+    expect((mine.title, mine.priority), ('From B', TaskPriority.high));
+
+    // A copy of the file is told its identity is behind: the work it had
+    // not sent is set aside for review.
+    await tasks.saveTask(TaskDraft.from(mine)..title = 'Set aside', base: mine);
+    await tasks.saveTask(
+      TaskDraft(title: 'Second set aside', description: 'Kept'),
+    );
+    var once = true;
+    server.refuse = (call) {
+      if (call != 'apply' || !once) return null;
+      once = false;
+      return SyncFailureCode.sequenceGap;
+    };
+    expect(await a.sync(), SyncPhase.idle);
+    expect(a.worker.status.unreconciled, isTrue);
+    list = await tasks.conflicts();
+    expect(
+      [for (final c in list) c.field],
+      ['Title', 'Description, Deleted or not, Priority, Status, Title'],
+    );
+    expect(list.first.mine, 'Set aside');
+    expect(list.first.theirs, 'From B');
+    expect(list.last.theirs, 'Not there');
+    await tasks.keepTheirs(list.first.id);
+    await tasks.keepMine(list.last.id);
+    expect(await tasks.conflicts(), isEmpty);
+    expect(await a.sync(), SyncPhase.idle);
+    expect(a.worker.status.unreconciled, isFalse);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(
+      {for (final t in (await other.readWorkspace()).tasks) t.title},
+      {'From B', 'Second set aside'},
+    );
+  });
+
+  test('kept set-aside work still names the pending work it needs', () async {
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    final home = await tasks.saveTag('Home');
+    expect(await a.sync(), SyncPhase.idle);
+    // Not sent before the copy is found out: both are set aside.
+    await tasks.saveTask(TaskDraft(title: 'Tagged', tagIds: [home]));
+    var once = true;
+    server.refuse = (call) {
+      if (call != 'apply' || !once) return null;
+      once = false;
+      return SyncFailureCode.sequenceGap;
+    };
+    expect(await a.sync(), SyncPhase.idle);
+    final list = await tasks.conflicts();
+    expect(list, hasLength(2));
+    final create = list.singleWhere((c) => c.field.contains('Deleted or not'));
+    await tasks.keepMine(create.id);
+    await tasks.keepMine(list.singleWhere((c) => c != create).id);
+    // The tag and the set-aside originals keep their rows under the first
+    // identity.
+    final all = await operations(a);
+    final pending = [
+      for (final o in all)
+        if (o['device_epoch'] != all.first['device_epoch']) o,
+    ];
+    expect(pending.map((o) => o['command']), ['task.create', 'task.tag']);
+    expect(
+      (pending.last['dependencies'] as List).map(
+        (d) => (d as Map)['operation_id'],
+      ),
+      [pending.first['operation_id']],
+      reason: 'the tag names the re-issued creation',
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    final seen = (await other.readWorkspace()).tasks.single;
+    expect((seen.title, seen.tags.single.id), ('Tagged', home));
+  });
+
+  test('choices made together bind to what the earlier one changed', () async {
+    server.detectConflicts = true;
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    await tasks.createTask('Shared');
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    final mine = (await tasks.readWorkspace()).tasks.single;
+    final theirs = (await other.readWorkspace()).tasks.single;
+    await tasks.saveTask(
+      TaskDraft.from(mine)
+        ..title = 'From A'
+        ..priority = TaskPriority.high,
+      base: mine,
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    await other.saveTask(
+      TaskDraft.from(theirs)
+        ..title = 'From B'
+        ..priority = TaskPriority.low,
+      base: theirs,
+    );
+    expect(await b.sync(), SyncPhase.idle);
+    final list = await other.conflicts();
+    // Both are chosen before anything is sent: the second must not carry
+    // the record as it was before the first was accepted.
+    await other.keepMine(list.firstWhere((c) => c.field == 'Title').id);
+    await other.keepTheirs(list.firstWhere((c) => c.field == 'Priority').id);
+    expect(await b.sync(), SyncPhase.idle);
+    expect(await other.conflicts(), isEmpty);
+    expect(b.worker.status.unreconciled, isFalse);
+    expect(await a.sync(), SyncPhase.idle);
+    final settled = (await tasks.readWorkspace()).tasks.single;
+    expect((settled.title, settled.priority), ('From B', TaskPriority.high));
   });
 
   group('preview session', () {
@@ -567,6 +941,44 @@ void main() {
     notice.value = 'Preview. Syncing.';
     await tester.pumpAndSettle();
     expect(find.text('Preview. Syncing.'), findsOneWidget);
+
+    // Both devices rename the same task: this one's change waits for a
+    // choice, made on the screen.
+    server.detectConflicts = true;
+    final onB = AccountTaskRepository(storeB);
+    final a = AccountTaskRepository(storeA);
+    final seenByA = (await a.readWorkspace()).tasks.firstWhere(
+      (t) => t.title == 'Mine',
+    );
+    final seenByB = (await onB.readWorkspace()).tasks.firstWhere(
+      (t) => t.title == 'Mine',
+    );
+    await a.saveTask(TaskDraft.from(seenByA)..title = 'From A', base: seenByA);
+    await sync(workerA);
+    await onB.saveTask(
+      TaskDraft.from(seenByB)..title = 'From B',
+      base: seenByB,
+    );
+    await sync(workerB);
+    await tester.pumpAndSettle();
+    expect(find.text('1 change waits for your choice.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('review')));
+    await tester.pumpAndSettle();
+    expect(find.text('Task "From A" · Title'), findsOneWidget);
+    expect(find.text('This device: From B'), findsOneWidget);
+    expect(find.text('Kept now: From A'), findsOneWidget);
+    await tester.tap(find.text('Keep mine'));
+    await tester.pumpAndSettle();
+    expect(find.text('Changes to review'), findsNothing);
+    await workerB.settled();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('waiting')), findsNothing);
+    expect(find.text('From B'), findsOneWidget);
+    await sync(workerA);
+    expect(
+      (await a.readWorkspace()).tasks.map((t) => t.title),
+      contains('From B'),
+    );
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });

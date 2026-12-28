@@ -421,6 +421,10 @@ remain compatible; their missing optional fields stay absent, so a later first
 edit uses AbsentBase rather than inventing an accepted empty/null revision.
 Description is an untrimmed string of at most 100,000 UTF-16 units; estimate is
 null or an integer from 1 to 5,256,000 inclusive, matching `TaskDraft.validate()`.
+(B2, 28 December 2026: for accounts the description is now at most 8,000 UTF-16
+units with no control character other than tab, line feed and carriage return,
+on the client and in `sync_private.valid_description`, so every valid edit fits
+one operation. The paragraph below records the gap this closed.)
 
 The whole-operation 64 KiB limit still applies. Some valid Phase 2 descriptions
 cannot fit that envelope. Tests prove the semantic limit directly and the wire

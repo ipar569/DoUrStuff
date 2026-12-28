@@ -162,17 +162,23 @@ def main():
 
         # Large accepted description is copied into each historical state; pages
         # and pull groups must account for that content, not just current shadows.
+        # Descriptions are capped at 8,000 units (B2): 143 states of 24,000
+        # bytes pass the byte budgets, as 71 of 50,000 did.
         f=TaskFixture(backend,epoch); create=f.create()
-        create['patches']['description']={'base':{'kind':'absent'},'value':'x'*50000}; f.apply(create)
-        for start in range(2,72,10):
+        create['patches']['description']={'base':{'kind':'absent'},'value':'€'*8000}; f.apply(create)
+        for start in range(2,144,10):
             f.apply(*(f.set_status(seq,status('completed',seq) if seq%2==0 else status(),
-                      observed(seq-1,status() if seq%2==0 else status('completed',seq-1))) for seq in range(start,min(start+10,72))))
+                      observed(seq-1,status() if seq%2==0 else status('completed',seq-1))) for seq in range(start,min(start+10,144))))
         capture=begin(f); pages=[page(f,capture,i) for i in range(capture['page_count'])]
-        require(capture['page_count']>=2 and sum(len(p['history']) for p in pages)==71,'History byte paging')
+        require(capture['page_count']>=2 and sum(len(p['history']) for p in pages)==143,'History byte paging')
         result=pull(f)['result']
-        require(result['has_more'] and 0<result['through']['revision']<71,'Pull cap includes history')
-        require(all(len(json.dumps(p).encode())<4194304 for p in pages),'Reply byte cap')
-        require(sum(len(g['history']) for g in result['groups'])+sum(len(g['history']) for g in pull(f,result['through']['revision'])['result']['groups'])==71,'No skipped byte-limited event')
+        require(result['has_more'] and 0<result['through']['revision']<143,'Pull cap includes history')
+        require(all(len(json.dumps(p,ensure_ascii=False).encode())<4194304 for p in pages),'Reply byte cap')
+        after=result['through']['revision']; total=sum(len(g['history']) for g in result['groups'])
+        while True:
+            more=pull(f,after)['result']; total+=sum(len(g['history']) for g in more['groups']); after=more['through']['revision']
+            if not more['has_more']: break
+        require(total==143,'No skipped byte-limited event')
         check('large retained fields count toward snapshot and whole-group pull byte limits')
 
         other=TaskFixture(backend,epoch)

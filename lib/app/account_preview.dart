@@ -172,8 +172,7 @@ final class AccountPreview {
 
   static const _scope =
       'Development preview of an account profile on the local test backend. '
-      'Tags, steps, saved views, delete, repeat and reminders are not '
-      'available here.';
+      'Repeating tasks, reminders and snoozing are not available here.';
 
   static String describe(SyncStatus status, {bool started = true}) {
     final state = !started
@@ -185,10 +184,9 @@ final class AccountPreview {
             SyncPhase.idle when status.retryIn == null => 'Sync is paused.',
             SyncPhase.idle =>
               status.unreconciled
-                  ? 'Last sync completed, but some changes on this device '
-                        'wait for recovery, which is not built yet.'
-                  : 'Last sync completed. A change the server did not '
-                        'accept is not shown here.',
+                  ? 'Last sync completed. Some changes on this device wait '
+                        'for your choice.'
+                  : 'Last sync completed.',
             SyncPhase.syncing => 'Syncing.',
             SyncPhase.retrying =>
               'The backend could not be reached. Changes are kept on this '
@@ -197,8 +195,8 @@ final class AccountPreview {
               'The session was refused or has expired. Changes are kept on '
                   'this device; restart with a new access token.',
             SyncPhase.recoveryRequired =>
-              'Sync stopped: this profile needs recovery, which is not built '
-                  'yet. Changes are kept on this device.',
+              'Sync stopped: the backend was restored and this version cannot '
+                  'follow it. Changes are kept on this device.',
             SyncPhase.blocked =>
               'Sync is blocked. Changes are kept on this device.',
             SyncPhase.accountDeleted => 'This account was deleted.',

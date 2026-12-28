@@ -676,6 +676,258 @@ void main() {
   });
 
   test(
+    'a new device identity sets aside undelivered work without deleting it',
+    () async {
+      final m = manifest();
+      await install(m, page(m));
+      final sent = operation();
+      await store.retainOperation(jsonEncode(sent.toJson()));
+      await store.retainApplyResult(
+        ApplyRequest(cursor: at, operations: [sent]),
+        ApplyResult(
+          cursor: (serverEpoch: id(99), revision: 6),
+          deviceHighWater: 1,
+          results: [
+            OperationReceipt(
+              operationId: sent.operationId,
+              sequence: 1,
+              revision: 6,
+              disposition: ReceiptDisposition.applied,
+              fields: [
+                FieldOutcome(
+                  group: 'title',
+                  disposition: FieldDisposition.applied,
+                  accepted: AcceptedField(6, 'local'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      final unsent = operation(
+        sequence: 2,
+        operationId: 11,
+        title: 'unsent',
+        base: PredecessorBase(sent.operationId, 1, 'local'),
+      );
+      await store.retainOperation(jsonEncode(unsent.toJson()));
+      expect((await store.projection(task)).values['title'], 'unsent');
+
+      await expectLater(store.rotateIdentity(device), throwsStateError);
+      await expectLater(
+        store.rotateIdentity('NOT-A-UUID'),
+        throwsArgumentError,
+      );
+      await store.rotateIdentity(id(500));
+
+      final state = await store.syncState();
+      expect(state.deviceEpoch, id(500));
+      expect(state.nextSequence, 1);
+      expect(state.requiresRecovery, isFalse);
+      expect(state.unreconciled, isTrue);
+      expect(await store.pendingBatch(), isEmpty);
+      // Neither the set-aside edit nor the earlier identity's history is
+      // replayed: the projection shows the downloaded state.
+      final view = await store.projection(task);
+      expect(view.proposals, isEmpty);
+      expect(view.values['title'], 'server');
+      expect(view.baseOf('title'), isA<ObservedBase>());
+      expect(await count('account_operations'), 2);
+      // A used identity is never taken again.
+      await expectLater(store.rotateIdentity(device), throwsStateError);
+
+      final next = AccountOperation(
+        operationId: id(12),
+        deviceEpoch: id(500),
+        sequence: 1,
+        entity: task,
+        command: 'task.edit',
+        patches: {'title': FieldPatch(ObservedBase(2, 'server'), 'again')},
+      );
+      await store.retainOperation(jsonEncode(next.toJson()));
+      expect((await store.pendingBatch()).single.operationId, id(12));
+      expect((await store.projection(task)).values['title'], 'again');
+    },
+  );
+
+  test('a downloaded operation under an unsent one\'s identity needs a new '
+      'identity, not a failure', () async {
+    final m = manifest();
+    await install(m, page(m));
+    final first = operation();
+    await store.retainOperation(jsonEncode(first.toJson()));
+    await store.retainOperation(
+      jsonEncode(
+        operation(
+          sequence: 2,
+          operationId: 11,
+          title: 'second',
+          base: PredecessorBase(first.operationId, 1, 'local'),
+        ).toJson(),
+      ),
+    );
+    // Another copy of this file sent a different operation as sequence 1.
+    const value = {'status': 'completed', 'completed_at': 1};
+    final status = AcceptedField(6, value);
+    final other = AccountOperation(
+      operationId: id(20),
+      deviceEpoch: device,
+      sequence: 1,
+      entity: task,
+      command: 'task.status',
+      patches: {'status_group': FieldPatch(const AbsentBase(), value)},
+    );
+    final next = manifest(
+      token: 71,
+      revision: 6,
+      count: 2,
+      waters: {device: 1},
+    );
+    await store.beginSnapshot(next, now);
+    await store.stagePage(
+      page(
+        next,
+        history: [
+          StatusHistoryEvent(
+            operationId: other.operationId,
+            taskId: id(2),
+            revision: 6,
+            previousStatus: null,
+            status: status,
+            fields: {'status_group': status},
+            provenance: {},
+            recordedAtUtc: now,
+            operation: other,
+          ),
+        ],
+      ),
+      now,
+    );
+    await store.installSnapshot(now);
+    final state = await store.syncState();
+    expect(state.requiresRecovery, isTrue);
+    await store.rotateIdentity(id(500));
+    final after = await store.syncState();
+    expect(after.requiresRecovery, isFalse);
+    expect(after.unreconciled, isTrue);
+    expect(await store.pendingBatch(), isEmpty);
+    expect(await count('account_operations'), 2);
+  });
+
+  test('missing local history is cleared by a new identity', () async {
+    final m = manifest(waters: {device: 3});
+    await install(m, page(m));
+    expect((await store.syncState()).requiresRecovery, isTrue);
+    await expectLater(
+      store.retainOperation(jsonEncode(operation().toJson())),
+      throwsStateError,
+    );
+    await store.rotateIdentity(id(500));
+    expect((await store.syncState()).requiresRecovery, isFalse);
+    final next = AccountOperation(
+      operationId: id(12),
+      deviceEpoch: id(500),
+      sequence: 1,
+      entity: task,
+      command: 'task.edit',
+      patches: {'title': FieldPatch(ObservedBase(2, 'server'), 'again')},
+    );
+    await store.retainOperation(jsonEncode(next.toJson()));
+  });
+
+  test(
+    'a restored backend is installed with a new identity in one step',
+    () async {
+      final m = manifest();
+      await install(m, page(m));
+      Future<void> deliver(AccountOperation op, int revision) =>
+          store.retainApplyResult(
+            ApplyRequest(cursor: at, operations: [op]),
+            ApplyResult(
+              cursor: (serverEpoch: id(99), revision: revision),
+              deviceHighWater: op.sequence,
+              results: [
+                OperationReceipt(
+                  operationId: op.operationId,
+                  sequence: op.sequence,
+                  revision: revision,
+                  disposition: ReceiptDisposition.applied,
+                  fields: [
+                    FieldOutcome(
+                      group: 'title',
+                      disposition: FieldDisposition.applied,
+                      accepted: AcceptedField(
+                        revision,
+                        op.patches['title']!.value,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+      final kept = operation();
+      await store.retainOperation(jsonEncode(kept.toJson()));
+      await deliver(kept, 6);
+      final lost = operation(
+        sequence: 2,
+        operationId: 11,
+        title: 'lost',
+        base: ObservedBase(6, 'local'),
+      );
+      await store.retainOperation(jsonEncode(lost.toJson()));
+      await deliver(lost, 7);
+      final unsent = operation(
+        sequence: 3,
+        operationId: 12,
+        title: 'unsent',
+        base: ObservedBase(7, 'lost'),
+      );
+      await store.retainOperation(jsonEncode(unsent.toJson()));
+
+      // The backup holds only this device's first operation.
+      final restored = manifest(
+        token: 71,
+        epoch: 98,
+        revision: 6,
+        waters: {device: 1},
+      );
+      await store.beginSnapshot(restored, now);
+      await store.stagePage(
+        page(restored, records: [shadow(task, 'local')]),
+        now,
+      );
+      await store.installSnapshot(now, deviceEpoch: id(500));
+
+      final state = await store.syncState();
+      expect(state.cursor, (serverEpoch: id(98), revision: 6));
+      expect(state.deviceEpoch, id(500));
+      expect(state.nextSequence, 1);
+      expect(state.requiresRecovery, isFalse);
+      expect(state.unreconciled, isTrue);
+      expect(await store.pendingBatch(), isEmpty);
+      final rows = await db
+          .customSelect(
+            'SELECT operation_id,transport_state FROM account_operations ORDER BY sequence',
+          )
+          .get();
+      expect(
+        {
+          for (final r in rows)
+            r.read<String>('operation_id'): r.read<String>('transport_state'),
+        },
+        {
+          id(10): 'acknowledged',
+          // Acknowledged by the earlier backend, absent from the restored one.
+          id(11): 'reconcile',
+          id(12): 'pending',
+        },
+      );
+      expect((await store.projection(task)).values['title'], 'local');
+    },
+  );
+
+  test(
     'uninterpreted legacy rows prevent account initialization without deletion',
     () async {
       await db.customStatement('DELETE FROM account_state');

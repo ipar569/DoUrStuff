@@ -22,7 +22,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -41,6 +41,8 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib
       - run: flutter analyze
       - run: flutter test --reporter expanded
+      - name: Measure 10,000 account tasks (timings only, not a gate)
+        run: flutter test --reporter expanded --dart-define=MEASURE_SCALE=true test/account_scale_test.dart
       - name: Verify local backend HTTP isolation
         run: python3 tool/test_backend_http.py
       - name: Verify local backend binding guard
@@ -49,5 +51,5 @@ jobs:
         run: python3 tool/test_retention_runner.py
       - name: Verify the local sign-in error page
         run: python3 tool/test_local_auth_page.py
-      - run: dart run drift_dev schema dump lib/data/local/database.dart drift_schemas/drift_schema_v3.json
+      - run: dart run drift_dev schema dump lib/data/local/database.dart drift_schemas/drift_schema_v4.json
       - run: git diff --exit-code -- drift_schemas

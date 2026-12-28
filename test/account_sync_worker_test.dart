@@ -38,6 +38,17 @@ final class FakeServer implements AccountSyncTransport {
   /// As after receipt retention: a repeat is known but its receipt is gone.
   var forgetReceipts = false;
 
+  /// Sets a field aside as a conflict when its observed base is not the
+  /// current revision and its value differs, as the server does. Off by
+  /// default: most tests here apply every change.
+  var detectConflicts = false;
+
+  /// Unresolved conflict candidates, and closures by revision.
+  final candidates = <String, RecoveryRecord>{};
+  var candidateCount = 0;
+  final closures = <int, List<RecoveryResolution>>{};
+  final decided = <String, ResolveRecoveryResult>{};
+
   /// A wrong server: promises more changes and sends none.
   var stallPull = false;
   final captures =
@@ -117,13 +128,38 @@ final class FakeServer implements AccountSyncTransport {
           revision++;
           waters[device] = operation.sequence;
           final before = shadows[operation.entity.identity];
+          final conflicts = <String, RecoveryRecord>{
+            if (detectConflicts)
+              for (final MapEntry(key: group, value: patch)
+                  in operation.patches.entries)
+                if ((patch.base, before?.fields[group])
+                    case (ObservedBase(revision: final seen), final current?)
+                    when seen != current.revision &&
+                        canonicalSyncJson(current.value) !=
+                            canonicalSyncJson(patch.value))
+                  group: RecoveryRecord(
+                    id: id(5000 + ++candidateCount),
+                    revision: revision,
+                    operation: operation,
+                    group: group,
+                    disposition: FieldDisposition.conflict,
+                    canonical: current,
+                  ),
+          };
+          candidates.addAll({for (final c in conflicts.values) c.id: c});
           final record = ShadowRecord(
             entity: operation.entity,
             fields: {
               ...?before?.fields,
               for (final patch in operation.patches.entries)
-                patch.key: AcceptedField(revision, patch.value.value),
+                if (!conflicts.containsKey(patch.key))
+                  patch.key: AcceptedField(revision, patch.value.value),
             },
+            // As the server keeps it: the latest deletion, which a restore
+            // must name and which outlives the restore.
+            deleteOperationId: operation.patches['existence']?.value == false
+                ? operation.operationId
+                : before?.deleteOperationId,
           );
           shadows[operation.entity.identity] = record;
           final status = operation.patches['status_group'];
@@ -143,20 +179,35 @@ final class FakeServer implements AccountSyncTransport {
             );
           }
           log.add(
-            RevisionGroup(revision: revision, records: [record], recovery: []),
+            RevisionGroup(
+              revision: revision,
+              records: [record],
+              recovery: conflicts.values.toList(),
+            ),
           );
           final receipt = OperationReceipt(
             operationId: operation.operationId,
             sequence: operation.sequence,
             revision: revision,
-            disposition: ReceiptDisposition.applied,
+            disposition: conflicts.isEmpty
+                ? ReceiptDisposition.applied
+                : conflicts.length == operation.patches.length
+                ? ReceiptDisposition.conflict
+                : ReceiptDisposition.partial,
             fields: [
               for (final patch in operation.patches.entries)
-                FieldOutcome(
-                  group: patch.key,
-                  disposition: FieldDisposition.applied,
-                  accepted: AcceptedField(revision, patch.value.value),
-                ),
+                if (conflicts[patch.key] case final conflict?)
+                  FieldOutcome(
+                    group: patch.key,
+                    disposition: FieldDisposition.conflict,
+                    recoveryId: conflict.id,
+                  )
+                else
+                  FieldOutcome(
+                    group: patch.key,
+                    disposition: FieldDisposition.applied,
+                    accepted: AcceptedField(revision, patch.value.value),
+                  ),
             ],
           );
           receipts[operation.operationId] = receipt;
@@ -170,6 +221,80 @@ final class FakeServer implements AccountSyncTransport {
           ),
         );
       });
+
+  /// One explicit decision, checked as the server checks it: candidate,
+  /// revision, the whole observed record and the next sequence. Held
+  /// successors are not modelled.
+  @override
+  Future<SyncReply<ResolveRecoveryResult>> resolveRecovery(
+    ResolveRecoveryRequest request,
+  ) => _serve('resolve', () {
+    if (request.cursor.serverEpoch != serverEpoch) {
+      return const SyncFailure(SyncFailureCode.serverEpochChanged);
+    }
+    // An exact retry gets the first answer.
+    if (decided[request.operationId] case final first?) {
+      return SyncSuccess(first);
+    }
+    final water = waters[request.deviceEpoch] ?? 0;
+    if (request.sequence > water + 1) {
+      return SyncFailure(
+        SyncFailureCode.sequenceGap,
+        expectedSequence: water + 1,
+      );
+    }
+    if (request.sequence <= water) {
+      return const SyncFailure(SyncFailureCode.payloadMismatch);
+    }
+    final candidate = candidates[request.conflictId];
+    if (candidate == null ||
+        candidate.revision != request.expectedConflictRevision) {
+      return const SyncFailure(SyncFailureCode.recoveryChanged);
+    }
+    final shadow = shadows[candidate.operation.entity.identity];
+    String fields(Map<String, AcceptedField>? f) => canonicalSyncJson({
+      for (final e in (f ?? const {}).entries)
+        e.key: [e.value.revision, e.value.value],
+    });
+    if (fields(shadow?.fields) != fields(request.observedFields)) {
+      return const SyncFailure(SyncFailureCode.recoveryChanged);
+    }
+    revision++;
+    waters[request.deviceEpoch] = request.sequence;
+    final records = <ShadowRecord>[];
+    if (request.replacement case final op?) {
+      final record = ShadowRecord(
+        entity: op.entity,
+        fields: {
+          ...?shadow?.fields,
+          for (final patch in op.patches.entries)
+            patch.key: AcceptedField(revision, patch.value.value),
+        },
+        deleteOperationId: shadow?.deleteOperationId,
+      );
+      shadows[op.entity.identity] = record;
+      records.add(record);
+    }
+    candidates.remove(candidate.id);
+    final closure = RecoveryResolution(
+      conflictId: candidate.id,
+      expectedConflictRevision: candidate.revision,
+      revision: revision,
+      operationId: request.operationId,
+      deviceEpoch: request.deviceEpoch,
+      sequence: request.sequence,
+      choice: request.choice,
+    );
+    closures[revision] = [closure];
+    log.add(RevisionGroup(revision: revision, records: records, recovery: []));
+    return SyncSuccess(
+      decided[request.operationId] = ResolveRecoveryResult(
+        (serverEpoch: serverEpoch, revision: revision),
+        request.sequence,
+        [closure],
+      ),
+    );
+  });
 
   @override
   Future<SyncReply<RecoveryPullResult>> pullWithRecovery(PullRequest request) =>
@@ -195,7 +320,7 @@ final class FakeServer implements AccountSyncTransport {
                   HistoryRevisionGroup(g, [?history[g.revision]]),
               ],
             ),
-            [for (final _ in groups) const []],
+            [for (final g in groups) closures[g.revision] ?? const []],
           ),
         );
       });
@@ -299,6 +424,13 @@ final class Client {
   late AccountSyncWorker worker;
   var jitter = 1.0;
 
+  /// The server epoch this build is made for.
+  var buildEpoch = epoch;
+
+  /// Device identities this client takes when it needs a new one.
+  static var _devices = 900000;
+  final identities = <String>[];
+
   /// How far this device's clock is ahead of the server's.
   var skew = Duration.zero;
 
@@ -309,11 +441,16 @@ final class Client {
     worker = AccountSyncWorker(
       store: store,
       transport: server,
-      serverEpoch: epoch,
+      serverEpoch: buildEpoch,
       pollInterval: pollInterval,
       nowUtc: () => server.now.add(skew),
       schedule: schedule.call,
       jitter: () => jitter,
+      newDeviceEpoch: () {
+        final device = id(++_devices);
+        identities.add(device);
+        return device;
+      },
     );
   }
 
@@ -371,6 +508,8 @@ final class Client {
           .accepted
           ?.fields['title']
           ?.value;
+
+  Future<String> device() async => (await store.syncState()).deviceEpoch;
 
   Future<List<String>> states() async => [
     for (final row
@@ -639,14 +778,9 @@ void main() {
   });
 
   test(
-    'conditions that need recovery stop without uploading on a guess',
+    'what this build cannot recover from stops without uploading on a guess',
     () async {
-      for (final code in [
-        SyncFailureCode.serverEpochChanged,
-        SyncFailureCode.cursorExpired,
-        SyncFailureCode.sequenceGap,
-        SyncFailureCode.payloadMismatch,
-      ]) {
+      for (final code in [SyncFailureCode.serverEpochChanged]) {
         final a = await client(code.name);
         await a.sync();
         await a.create(7, 'First');
@@ -661,6 +795,7 @@ void main() {
         expect(a.worker.status.failure, code);
         expect(a.schedule.pending, isEmpty);
         expect(await a.states(), ['pending']);
+        expect(a.identities, isEmpty);
         server.calls.clear();
         a.worker.kick();
         await a.worker.settled();
@@ -670,24 +805,182 @@ void main() {
     },
   );
 
+  test('an expired cursor downloads a new snapshot and continues', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    await b.create(8, 'From b');
+    b.worker.kick();
+    await b.worker.settled();
+    await a.create(7, 'First');
+    var refused = 0;
+    server.refuse = (call) => call == 'apply' && refused++ == 0
+        ? SyncFailureCode.cursorExpired
+        : null;
+    server.calls.clear();
+    a.worker.kick();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.idle);
+    expect(server.calls, [
+      'apply',
+      'snapshot_begin',
+      'snapshot_page',
+      'apply',
+      'pull',
+    ]);
+    expect(await a.states(), ['acknowledged']);
+    expect(await a.title(8), 'From b');
+    expect(a.identities, isEmpty);
+
+    // Expired again straight after: one new snapshot per pass, then stop.
+    await a.create(9, 'Second');
+    server.refuse = (call) =>
+        call == 'apply' ? SyncFailureCode.cursorExpired : null;
+    a.worker.kick();
+    await a.worker.settled();
+    expect(a.worker.status.phase, SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.cursorExpired);
+    expect(await a.states(), ['acknowledged', 'pending']);
+  });
+
+  for (final code in [
+    SyncFailureCode.sequenceGap,
+    SyncFailureCode.payloadMismatch,
+  ]) {
+    test('${code.name} sets work aside under a new identity', () async {
+      final a = await client('a');
+      await a.sync();
+      await a.create(7, 'First');
+      final first = await a.device();
+      var refused = 0;
+      server.refuse = (call) => call == 'apply' && refused++ == 0 ? code : null;
+      server.calls.clear();
+      a.worker.kick();
+      await a.worker.settled();
+      expect(a.worker.status.phase, SyncPhase.idle);
+      expect(a.worker.status.unreconciled, isTrue);
+      expect(server.calls, ['apply', 'register', 'pull']);
+      expect(await a.device(), a.identities.single);
+      expect(await a.states(), ['pending'], reason: 'set aside, never sent');
+      expect(server.waters[first], 0);
+      expect(server.waters[a.identities.single], 0);
+      expect(
+        (await a.store.projection(SyncEntity(SyncEntityKind.task, [id(7)])))
+            .visible,
+        isFalse,
+      );
+
+      await a.create(8, 'Again');
+      a.worker.kick();
+      await a.worker.settled();
+      expect(server.batches.last, [1]);
+      expect(server.waters[a.identities.single], 1);
+      expect(await a.title(8), 'Again');
+
+      // A later pass can recover again: each identity is new.
+      await a.create(9, 'Third');
+      server.refuse = (call) => call == 'apply' ? code : null;
+      a.worker.kick();
+      await a.worker.settled();
+      expect(a.worker.status.phase, SyncPhase.idle);
+      expect(a.identities, hasLength(2));
+      expect(await a.states(), ['pending', 'acknowledged', 'pending']);
+    });
+  }
+
   test(
-    'a device identity the server knows further than this file stops',
+    'a device identity the server knows further than this file is replaced',
     () async {
       final a = await client('a');
       await a.sync();
       await a.create(7, 'First');
-      final device = (await a.store.syncState()).deviceEpoch;
+      final first = await a.device();
       // As after restoring an old copy of the file: the server already holds
       // sequence 1 and 2 from this device.
-      server.waters[device] = 2;
+      server.waters[first] = 2;
       await restart(a);
       server.calls.clear();
-      expect(await a.sync(), SyncPhase.recoveryRequired);
-      expect(a.worker.status.failure, isNull);
-      expect(server.calls, ['register']);
+      expect(await a.sync(), SyncPhase.idle);
+      expect(a.worker.status.unreconciled, isTrue);
+      expect(server.calls, ['register', 'register', 'pull']);
+      expect(await a.device(), a.identities.single);
       expect(await a.states(), ['pending']);
+      expect(server.waters[first], 2);
+      expect(server.batches, isEmpty);
     },
   );
+
+  test('a build for a restored backend moves to its epoch with a new '
+      'identity', () async {
+    final a = await client('a'), b = await client('b');
+    await a.sync();
+    await b.sync();
+    await a.create(7, 'Kept');
+    a.worker.kick();
+    await a.worker.settled();
+    await a.create(8, 'Lost');
+    a.worker.kick();
+    await a.worker.settled();
+    await a.create(9, 'Unsent');
+    final first = await a.device();
+
+    // The backend is restored from a backup taken after a's first operation
+    // and given a new epoch. The old build only learns that it is outdated.
+    server
+      ..serverEpoch = id(98)
+      ..shadows.remove(SyncEntity(SyncEntityKind.task, [id(8)]).identity)
+      ..waters[first] = 1
+      ..log.clear();
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.serverEpochChanged);
+    expect(server.calls, ['apply']);
+    expect(a.identities, isEmpty);
+
+    // A build for the new epoch registers a new identity there first.
+    a.buildEpoch = id(98);
+    await restart(a);
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.idle);
+    expect(server.calls, [
+      'register',
+      'snapshot_begin',
+      'snapshot_page',
+      'pull',
+    ]);
+    expect(a.worker.status.unreconciled, isTrue);
+    final state = await a.store.syncState();
+    expect(state.cursor?.serverEpoch, id(98));
+    expect(state.deviceEpoch, a.identities.single);
+    expect(state.nextSequence, 1);
+    expect(await a.states(), ['acknowledged', 'reconcile', 'pending']);
+    expect(await a.title(7), 'Kept');
+    expect(await a.title(8), isNull);
+    expect(server.waters[first], 1);
+
+    // New work goes to the new epoch under the new identity.
+    await a.create(10, 'After');
+    a.worker.kick();
+    await a.worker.settled();
+    expect(server.batches.last, [1]);
+    expect(await a.title(10), 'After');
+  });
+
+  test('a new epoch that refuses the new identity changes nothing', () async {
+    final a = await client('a');
+    await a.sync();
+    await a.create(7, 'First');
+    final first = await a.device();
+    a.buildEpoch = id(98);
+    await restart(a);
+    server.calls.clear();
+    expect(await a.sync(), SyncPhase.recoveryRequired);
+    expect(a.worker.status.failure, SyncFailureCode.serverEpochChanged);
+    expect(server.calls, ['register']);
+    expect(await a.device(), first);
+    expect((await a.store.syncState()).cursor?.serverEpoch, epoch);
+    expect(await a.states(), ['pending']);
+  });
 
   test('pending work is sent in order, 32 at a time', () async {
     final a = await client('a');
@@ -709,12 +1002,28 @@ void main() {
   test('a batch stays under the request size bound', () async {
     final a = await client('a');
     await a.sync();
-    final long = 'x' * 60000;
-    for (var i = 0; i < 20; i++) {
-      await a.create(100 + i, 'Task $i', description: long);
+    // Descriptions are capped at 8,000 units, so only edits, which carry
+    // their base value as well, are large enough to reach the 1 MiB bound
+    // within 32 operations.
+    await a.create(100, 'Long', description: '€' * 8000);
+    final entity = SyncEntity(SyncEntityKind.task, [id(100)]);
+    for (var i = 0; i < 30; i++) {
+      final seen = await a.store.projection(entity);
+      await a.store.commitCommand(
+        operationId: id(5000 + i),
+        entity: entity,
+        command: 'task.edit',
+        patches: {
+          'description': FieldPatch(
+            seen.baseOf('description'),
+            (i.isEven ? '₹' : '€') * 8000,
+          ),
+        },
+        occurredAtUtc: start,
+      );
     }
     final batch = await a.store.pendingBatch();
-    expect(batch.length, inInclusiveRange(2, 19));
+    expect(batch.length, inInclusiveRange(2, 30));
     // The codec enforces the 1 MiB bound when it encodes.
     applyCodec.encodeRequest(
       ApplyRequest(cursor: (await a.store.checkpoint())!, operations: batch),
@@ -722,7 +1031,7 @@ void main() {
     a.worker.kick();
     await a.worker.settled();
     expect(a.worker.status.phase, SyncPhase.idle);
-    expect(server.batches.expand((b) => b), [for (var i = 1; i <= 20; i++) i]);
+    expect(server.batches.expand((b) => b), [for (var i = 1; i <= 31; i++) i]);
   });
 
   test('work committed during a pass is picked up by the next', () async {

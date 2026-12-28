@@ -128,6 +128,18 @@ final class AccountSyncState {
   final bool unreconciled;
 }
 
+/// How an entity identity ends: identities are canonical JSON with sorted
+/// keys, `{"key":[...],"kind":"task"}`. Comparing this suffix needs no JSON
+/// parse, so it cannot fail on the bare-UUID keys of other record kinds.
+String _kindSuffix(String kind) => ',"kind":${jsonEncode(kind)}}';
+
+/// SQL that is true when [column] holds an identity of [kind] (a literal
+/// enum name, never user input).
+String _ofKind(String column, String kind) {
+  final suffix = _kindSuffix(kind);
+  return "substr($column,-${suffix.length})='$suffix'";
+}
+
 /// Local-only foundation. No transport, auth or guest command path calls this.
 /// Every operation checks a persisted profile generation inside its transaction.
 final class AccountStore {
@@ -228,13 +240,22 @@ final class AccountStore {
   }
 
   /// Accepted state or local operations changed. Delivered after commit.
-  void _touched() =>
-      db.markTablesUpdated({db.accountOperations, db.accountRecords});
+  void _touched() => db.markTablesUpdated({
+    db.accountOperations,
+    db.accountRecords,
+    db.accountResolutions,
+    db.accountDismissed,
+  });
 
   /// Fires after every committed change to what [tasks] reads.
   Stream<void> watchChanges() => db
       .tableUpdates(
-        TableUpdateQuery.onAllTables([db.accountOperations, db.accountRecords]),
+        TableUpdateQuery.onAllTables([
+          db.accountOperations,
+          db.accountRecords,
+          db.accountResolutions,
+          db.accountDismissed,
+        ]),
       )
       .map((_) {});
 
@@ -247,12 +268,18 @@ final class AccountStore {
         final wanted = only == null
             ? null
             : SyncEntity(SyncEntityKind.task, [only]).identity;
+        // One task reads only its own rows: a save must not scan the
+        // workspace.
         final rows = await db
             .customSelect(
-              "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_json,'\$.entity.kind')='task' "
-              'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(envelope_json,'\$.entity.kind')='task'",
+              wanted == null
+                  ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                        "AND ${_ofKind('record_key', 'task')} "
+                        'UNION SELECT entity_key FROM account_operations '
+                        "WHERE ${_ofKind('entity_key', 'task')}"
+                  : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' AND record_key=?1 "
+                        'UNION SELECT entity_key FROM account_operations WHERE entity_key=?1',
+              variables: [if (wanted != null) Variable(wanted)],
             )
             .get();
         final times = {
@@ -263,7 +290,10 @@ final class AccountStore {
                     "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command')='task.create' "
                     'THEN h.occurred_at END) AS created '
                     'FROM account_command_history h JOIN account_operations o '
-                    'ON o.operation_id=h.operation_id GROUP BY h.entity_key',
+                    'ON o.operation_id=h.operation_id '
+                    '${wanted == null ? '' : 'WHERE h.entity_key=?1 '}'
+                    'GROUP BY h.entity_key',
+                    variables: [if (wanted != null) Variable(wanted)],
                   )
                   .get())
             row.read<String>('entity_key'): (
@@ -298,6 +328,52 @@ final class AccountStore {
         return List.unmodifiable(result);
       });
 
+  /// Every entity of [kind] this profile knows, downloaded or local,
+  /// including hidden ones, with its projection. One read transaction.
+  /// [ofTask] reads only the memberships of that task, through the index.
+  Future<List<(SyncEntity, AccountProjection)>> entities(
+    SyncEntityKind kind, {
+    String? ofTask,
+  }) => db.transaction(() async {
+    await _guard();
+    if (ofTask != null && kind != SyncEntityKind.membership) {
+      throw ArgumentError('Only memberships are read per task.');
+    }
+    // Identities are canonical JSON, {"key":[...],"kind":...}: a task's
+    // memberships share the prefix up to the comma after the task id. The
+    // kind is read from the short identity, never the whole envelope.
+    final prefix = ofTask == null ? null : '{"key":[${jsonEncode(ofTask)},';
+    final rows = await db
+        .customSelect(
+          prefix == null
+              ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                    "AND substr(record_key,-length(?1))=?1 "
+                    'UNION SELECT entity_key FROM account_operations '
+                    "WHERE substr(entity_key,-length(?1))=?1"
+              : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
+                    "AND record_key>=?2 AND record_key<?3 AND substr(record_key,-length(?1))=?1 "
+                    'UNION SELECT entity_key FROM account_operations '
+                    "WHERE entity_key>=?2 AND entity_key<?3 AND substr(entity_key,-length(?1))=?1",
+          variables: [
+            Variable(_kindSuffix(kind.name)),
+            if (prefix != null) ...[
+              Variable(prefix),
+              // The comma is followed in order by the hyphen.
+              Variable('${prefix.substring(0, prefix.length - 1)}-'),
+            ],
+          ],
+        )
+        .get();
+    final cache = <(String, int?, bool), AccountProjection>{};
+    return List.unmodifiable([
+      for (final row in rows)
+        if (jsonDecode(row.read<String>('entity_key')) case final Map key)
+          if (SyncEntity(kind, (key['key'] as List).cast<String>())
+              case final entity)
+            (entity, await _projection(entity, cache: cache)),
+    ]);
+  });
+
   Future<AccountCursor?> checkpoint() => db.transaction(() async {
     final state = await _guard();
     final epoch = state.readNullable<String>('server_epoch');
@@ -313,12 +389,17 @@ final class AccountStore {
         .customSelect('SELECT device_epoch,next_sequence FROM profile_metadata')
         .getSingle();
     final epoch = state.readNullable<String>('server_epoch');
+    // Work set aside under an earlier device identity never blocks: it is
+    // reported as unreconciled below and waits for review.
     final foreign = epoch == null
         ? const <QueryRow>[]
         : await db
               .customSelect(
-                "SELECT 1 FROM account_operations WHERE transport_state='pending' AND origin_server_epoch<>? LIMIT 1",
-                variables: [Variable(epoch)],
+                "SELECT 1 FROM account_operations WHERE transport_state='pending' AND origin_server_epoch<>? AND device_epoch=? LIMIT 1",
+                variables: [
+                  Variable(epoch),
+                  Variable(profile.read<String>('device_epoch')),
+                ],
               )
               .get();
     return AccountSyncState(
@@ -332,8 +413,11 @@ final class AccountStore {
       unreconciled:
           (await db
                   .customSelect(
-                    "SELECT 1 FROM account_operations WHERE transport_state='reconcile' OR (transport_state='pending' AND device_epoch<>?) LIMIT 1",
-                    variables: [Variable(profile.read<String>('device_epoch'))],
+                    'SELECT 1 FROM ($_setAsideSql) UNION ALL SELECT 1 FROM ($_candidatesSql) LIMIT 1',
+                    variables: [
+                      Variable(profile.read<String>('device_epoch')),
+                      Variable(profile.read<String>('device_epoch')),
+                    ],
                   )
                   .get())
               .isNotEmpty,
@@ -458,6 +542,451 @@ final class AccountStore {
     });
   }
 
+  /// Answers that end a decision: it no longer fits the server's state, or
+  /// the server cannot take it at all. Repeating it cannot help.
+  static const resolutionEnded = {
+    SyncFailureCode.recoveryChanged,
+    SyncFailureCode.replacementRejected,
+    SyncFailureCode.unsupportedProtocol,
+  };
+
+  /// Refusal while a keep mine / keep theirs decision is being sent.
+  static const choiceInFlight =
+      'A conflict choice is being sent. Try again once it has synced.';
+
+  /// Work of this file that waits for review: operations set aside under an
+  /// earlier identity, or sent but unconfirmed after the server changed,
+  /// and not dismissed. Takes the current device epoch.
+  static const _setAsideSql =
+      "SELECT o.operation_id,o.envelope_json FROM account_operations o WHERE "
+      "(o.transport_state='reconcile' OR (o.transport_state='pending' AND o.device_epoch<>?)) "
+      'AND NOT EXISTS (SELECT 1 FROM account_dismissed d WHERE d.operation_id=o.operation_id)';
+
+  /// Unresolved server recovery candidates of this file's own operations
+  /// with no decision waiting. Takes the current device epoch.
+  static const _candidatesSql =
+      "SELECT r.record_key,r.record_json FROM account_records r WHERE r.record_kind='recovery' "
+      "AND NOT EXISTS (SELECT 1 FROM account_records c WHERE c.record_kind='resolutions' AND c.record_key=r.record_key) "
+      "AND NOT EXISTS (SELECT 1 FROM account_resolutions q WHERE q.conflict_id=r.record_key AND q.state IN ('queued','sending','accepted')) "
+      "AND (json_extract(r.record_json,'\$.operation.device_epoch')=? "
+      "OR json_extract(r.record_json,'\$.operation.device_epoch') IN (SELECT device_epoch FROM account_operations))";
+
+  /// What waits for a keep mine / keep theirs choice: server recovery
+  /// candidates of this file's operations, then set-aside local work.
+  Future<({List<RecoveryRecord> candidates, List<AccountOperation> setAside})>
+  review() => db.transaction(() async {
+    await _guard();
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
+    final candidates = await db
+        .customSelect(
+          "$_candidatesSql ORDER BY json_extract(r.record_json,'\$.revision'),r.record_key",
+          variables: [Variable(device)],
+        )
+        .get();
+    final setAside = await db
+        .customSelect(
+          '$_setAsideSql ORDER BY o.rowid',
+          variables: [Variable(device)],
+        )
+        .get();
+    return (
+      candidates: [
+        for (final row in candidates)
+          decodeAccountRecovery(jsonDecode(row.read<String>('record_json'))),
+      ],
+      setAside: [
+        for (final row in setAside)
+          decodeAccountOperation(jsonDecode(row.read<String>('envelope_json'))),
+      ],
+    );
+  });
+
+  /// Keeps set-aside work out of review and projection. Nothing is deleted.
+  Future<void> dismiss(String operationId, DateTime nowUtc) =>
+      db.transaction(() async {
+        await _guard();
+        final device =
+            (await db
+                    .customSelect('SELECT device_epoch FROM profile_metadata')
+                    .getSingle())
+                .read<String>('device_epoch');
+        final rows = await db
+            .customSelect(
+              'SELECT 1 FROM ($_setAsideSql) WHERE operation_id=?',
+              variables: [Variable(device), Variable(operationId)],
+            )
+            .get();
+        if (rows.isEmpty) throw StateError('Nothing to review here any more.');
+        _touched();
+        await db.customStatement('INSERT INTO account_dismissed VALUES(?,?)', [
+          operationId,
+          nowUtc.millisecondsSinceEpoch,
+        ]);
+      });
+
+  /// Queues keep theirs (no [command]: the server's value stays) or keep
+  /// mine ([command] sends the candidate's value over the current one) for
+  /// [candidateId]. The server's precondition is bound when it is sent.
+  /// Nothing is sent here.
+  Future<void> queueResolution(
+    String candidateId, {
+    String? command,
+    required DateTime nowUtc,
+  }) => db.transaction(() async {
+    final state = await _guard();
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
+    final open = await db
+        .customSelect(
+          '$_candidatesSql AND r.record_key=?',
+          variables: [Variable(device), Variable(candidateId)],
+        )
+        .get();
+    if (open.isEmpty) throw StateError('Nothing to review here any more.');
+    final candidate = decodeAccountRecovery(
+      jsonDecode(open.single.read<String>('record_json')),
+    );
+    final decision = {
+      ...await _binding(candidate),
+      'command': command,
+      // Keep mine sends the candidate's value over the current one.
+      'value': candidate.operation.patches[candidate.group]!.value,
+    };
+    final id = const Uuid().v4();
+    // Checks the decision as the request it will become.
+    final preview = _resolutionRequest(
+      candidate,
+      decision,
+      cursor: (
+        serverEpoch: state.read<String>('server_epoch'),
+        revision: state.read<int>('cursor'),
+      ),
+      operationId: id,
+      deviceEpoch: device,
+      sequence: 1,
+      occurredAtUtc: nowUtc,
+    );
+    if (preview.replacement case final replacement?
+        when !validLocalAccountCommand(replacement)) {
+      throw ArgumentError('This change cannot be kept as it is.');
+    }
+    _touched();
+    await db.customStatement(
+      'INSERT INTO account_resolutions(id,conflict_id,decision_json,queued_at) VALUES(?,?,?,?)',
+      [
+        id,
+        candidateId,
+        _json({'command': command, 'value': decision['value']}),
+        nowUtc.millisecondsSinceEpoch,
+      ],
+    );
+  });
+
+  /// The server's precondition for deciding [candidate] now: the current
+  /// downloaded record and every unresolved held successor of the same
+  /// device that names its operation, transitively, which stay held.
+  Future<Map<String, Object?>> _binding(RecoveryRecord candidate) async {
+    final shadow = await db
+        .customSelect(
+          "SELECT record_json FROM account_records WHERE record_kind='records' AND record_key=?",
+          variables: [Variable(candidate.operation.entity.identity)],
+        )
+        .get();
+    final observed = shadow.isEmpty
+        ? null
+        : decodeAccountShadow(
+            jsonDecode(shadow.single.read<String>('record_json')),
+          ).fields;
+    final others = [
+      for (final row
+          in await db
+              .customSelect(
+                "SELECT record_json FROM account_records r WHERE r.record_kind='recovery' AND r.record_key<>? "
+                "AND NOT EXISTS (SELECT 1 FROM account_records c WHERE c.record_kind='resolutions' AND c.record_key=r.record_key)",
+                variables: [Variable(candidate.id)],
+              )
+              .get())
+        decodeAccountRecovery(jsonDecode(row.read<String>('record_json'))),
+    ];
+    final reached = {candidate.operation.operationId};
+    final held = <RecoveryRecord>[];
+    for (var grew = true; grew;) {
+      grew = false;
+      for (final other in others) {
+        final op = other.operation;
+        if (other.disposition != FieldDisposition.held ||
+            op.deviceEpoch != candidate.operation.deviceEpoch ||
+            held.contains(other)) {
+          continue;
+        }
+        final names = {
+          for (final patch in op.patches.values)
+            if (patch.base case PredecessorBase(:final operationId))
+              operationId,
+          for (final dependency in op.dependencies) dependency.operationId,
+        };
+        if (names.any(reached.contains)) {
+          held.add(other);
+          reached.add(op.operationId);
+          grew = true;
+        }
+      }
+    }
+    return {
+      'observed_fields': observed == null
+          ? null
+          : {
+              for (final entry in observed.entries)
+                entry.key: {
+                  'revision': entry.value.revision,
+                  'value': entry.value.value,
+                },
+            },
+      'held': [
+        for (final h in held) {'id': h.id, 'revision': h.revision},
+      ],
+    };
+  }
+
+  static ResolveRecoveryRequest _resolutionRequest(
+    RecoveryRecord candidate,
+    Map<String, Object?> decision, {
+    required AccountCursor cursor,
+    required String operationId,
+    required String deviceEpoch,
+    required int sequence,
+    required DateTime occurredAtUtc,
+  }) {
+    final observed = decision['observed_fields'] as Map?;
+    final command = decision['command'] as String?;
+    final request = ResolveRecoveryRequest(
+      cursor: cursor,
+      operationId: operationId,
+      deviceEpoch: deviceEpoch,
+      sequence: sequence,
+      conflictId: candidate.id,
+      expectedConflictRevision: candidate.revision,
+      observedFields: observed == null
+          ? null
+          : {
+              for (final MapEntry(:key, :value) in observed.entries)
+                key as String: AcceptedField(
+                  (value as Map)['revision'] as int,
+                  value['value'],
+                ),
+            },
+      choice: command == null ? RecoveryChoice.discard : RecoveryChoice.replace,
+      replacement: command == null
+          ? null
+          : AccountOperation(
+              operationId: operationId,
+              deviceEpoch: deviceEpoch,
+              sequence: sequence,
+              entity: candidate.operation.entity,
+              command: command,
+              patches: {
+                candidate.group: FieldPatch(
+                  switch (observed?[candidate.group]) {
+                    null => const AbsentBase(),
+                    final Map field => ObservedBase(
+                      field['revision'] as int,
+                      field['value'],
+                    ),
+                    _ => throw const FormatException('Invalid decision.'),
+                  },
+                  decision['value'],
+                ),
+              },
+              provenance: {'occurred_at': occurredAtUtc.millisecondsSinceEpoch},
+            ),
+      heldChoices: [
+        for (final h in decision['held'] as List)
+          HeldRecoveryChoice(
+            (h as Map)['id'] as String,
+            h['revision'] as int,
+            HeldChoice.keepHeld,
+          ),
+      ],
+    );
+    resolveRecoveryCodec.encodeRequest(request);
+    return request;
+  }
+
+  /// The decision to send next, at [cursor]: the one whose outcome is not
+  /// known yet, again, or the oldest queued one once every earlier command
+  /// of this identity is accepted. That one takes the next sequence now.
+  Future<ResolveRecoveryRequest?> nextResolution(
+    AccountCursor cursor,
+  ) => db.transaction(() async {
+    await _guard();
+    final sending = await db
+        .customSelect(
+          "SELECT request_json FROM account_resolutions WHERE state='sending'",
+        )
+        .get();
+    if (sending.isNotEmpty) {
+      final sent = resolveRecoveryCodec.decodeRequest(
+        jsonDecode(sending.single.read<String>('request_json')),
+      );
+      return ResolveRecoveryRequest(
+        cursor: cursor,
+        operationId: sent.operationId,
+        deviceEpoch: sent.deviceEpoch,
+        sequence: sent.sequence,
+        conflictId: sent.conflictId,
+        expectedConflictRevision: sent.expectedConflictRevision,
+        observedFields: sent.observedFields,
+        choice: sent.choice,
+        replacement: sent.replacement,
+        heldChoices: sent.heldChoices,
+      );
+    }
+    final profile = await db
+        .customSelect('SELECT * FROM profile_metadata')
+        .getSingle();
+    final device = profile.read<String>('device_epoch');
+    final waiting = await db
+        .customSelect(
+          "SELECT 1 FROM account_operations WHERE transport_state='pending' AND device_epoch=? LIMIT 1",
+          variables: [Variable(device)],
+        )
+        .get();
+    if (waiting.isNotEmpty) return null;
+    while (true) {
+      final queued = await db
+          .customSelect(
+            "SELECT q.*,r.record_json FROM account_resolutions q LEFT JOIN account_records r ON r.record_kind='recovery' AND r.record_key=q.conflict_id "
+            "WHERE q.state='queued' ORDER BY q.rowid LIMIT 1",
+          )
+          .get();
+      if (queued.isEmpty) return null;
+      final row = queued.single;
+      final recordJson = row.readNullable<String>('record_json');
+      final closed = recordJson == null
+          ? const <QueryRow>[]
+          : await db
+                .customSelect(
+                  "SELECT 1 FROM account_records WHERE record_kind='resolutions' AND record_key=?",
+                  variables: [Variable(row.read<String>('conflict_id'))],
+                )
+                .get();
+      if (recordJson == null || closed.isNotEmpty) {
+        // Closed meanwhile, here or on another device.
+        await db.customStatement(
+          "UPDATE account_resolutions SET state='refused',operation_id=?,request_json=NULL WHERE id=?",
+          [row.read<String>('id'), row.read<String>('id')],
+        );
+        continue;
+      }
+      final sequence = profile.read<int>('next_sequence');
+      final candidate = decodeAccountRecovery(jsonDecode(recordJson));
+      // Bound to what is downloaded now, not when it was queued: an earlier
+      // choice may have moved the record since.
+      final request = _resolutionRequest(
+        candidate,
+        {
+          ...(jsonDecode(row.read<String>('decision_json')) as Map)
+              .cast<String, Object?>(),
+          ...await _binding(candidate),
+        },
+        cursor: cursor,
+        operationId: const Uuid().v4(),
+        deviceEpoch: device,
+        sequence: sequence,
+        occurredAtUtc: DateTime.fromMillisecondsSinceEpoch(
+          row.read<int>('queued_at'),
+          isUtc: true,
+        ),
+      );
+      _touched();
+      await db.customStatement(
+        "UPDATE account_resolutions SET state='sending',operation_id=?,device_epoch=?,sequence=?,request_json=? WHERE id=?",
+        [
+          request.operationId,
+          device,
+          sequence,
+          jsonEncode(resolveRecoveryCodec.encodeRequest(request)),
+          row.read<String>('id'),
+        ],
+      );
+      await db.customStatement(
+        'UPDATE profile_metadata SET next_sequence=? WHERE singleton=1',
+        [sequence + 1],
+      );
+      return request;
+    }
+  });
+
+  /// Whether a keep mine / keep theirs decision waits to be sent.
+  Future<bool> resolutionQueued() async =>
+      (await db
+              .customSelect(
+                "SELECT 1 FROM account_resolutions WHERE state IN ('queued','sending') LIMIT 1",
+              )
+              .get())
+          .isNotEmpty;
+
+  /// Records the answer to [request]. Only [SyncFailureCode.unavailable]
+  /// leaves its outcome unknown: it stays in flight and is sent again
+  /// exactly. Every other refusal committed nothing, so its sequence is
+  /// given back; [resolutionEnded] answers end the decision, any other
+  /// refusal queues it again behind the worker's own handling.
+  Future<void> resolutionAnswered(
+    ResolveRecoveryRequest request,
+    SyncReply<ResolveRecoveryResult> reply,
+  ) => db.transaction(() async {
+    await _guard();
+    final rows = await db
+        .customSelect(
+          "SELECT id,device_epoch,sequence FROM account_resolutions WHERE state='sending' AND operation_id=?",
+          variables: [Variable(request.operationId)],
+        )
+        .get();
+    if (rows.isEmpty) return;
+    final row = rows.single;
+    _touched();
+    switch (reply) {
+      case SyncSuccess(:final value):
+        validateRecoveryResolutionReply(request, value);
+        await db.customStatement(
+          "UPDATE account_resolutions SET state='accepted' WHERE id=?",
+          [row.read<String>('id')],
+        );
+      case SyncFailure(code: SyncFailureCode.unavailable):
+        return;
+      case SyncFailure(:final code):
+        final profile = await db
+            .customSelect(
+              'SELECT device_epoch,next_sequence FROM profile_metadata',
+            )
+            .getSingle();
+        if (profile.read<String>('device_epoch') !=
+                row.read<String>('device_epoch') ||
+            profile.read<int>('next_sequence') !=
+                row.read<int>('sequence') + 1) {
+          throw StateError('Conflict choice sequence moved while in flight.');
+        }
+        await db.customStatement(
+          'UPDATE profile_metadata SET next_sequence=? WHERE singleton=1',
+          [row.read<int>('sequence')],
+        );
+        final ended = resolutionEnded.contains(code);
+        await db.customStatement(
+          ended
+              ? "UPDATE account_resolutions SET state='refused',device_epoch=NULL,sequence=NULL,request_json=NULL WHERE id=?"
+              : "UPDATE account_resolutions SET state='queued',operation_id=NULL,device_epoch=NULL,sequence=NULL,request_json=NULL WHERE id=?",
+          [row.read<String>('id')],
+        );
+    }
+  });
+
   /// Bind undo to this exact local operation. An equivalent or unsuccessful
   /// status change cannot authorize reversal of someone else's transition.
   Future<BulkTaskTarget?> undoTarget(AccountOperation original) async {
@@ -520,6 +1049,16 @@ final class AccountStore {
   }) => db.transaction(() async {
     await _guard();
     if (!occurredAtUtc.isUtc) throw ArgumentError('Expected UTC provenance.');
+    if ((await db
+            .customSelect(
+              "SELECT 1 FROM account_resolutions WHERE state='sending'",
+            )
+            .get())
+        .isNotEmpty) {
+      // Its sequence is taken and its outcome unknown: a later sequence
+      // could be left behind a gap if the server refused it.
+      throw StateError(choiceInFlight);
+    }
     final profile = await db
         .customSelect('SELECT * FROM profile_metadata')
         .getSingle();
@@ -816,6 +1355,7 @@ final class AccountStore {
         .customSelect('SELECT device_epoch,next_sequence FROM profile_metadata')
         .getSingle();
     var needsRecovery = state.read<int>('requires_recovery') != 0;
+    _forked = false;
     var revision = request.after.revision;
     var count = 0;
     for (final raw in groups) {
@@ -849,7 +1389,7 @@ final class AccountStore {
     }
     await db.customStatement(
       'UPDATE account_state SET cursor=?,requires_recovery=? WHERE singleton=1',
-      [revision, needsRecovery ? 1 : 0],
+      [revision, needsRecovery || _forked ? 1 : 0],
     );
   });
 
@@ -938,6 +1478,7 @@ final class AccountStore {
       }
       if (value['operation'] != null) {
         final operation = decodeAccountOperation(value['operation']);
+        await _releaseForked(operation);
         await _retainOriginal(operation);
         if (kind == 'recovery') {
           await _archiveRecovery(value, encoded, operation);
@@ -1094,7 +1635,73 @@ final class AccountStore {
     );
   });
 
-  Future<void> installSnapshot(DateTime nowUtc) => db.transaction(() async {
+  /// Gives this installation a new device identity, which the server has
+  /// already registered with no sequence consumed. Used when the current one
+  /// cannot continue: the server was restored under a new epoch, it holds
+  /// operations from this identity that this file never wrote (a copied or
+  /// restored profile), or it expects another sequence.
+  ///
+  /// Nothing is deleted or sent. Operations still pending under the earlier
+  /// identity are set aside: they are not uploaded, not shown as current
+  /// values and wait for review; acknowledged history stays as it is. New
+  /// commands start again at sequence 1.
+  Future<void> rotateIdentity(String deviceEpoch) => db.transaction(() async {
+    await _guard();
+    _touched();
+    await _rotate(deviceEpoch);
+  });
+
+  Future<void> _rotate(String deviceEpoch) async {
+    if (!isAccountUuid(deviceEpoch)) {
+      throw ArgumentError('Device epoch must be a lowercase UUID.');
+    }
+    final current = await db
+        .customSelect('SELECT device_epoch FROM profile_metadata')
+        .getSingle();
+    final used = await db
+        .customSelect(
+          'SELECT 1 FROM account_originals WHERE device_epoch=? '
+          'UNION ALL SELECT 1 FROM account_operations WHERE device_epoch=? '
+          'UNION ALL SELECT 1 FROM account_resolutions WHERE device_epoch=? LIMIT 1',
+          variables: [
+            Variable(deviceEpoch),
+            Variable(deviceEpoch),
+            Variable(deviceEpoch),
+          ],
+        )
+        .get();
+    if (current.read<String>('device_epoch') == deviceEpoch ||
+        used.isNotEmpty) {
+      throw StateError('Device identity already used.');
+    }
+    // Undelivered work holds no claim on a server identity: another copy
+    // of this file may have used the same one. Its envelopes stay.
+    await db.customStatement(
+      "DELETE FROM account_originals WHERE operation_id IN (SELECT operation_id FROM account_operations WHERE transport_state='pending' AND device_epoch=?)",
+      [current.read<String>('device_epoch')],
+    );
+    await db.customStatement(
+      'UPDATE profile_metadata SET device_epoch=?,next_sequence=1 WHERE singleton=1',
+      [deviceEpoch],
+    );
+    // A decision in flight is sent again under the new identity. If the
+    // server took it under the old one, it answers recoveryChanged.
+    await db.customStatement(
+      "UPDATE account_resolutions SET state='queued',operation_id=NULL,"
+      "device_epoch=NULL,sequence=NULL,request_json=NULL WHERE state='sending'",
+    );
+    await db.customStatement(
+      'UPDATE account_state SET requires_recovery=0 WHERE singleton=1',
+    );
+  }
+
+  /// Installs the staged snapshot. With [deviceEpoch], this installation
+  /// takes that new device identity in the same transaction (see
+  /// [rotateIdentity]); the worker passes one when the server epoch changed.
+  Future<void> installSnapshot(
+    DateTime nowUtc, {
+    String? deviceEpoch,
+  }) => db.transaction(() async {
     final state = await _guard();
     _touched();
     final stage = await db
@@ -1113,13 +1720,17 @@ final class AccountStore {
             manifest.at.revision < state.read<int>('cursor'))) {
       throw StateError('Incomplete or stale snapshot.');
     }
+    if (deviceEpoch != null) await _rotate(deviceEpoch);
+    _forked = false;
     final profile = await db
         .customSelect('SELECT * FROM profile_metadata')
         .getSingle();
     final oldEpoch = state.readNullable<String>('server_epoch');
     final needsRecovery =
-        state.read<int>('requires_recovery') != 0 ||
-        (oldEpoch != null && oldEpoch != manifest.at.serverEpoch) ||
+        deviceEpoch == null && state.read<int>('requires_recovery') != 0 ||
+        (deviceEpoch == null &&
+            oldEpoch != null &&
+            oldEpoch != manifest.at.serverEpoch) ||
         (manifest.deviceHighWaters[profile.read<String>('device_epoch')] ??
                 0) >=
             profile.read<int>('next_sequence');
@@ -1149,6 +1760,7 @@ final class AccountStore {
             (manifest.deviceHighWaters[operation.deviceEpoch] ?? 0)) {
           throw StateError('Snapshot original exceeds its device watermark.');
         }
+        await _releaseForked(operation);
         await _retainOriginal(operation);
         if (row.read<String>('record_kind') == 'recovery') {
           final previous = await db
@@ -1185,9 +1797,30 @@ final class AccountStore {
         manifest.at.serverEpoch,
         manifest.at.revision,
         _json(manifest.deviceHighWaters),
-        needsRecovery ? 1 : 0,
+        needsRecovery || _forked ? 1 : 0,
       ],
     );
+    if (oldEpoch != null && oldEpoch != manifest.at.serverEpoch) {
+      // A restored backend can lack changes the earlier one acknowledged.
+      // Those it does not show as consumed go to review with the rest of
+      // the earlier work instead of being silently dropped.
+      final acknowledged = await db
+          .customSelect(
+            "SELECT operation_id,device_epoch,sequence FROM account_operations WHERE transport_state='acknowledged' AND receipt_epoch IS NOT ?",
+            variables: [Variable(manifest.at.serverEpoch)],
+          )
+          .get();
+      for (final row in acknowledged) {
+        if (row.read<int>('sequence') >
+            (manifest.deviceHighWaters[row.read<String>('device_epoch')] ??
+                0)) {
+          await db.customStatement(
+            "UPDATE account_operations SET transport_state='reconcile' WHERE operation_id=?",
+            [row.read<String>('operation_id')],
+          );
+        }
+      }
+    }
     // Watermarks prove consumption only, never per-field acceptance. Preserve
     // all originals and receipts and require explicit reconciliation.
     for (final watermark in manifest.deviceHighWaters.entries) {
@@ -1215,9 +1848,9 @@ final class AccountStore {
         final rows = await db
             .customSelect(
               "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_json,'\$.entity.kind')='milestone' "
+              "AND ${_ofKind('record_key', 'milestone')} "
               'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(envelope_json,'\$.entity.kind')='milestone'",
+              "WHERE ${_ofKind('entity_key', 'milestone')}",
             )
             .get();
         final visible = <String>{};
@@ -1280,12 +1913,22 @@ final class AccountStore {
         jsonDecode(rows.single.read<String>('record_json')),
       );
     }
+    // Only this identity's operations take part, in their local order.
+    // Work set aside by an earlier identity (see [rotateIdentity]) restarts
+    // no sequence here and is never shown as a current value.
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
     final operations = await db
         .customSelect(
-          'SELECT * FROM account_operations WHERE entity_key=? '
+          'SELECT * FROM account_operations o WHERE entity_key=? AND device_epoch=? '
+          'AND NOT EXISTS (SELECT 1 FROM account_dismissed d WHERE d.operation_id=o.operation_id) '
           '${beforeSequence == null ? '' : 'AND sequence < ? '}ORDER BY sequence',
           variables: [
             Variable(entity.identity),
+            Variable(device),
             if (beforeSequence != null) Variable(beforeSequence),
           ],
         )
@@ -1772,8 +2415,8 @@ final class AccountStore {
     final rows = await db
         .customSelect(
           "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-          "AND json_extract(record_json,'\$.entity.kind')='tag' "
-          "UNION SELECT entity_key FROM account_operations WHERE json_extract(envelope_json,'\$.entity.kind')='tag'",
+          "AND ${_ofKind('record_key', 'tag')} "
+          "UNION SELECT entity_key FROM account_operations WHERE ${_ofKind('entity_key', 'tag')}",
         )
         .get();
     for (final row in rows) {
@@ -1949,6 +2592,39 @@ final class AccountStore {
     await db.customStatement('DELETE FROM account_snapshot_records');
     await db.customStatement('DELETE FROM account_snapshot_pages');
     await db.customStatement('DELETE FROM account_snapshot');
+  }
+
+  /// Set while a download is stored when it showed that another copy of
+  /// this file used the current identity: see [_releaseForked].
+  bool _forked = false;
+
+  /// Before a downloaded original is retained: a local operation that the
+  /// server never acknowledged and that holds the same identity and
+  /// sequence under another operation was written by another copy of this
+  /// file. It gives up its claim on that identity; its envelope stays for
+  /// review. Under the current identity this also needs a new one.
+  Future<void> _releaseForked(AccountOperation operation) async {
+    final forked = await db
+        .customSelect(
+          'SELECT o.operation_id,p.device_epoch=m.device_epoch AS current '
+          'FROM account_originals o '
+          'JOIN account_operations p ON p.operation_id=o.operation_id '
+          'CROSS JOIN profile_metadata m '
+          "WHERE o.device_epoch=? AND o.sequence=? AND o.operation_id<>? AND p.transport_state='pending'",
+          variables: [
+            Variable(operation.deviceEpoch),
+            Variable(operation.sequence),
+            Variable(operation.operationId),
+          ],
+        )
+        .get();
+    for (final row in forked) {
+      await db.customStatement(
+        'DELETE FROM account_originals WHERE operation_id=?',
+        [row.read<String>('operation_id')],
+      );
+      if (row.read<bool>('current')) _forked = true;
+    }
   }
 
   Future<void> _retainOriginal(AccountOperation operation) async {
