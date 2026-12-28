@@ -24,6 +24,9 @@ history transport and all client paths in these diagrams remain unfinished.
 have real server tests. The domain description limit exceeds the current wire
 byte cap; representation parity remains an account-activation gate. No native
 account storage, authentication or replication component is enabled.
+(Superseded by B2 on 28 December 2026: account descriptions are capped at
+8,000 UTF-16 units on both sides, which replaces the parity gate; see
+[full replication](#full-replication-b2).)
 
 20 October adds atomic due creation/edits, preserving none/date/timed tuples,
 original bases, completion history and same-group conflicts. Cross-runtime
@@ -280,10 +283,10 @@ Decisions taken for the points the transport left open:
   does, uploads stay blocked behind it, because sequences cannot be
   skipped; setting such an operation aside belongs with recovery.
 
-Not done in the worker yet: recovery itself (a new snapshot after an expired
-cursor, a changed server epoch, missing local history, and operations left
-in the `reconcile` state), which milestone 3.4 owns; realtime hints; and a
-limit on how long `blocked` or `retrying` may last before the user is told.
+Recovery, keep mine / keep theirs choices and full command scope arrived
+with B2; see [full replication](#full-replication-b2). Not done in the
+worker: realtime hints (the re-plan keeps polling only), and a limit on how
+long `blocked` or `retrying` may last before the user is told.
 
 Still unchecked from the transport work:
 
@@ -312,9 +315,10 @@ Still unchecked from the transport work:
   it, otherwise the downloaded revision, otherwise absent. If a changed
   field no longer shows what the editor opened with, the save is refused
   and the draft kept, as in the guest editor.
-- **Scope.** Title, description, priority, estimate, due and status. Tags,
-  milestones, saved views, deletion, repeating tasks, reminders and snooze
-  are refused with an error; nothing is dropped silently. A task this
+- **Scope.** Since B2, every Phase 2 entity: task fields, tags and task
+  tags, milestones and their order, saved views, the default view,
+  deletion and undo. Repeating tasks, reminders and snooze are refused with
+  an error; nothing is dropped silently (their protocol state is B3). A task this
   device has only downloaded has no creation time, because the protocol
   does not replicate one; it is shown as the Unix epoch.
 - **No task before the first snapshot.** The store refuses a command until
@@ -350,10 +354,113 @@ adapter. Release and profile builds ignore the values.
 synthetic account, builds the debug package with the four values, forwards
 the backend port with `adb reverse`, installs and launches it. `peer`
 acts as a second device and `stop` deletes the account and the session.
+With the preview running under `flutter run` on two devices,
+`dart run tool/drive_preview_devices.dart <vm-a> <vm-b> <step>` drives
+both through their debug VM service URIs: it finds the one
+`AccountTaskRepository` and `AccountSyncWorker` in each app and evaluates
+calls on them (steps `state`, `commands`, `conflict`, `settle`, `cap`). It
+prints task lines and sync states, never tokens.
 
 Not done: sign-in does not open this path, the guest profile and the
-account profile cannot be switched at run time, and recovery states only
-show a sentence.
+account profile cannot be switched at run time, and recovery states other
+than the conflict list only show a sentence.
+
+## Full replication (B2)
+
+Delivered on branch `claude/b2-full-replication` (PR 62), 28 and 29 December
+2026. Checked against local PostgreSQL with two and more clients, and on 29
+December in one scripted run of the development preview on the Android 11
+emulator and Windows (debug builds, one synthetic account, local stack),
+driven by `tool/drive_preview_devices.dart` through each app's debug VM
+service ([evidence](../verification/phase-3.md)). Not on a physical device or
+a release build.
+
+**Commands.** `AccountTaskRepository` sends every command the task screen
+has through the worker: task fields, deletion (one bulk intent) and undo of
+a deletion that has synced, tags (create, rename, delete, a task's tags),
+milestones (create, edit, delete, order), saved views and the default view.
+A child of work the server has not accepted yet, such as a tag on a task
+created offline, names the operation that creates it, so the server applies
+them in order. Undo needs the deletion's receipt: before that it says
+"Undo is available once the deletion has synced." Repeating tasks,
+reminders and snooze stay refused for accounts.
+
+**Descriptions.** At most 8,000 UTF-16 units, with no control character
+other than tab, line feed and carriage return; NUL and unpaired surrogates
+were already refused. Every remaining unit takes at most three bytes of
+JSON, so the largest edit (base and new value) stays near 48 KB, under the
+64 KiB operation bound. The client (`accountDescriptionProblem`) and the
+server (`sync_private.valid_description`, migration
+`20261228000100_account_description_cap.sql`) apply the same rule to new
+decisions; accepted values are unchanged. The guest limit is unchanged. This
+replaces the representation-parity gate.
+
+**Recovery in the worker.**
+
+- An expired cursor downloads a fresh snapshot of the same server epoch,
+  once per pass; pending work stays pending.
+- A build for a new server epoch registers a new device identity there,
+  then installs that epoch's snapshot together with the identity in one
+  transaction. A build for the old epoch still stops in `recoveryRequired`
+  and its notice says the backend was restored.
+- A copied or restored file (the server's high water is past this file,
+  another operation holds the same sequence, or a sequence gap) registers
+  and takes a new identity. Work it had not delivered is set aside: never
+  uploaded, never shown as a current value, never deleted, and listed for
+  review.
+- Changes an earlier backend acknowledged but a restored one lacks go to
+  review rather than being dropped.
+
+**Keep mine / keep theirs.** When the server keeps another device's value
+and holds this device's change aside, or work is set aside after a copy,
+the task screen says "N changes wait for your choice." with a **Review**
+button. Each item shows what it is about, the field, this device's value
+and the value kept now.
+
+- *Keep theirs* closes the server's candidate (`discard`) or dismisses
+  set-aside work.
+- *Keep mine* sends this device's value over the current one (`replace`
+  with the current value as base), or re-issues set-aside work against
+  today's values and then dismisses it.
+- A choice is queued in the local file (schema v4, `account_resolutions`)
+  and sent by the worker once earlier work is accepted. Its precondition
+  (the downloaded record and every held successor, which stay held) is
+  bound when it is sent, and the worker downloads between two choices, so
+  choices made together each see what the earlier one changed.
+- Its sequence is taken only when it is sent. While its answer is unknown,
+  it is sent again exactly, and new edits are refused with "A conflict
+  choice is being sent. Try again once it has synced." An answer that says
+  the conflict changed or the value is refused ends the choice, gives the
+  sequence back and returns the item to the list.
+- Only conflicts on this file's own operations are listed. Keep mine is not
+  offered where the server needs a new creation (a create or name
+  collision) or for an edit to something deleted meanwhile; those can be
+  kept theirs.
+
+**Polling.** A completed pass schedules the next one after the poll interval
+(30 seconds for a signed-in profile, 10 for the preview, 60 by default). A
+local save calls `kick`, the app being shown calls `resume` and being hidden
+calls `suspend`. There are no realtime hints.
+
+**Scale.** `test/account_scale_test.dart` captures 10,000 tasks, uploads them,
+downloads them on a fresh device and times whole-workspace reads, against
+the in-memory fake server. It asserts correctness only and runs as its own
+CI step (`--dart-define=MEASURE_SCALE=true`); ordinary `flutter test` skips
+it. Measuring it found two costs that grew with the workspace on every save:
+no index for one entity's operations or history, and kind filters that
+parsed every operation's envelope. Schema v4 adds
+`account_operations(entity_key, device_epoch, sequence)` and
+`account_command_history(entity_key)`, and kind filters read the short
+identity instead. On the development PC (28 December 2026) capturing 10,000
+tasks one command each took 122 s (11 ms per save at the start, 14 ms at
+10,000; before the fix the run had not finished capturing after 15 minutes),
+uploading them 32.5 s, and downloading them on a fresh device 2.5 s; one edit
+there took 41 ms. The CI runner (Ubuntu) took 69 s, 20.8 s, 1.6 s and 15 ms
+for the same steps. The whole-workspace read still projects every task: 8.1 s
+to 11.0 s at 10,000 tasks on the development PC (5.3 s to 7.3 s on CI), and the task screen reads it again after every
+change. That is the measured risk the plan named, not a gate; an
+incremental read model is the follow-up. Milestone children are still found
+by projecting every milestone.
 
 ## Sync from a signed-in session
 
@@ -568,7 +675,7 @@ asks for sign-in. Only when the kept record cannot be opened does the
 guest profile stay, with **Try again** in the account menu. Sign-out also
 asks the Auth server to end the session, without waiting. Backup and reminders stay
 with the guest profile. The account profile has the read model's scope:
-scalar task fields only.
+every Phase 2 entity except repeating tasks, reminders and snooze.
 
 The credential store needs a screen lock on Android: without one, sign-in
 cannot start and says so.

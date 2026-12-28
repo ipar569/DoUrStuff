@@ -6,7 +6,110 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B1 closes 3.2 and 3.3 locally, 27 December 2026
+## Current handoff — B2 full replication (S3), 29 December 2026
+
+Branch `claude/b2-full-replication` from `origin/main` at `3912588`, PR 62.
+Batch B2 of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):
+automated two-client checks against local PostgreSQL during the work, and
+one scripted device run at the end. What it does and its limits are in
+[full replication (B2)](../architecture/phase-3-sync.md#full-replication-b2).
+
+Delivered:
+
+- **Every command through the worker.** Task fields, tags, task tags,
+  milestones and their order, saved views and the default view, deletion
+  and undo of a synced deletion. Repeating tasks, reminders and snooze
+  stay refused for accounts (B3).
+- **Snapshot and epoch recovery in the worker.** An expired cursor installs
+  a fresh snapshot; a build for a new server epoch moves there with a new
+  device identity; a copied or restored file takes a new identity and sets
+  its undelivered work aside for review.
+- **Keep mine / keep theirs.** "N changes wait for your choice." with a
+  **Review** list; each choice is queued durably (schema v4,
+  `account_resolutions`), its precondition bound when it is sent, and the
+  worker downloads between choices.
+- **Polling** after a completed pass (30 s signed in, 10 s preview), on a
+  local save and when the app is shown; no realtime hints.
+- **Description cap** of 8,000 UTF-16 units without control characters
+  other than tab, line feed and carriage return, on the client and in
+  migration `20261228000100_account_description_cap.sql`. It replaces the
+  representation-parity gate.
+- **Scale test** `test/account_scale_test.dart` (10,000 tasks; timings only,
+  its own CI step). Measuring it led to schema v4's two indexes and kind
+  filters on the short identity; without them capture had not finished in
+  15 minutes.
+- The preview notice no longer says tags, steps, saved views and delete are
+  unavailable.
+
+Schema v4 is new in this batch (`drift_schemas/drift_schema_v4.json`;
+earlier snapshots unchanged): `account_resolutions` and the indexes
+`account_operations_entity` and `account_command_history_entity`.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (128 files) |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 563 passed, 1 skipped (the scale test, which runs only with `MEASURE_SCALE`) |
+| `python tool/test_backend_worker.py` (local stack) | PASS: two workers converged; a lost answer and a crash after commit each made one revision (13 uploads); an invalid token halted the worker; a copied file took a new identity and set its work aside; an expired cursor recovered through a new snapshot; a new server epoch stopped the old build and moved the new one; tags, milestones, views, the default view, deletion and undo reached a fresh client; keep mine and keep theirs settled a two-client conflict. Server epoch unchanged afterwards (`23319a55-…`) |
+| `flutter test --dart-define=MEASURE_SCALE=true test/account_scale_test.dart`, development PC | Passed in 3 min 8 s. Capture 10,000 tasks 121.8 s; whole-workspace read 11.0 s; upload 32.5 s; download on a fresh device 2.5 s; read there 8.1 s; one edit 41 ms; read after it 9.7 s |
+| The same step on CI (Ubuntu, run 52282330241 at `3554114`) | Capture 69.1 s; read 7.3 s; upload 20.8 s; download 1.6 s; read 5.3 s; one edit 15 ms; read after it 5.3 s |
+| CI at `3554114` | quality, android and windows passed |
+
+**Device run, 29 December 2026.** The development preview on the Android 11
+emulator (A, `emulator-5554`) and on Windows (B), both debug builds under
+`flutter run` on one synthetic account against the local stack
+(`tool/run_account_preview.py start`), driven by
+`tool/drive_preview_devices.dart` through each app's VM service. Choices on
+A were made by tapping the app's own buttons (`adb shell input tap`).
+
+| Step | Result |
+| --- | --- |
+| `state` | Both idle, empty |
+| `commands` | PASS. A created a tag, two tasks and two steps; B showed them. B completed a step and saved a default view; A showed both after 1 s. B deleted a task and undid it once the deletion had synced; A showed it back after 0 s. A renamed the tag and deleted the view; B showed both after 9 s (its 10 s poll). Both ended with the same lines: `Groceries\|todo\|none\|House\|Milk*+Bread` and `Old task` |
+| `conflict` | PASS. With both workers suspended, A set title "Groceries from A" and priority High, B "Groceries from B" and Low; B synced first. A then listed `Task "Groceries from B" · Priority: mine High, kept Low` and `· Title: mine Groceries from A, kept Groceries from B`, and the screen showed "2 changes wait for your choice." with **Review** |
+| Choices on A (taps) | **Review** opened "Changes to review" with both items; **Keep theirs** on Priority removed it from the list; **Keep mine** on Title closed the list |
+| `settle` | PASS. Nothing waits on A; B and A both show `Groceries from A\|todo\|low\|House\|Milk*+Bread` (0 s each: the choices had synced in the seconds before the step started); A is reconciled |
+| `cap` | PASS. On A, an 8,000-unit description saved; 8,001 was refused with "In an account, a description can have at most 8,000 characters." |
+| Final `state` | Both idle, not waiting; the same two lines on both |
+
+Cleanup: both `flutter run` sessions and the Windows debug app stopped,
+`tool/run_account_preview.py stop` deleted the synthetic account, session
+and built package, the Windows `development-preview` folder was deleted,
+the emulator was shut down, and the server epoch was unchanged with no
+synthetic users left. The package installed on the emulator still embeds
+the synthetic account's token until it expires (within the hour): reinstall
+a normal build before using it.
+
+Known limits, recorded in the architecture note:
+
+- The whole-workspace read takes 8 to 11 s at 10,000 tasks on the
+  development PC and runs after every change; an incremental read model is
+  the follow-up. Milestone children are found by projecting every
+  milestone.
+- Undo of a deletion waits until it has synced; there is no offline undo of
+  an unsent deletion.
+- Snapshots of an old epoch still count toward the bounds.
+- Keep mine is not offered for a create or name collision, or for an edit
+  to something deleted meanwhile; held successors always stay held.
+- While a choice's answer is unknown, new edits are refused.
+- Only conflicts on this file's own operations are listed; no realtime
+  hints.
+
+Not verified: a physical device or release build (B5); B showing A's
+8,000-unit description (the driver's lines do not include descriptions;
+the worker check covers description transport); propagation time after a
+choice (the step started after it had synced); the scale test on a device.
+
+### Next
+
+1. B3 (S4 and protocol v3): sign-in entry, one-time guest copy, status UI,
+   sign-out with local removal, recurrence and reminder state in the
+   protocol with their server migrations. B2's device run is done, so B3
+   gets its own single run.
+2. B4 (local UI) in parallel; B5 (S5, R1 and all installed-device checks)
+   last.
+
+## Handoff — B1 closes 3.2 and 3.3 locally, 27 December 2026
 
 Branch `claude/b1-close-sign-in` from `origin/main` at `3d58a89`. Batch B1
 of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):

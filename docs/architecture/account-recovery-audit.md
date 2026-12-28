@@ -39,7 +39,12 @@ are not account operations and must never be uploaded unchanged. Local journal
 transactions, bulk edits and undo still need account-aware bases/dependencies
 and pending projection before the guest-only guard can change.
 
-Representation gates remain: native descriptions allow 100,000 UTF-16 units
+B2 (28 December 2026) closed the description part: account descriptions are
+capped at 8,000 UTF-16 units on both sides, so every valid edit fits one
+operation, and the native client now projects every entity, keeps set-aside
+work, and offers keep mine / keep theirs for server recovery candidates
+([full replication](phase-3-sync.md#full-replication-b2)). The text that follows
+records the gates as they stood. Representation gates remain: native descriptions allow 100,000 UTF-16 units
 while an account operation is limited to 64 KiB; PostgreSQL JSONB cannot carry
 embedded NUL and normalizes raw number spellings; remaining Unicode/value/depth
 parity and historical/future timezone rules need explicit evidence. Never
