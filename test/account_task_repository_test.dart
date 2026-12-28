@@ -398,6 +398,65 @@ void main() {
   });
 
   test(
+    'a description accepted before the cap does not block other edits',
+    () async {
+      final (a, aTasks) = await client('a');
+      await a.sync();
+      await aTasks.saveTask(TaskDraft(title: 'Old notes', description: 'x'));
+      await a.sync();
+      // As the server kept it from before the cap: accepted values stay.
+      final long = 'a' * 9000;
+      final key = server.shadows.keys.single;
+      final shadow = server.shadows[key]!;
+      server.shadows[key] = ShadowRecord(
+        entity: shadow.entity,
+        fields: {
+          ...shadow.fields,
+          'description': AcceptedField(
+            shadow.fields['description']!.revision,
+            long,
+          ),
+        },
+      );
+      // A new device downloads it in its first snapshot.
+      final (b, tasks) = await client('b');
+      await b.sync();
+      final task = (await tasks.readWorkspace()).tasks.single;
+      expect(task.description, long);
+      final renamed = await tasks.saveTask(
+        TaskDraft.from(task)..title = 'Renamed',
+        base: task,
+      );
+      await tasks.setCompleted(task.id, completed: true);
+      expect(renamed.description, long);
+      // Changing the description itself is still checked.
+      final now = (await tasks.readWorkspace()).tasks.single;
+      await expectLater(
+        tasks.saveTask(
+          TaskDraft.from(now)..description = '${long}b',
+          base: now,
+        ),
+        throwsArgumentError,
+      );
+      final sent = (await operations(b)).map((o) => o['command']).toList();
+      expect(sent, ['task.edit', 'task.status']);
+      await b.sync();
+      expect(
+        (await operations(b)).map((o) => o['state']),
+        everyElement('acknowledged'),
+      );
+      // The server (whose value was changed above without a new revision, so
+      // no other device is read here) has both edits and the description.
+      final kept = server.shadows.values.single.fields;
+      expect(
+        (kept['title']!.value, kept['description']!.value),
+        ('Renamed', long),
+      );
+      expect((kept['status_group']!.value as Map)['status'], 'completed');
+    },
+  );
+
+  test(
     'tags, milestones, views, deletion and undo reach another device',
     () async {
       final (a, tasks) = await client('a');
@@ -608,6 +667,47 @@ void main() {
       {for (final t in (await other.readWorkspace()).tasks) t.title},
       {'From B', 'Second set aside'},
     );
+  });
+
+  test('kept set-aside work still names the pending work it needs', () async {
+    final (a, tasks) = await client('a');
+    final (b, other) = await client('b');
+    await a.sync();
+    final home = await tasks.saveTag('Home');
+    expect(await a.sync(), SyncPhase.idle);
+    // Not sent before the copy is found out: both are set aside.
+    await tasks.saveTask(TaskDraft(title: 'Tagged', tagIds: [home]));
+    var once = true;
+    server.refuse = (call) {
+      if (call != 'apply' || !once) return null;
+      once = false;
+      return SyncFailureCode.sequenceGap;
+    };
+    expect(await a.sync(), SyncPhase.idle);
+    final list = await tasks.conflicts();
+    expect(list, hasLength(2));
+    final create = list.singleWhere((c) => c.field.contains('Deleted or not'));
+    await tasks.keepMine(create.id);
+    await tasks.keepMine(list.singleWhere((c) => c != create).id);
+    // The tag and the set-aside originals keep their rows under the first
+    // identity.
+    final all = await operations(a);
+    final pending = [
+      for (final o in all)
+        if (o['device_epoch'] != all.first['device_epoch']) o,
+    ];
+    expect(pending.map((o) => o['command']), ['task.create', 'task.tag']);
+    expect(
+      (pending.last['dependencies'] as List).map(
+        (d) => (d as Map)['operation_id'],
+      ),
+      [pending.first['operation_id']],
+      reason: 'the tag names the re-issued creation',
+    );
+    expect(await a.sync(), SyncPhase.idle);
+    expect(await b.sync(), SyncPhase.idle);
+    final seen = (await other.readWorkspace()).tasks.single;
+    expect((seen.title, seen.tags.single.id), ('Tagged', home));
   });
 
   test('choices made together bind to what the earlier one changed', () async {

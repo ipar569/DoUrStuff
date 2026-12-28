@@ -49,8 +49,8 @@ earlier snapshots unchanged): `account_resolutions` and the indexes
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed (128 files) |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 563 passed, 1 skipped (the scale test, which runs only with `MEASURE_SCALE`) |
-| `python tool/test_backend_worker.py` (local stack) | PASS: two workers converged; a lost answer and a crash after commit each made one revision (13 uploads); an invalid token halted the worker; a copied file took a new identity and set its work aside; an expired cursor recovered through a new snapshot; a new server epoch stopped the old build and moved the new one; tags, milestones, views, the default view, deletion and undo reached a fresh client; keep mine and keep theirs settled a two-client conflict. Server epoch unchanged afterwards (`23319a55-…`) |
+| `flutter test --no-pub` | 565 passed, 1 skipped (the scale test, which runs only with `MEASURE_SCALE`); 563 before the review fixes |
+| `python tool/test_backend_worker.py` (local stack, rerun after the review fixes) | PASS: two workers converged; a lost answer and a crash after commit each made one revision (13 uploads); an invalid token halted the worker; a copied file took a new identity and set its work aside; an expired cursor recovered through a new snapshot; a new server epoch stopped the old build and moved the new one; tags, milestones, views, the default view, deletion and undo reached a fresh client; keep mine and keep theirs settled a two-client conflict. Server epoch unchanged afterwards (`23319a55-…`) |
 | `flutter test --dart-define=MEASURE_SCALE=true test/account_scale_test.dart`, development PC | Passed in 3 min 8 s. Capture 10,000 tasks 121.8 s; whole-workspace read 11.0 s; upload 32.5 s; download on a fresh device 2.5 s; read there 8.1 s; one edit 41 ms; read after it 9.7 s |
 | The same step on CI (Ubuntu, run 52282330241 at `3554114`) | Capture 69.1 s; read 7.3 s; upload 20.8 s; download 1.6 s; read 5.3 s; one edit 15 ms; read after it 5.3 s |
 | CI at `3554114` | quality, android and windows passed |
@@ -94,6 +94,25 @@ Known limits, recorded in the architecture note:
 - While a choice's answer is unknown, new edits are refused.
 - Only conflicts on this file's own operations are listed; no realtime
   hints.
+
+Independent review of the whole batch at `88bc3dd` found nothing blocking
+and no data loss or invariant break. Fixed from it, with tests that fail
+without the fix:
+
+- A task whose accepted description is over the cap (accepted before it)
+  could not be edited at all, because every save checked the whole
+  description. Now only a new or changed description is checked.
+- Kept set-aside child work (a task's tag, a milestone order) dropped the
+  dependency on the pending work it needs; only creations kept it. Now
+  only plain edits name nothing.
+
+Also from it: queued choices are sent in queue order (`rowid`), not by the
+device clock; kind filters compare the canonical identity suffix instead of
+parsing the key as JSON, which could fail on the bare-UUID keys of other
+record kinds if a query plan changed. Left as a recorded limit: new edits
+are refused while a choice's answer is unknown, for as long as the device
+is offline after sending it. Letting edits queue behind the choice is the
+follow-up.
 
 Not verified: a physical device or release build (B5); B showing A's
 8,000-unit description (the driver's lines do not include descriptions;

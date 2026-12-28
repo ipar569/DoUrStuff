@@ -128,6 +128,18 @@ final class AccountSyncState {
   final bool unreconciled;
 }
 
+/// How an entity identity ends: identities are canonical JSON with sorted
+/// keys, `{"key":[...],"kind":"task"}`. Comparing this suffix needs no JSON
+/// parse, so it cannot fail on the bare-UUID keys of other record kinds.
+String _kindSuffix(String kind) => ',"kind":${jsonEncode(kind)}}';
+
+/// SQL that is true when [column] holds an identity of [kind] (a literal
+/// enum name, never user input).
+String _ofKind(String column, String kind) {
+  final suffix = _kindSuffix(kind);
+  return "substr($column,-${suffix.length})='$suffix'";
+}
+
 /// Local-only foundation. No transport, auth or guest command path calls this.
 /// Every operation checks a persisted profile generation inside its transaction.
 final class AccountStore {
@@ -262,9 +274,9 @@ final class AccountStore {
             .customSelect(
               wanted == null
                   ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-                        "AND json_extract(record_key,'\$.kind')='task' "
+                        "AND ${_ofKind('record_key', 'task')} "
                         'UNION SELECT entity_key FROM account_operations '
-                        "WHERE json_extract(entity_key,'\$.kind')='task'"
+                        "WHERE ${_ofKind('entity_key', 'task')}"
                   : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' AND record_key=?1 "
                         'UNION SELECT entity_key FROM account_operations WHERE entity_key=?1',
               variables: [if (wanted != null) Variable(wanted)],
@@ -335,15 +347,15 @@ final class AccountStore {
         .customSelect(
           prefix == null
               ? "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-                    "AND json_extract(record_key,'\$.kind')=?1 "
+                    "AND substr(record_key,-length(?1))=?1 "
                     'UNION SELECT entity_key FROM account_operations '
-                    "WHERE json_extract(entity_key,'\$.kind')=?1"
+                    "WHERE substr(entity_key,-length(?1))=?1"
               : "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-                    "AND record_key>=?2 AND record_key<?3 AND json_extract(record_key,'\$.kind')=?1 "
+                    "AND record_key>=?2 AND record_key<?3 AND substr(record_key,-length(?1))=?1 "
                     'UNION SELECT entity_key FROM account_operations '
-                    "WHERE entity_key>=?2 AND entity_key<?3 AND json_extract(entity_key,'\$.kind')=?1",
+                    "WHERE entity_key>=?2 AND entity_key<?3 AND substr(entity_key,-length(?1))=?1",
           variables: [
-            Variable(kind.name),
+            Variable(_kindSuffix(kind.name)),
             if (prefix != null) ...[
               Variable(prefix),
               // The comma is followed in order by the hyphen.
@@ -851,7 +863,7 @@ final class AccountStore {
       final queued = await db
           .customSelect(
             "SELECT q.*,r.record_json FROM account_resolutions q LEFT JOIN account_records r ON r.record_kind='recovery' AND r.record_key=q.conflict_id "
-            "WHERE q.state='queued' ORDER BY q.queued_at,q.rowid LIMIT 1",
+            "WHERE q.state='queued' ORDER BY q.rowid LIMIT 1",
           )
           .get();
       if (queued.isEmpty) return null;
@@ -1836,9 +1848,9 @@ final class AccountStore {
         final rows = await db
             .customSelect(
               "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-              "AND json_extract(record_key,'\$.kind')='milestone' "
+              "AND ${_ofKind('record_key', 'milestone')} "
               'UNION SELECT entity_key FROM account_operations '
-              "WHERE json_extract(entity_key,'\$.kind')='milestone'",
+              "WHERE ${_ofKind('entity_key', 'milestone')}",
             )
             .get();
         final visible = <String>{};
@@ -2403,8 +2415,8 @@ final class AccountStore {
     final rows = await db
         .customSelect(
           "SELECT record_key AS entity_key FROM account_records WHERE record_kind='records' "
-          "AND json_extract(record_key,'\$.kind')='tag' "
-          "UNION SELECT entity_key FROM account_operations WHERE json_extract(entity_key,'\$.kind')='tag'",
+          "AND ${_ofKind('record_key', 'tag')} "
+          "UNION SELECT entity_key FROM account_operations WHERE ${_ofKind('entity_key', 'tag')}",
         )
         .get();
     for (final row in rows) {

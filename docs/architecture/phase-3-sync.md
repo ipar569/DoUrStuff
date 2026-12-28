@@ -392,8 +392,10 @@ JSON, so the largest edit (base and new value) stays near 48 KB, under the
 64 KiB operation bound. The client (`accountDescriptionProblem`) and the
 server (`sync_private.valid_description`, migration
 `20261228000100_account_description_cap.sql`) apply the same rule to new
-decisions; accepted values are unchanged. The guest limit is unchanged. This
-replaces the representation-parity gate.
+decisions; accepted values are unchanged, and a task whose accepted
+description is over the cap can still be edited: only a new or changed
+description is checked. The guest limit is unchanged. This replaces the
+representation-parity gate.
 
 **Recovery in the worker.**
 

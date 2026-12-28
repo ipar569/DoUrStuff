@@ -233,7 +233,9 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
           for (final MapEntry(key: group, value: value) in values.entries)
             group: FieldPatch(current.baseOf(group), value),
         },
-        dependencies: command.endsWith('.create') ? dependencies : const [],
+        // A plain edit names nothing; creations and child commands (a task's
+        // tag, a milestone order) keep naming the pending work they need.
+        dependencies: command.endsWith('.edit') ? const [] : dependencies,
         occurredAtUtc: now,
       );
     }
@@ -610,8 +612,12 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     RecurrenceScope scope = RecurrenceScope.thisOccurrence,
   }) async {
     draft.validate();
-    final problem = accountDescriptionProblem(draft.description);
-    if (problem != null) throw ArgumentError(problem);
+    // Only a new or changed description is checked: one the server accepted
+    // before the cap is kept and must not block edits of other fields.
+    if (base == null || draft.description != base.description) {
+      final problem = accountDescriptionProblem(draft.description);
+      if (problem != null) throw ArgumentError(problem);
+    }
     if (draft.repeat != null || draft.reminders.isNotEmpty) {
       throw ArgumentError(unavailable);
     }
