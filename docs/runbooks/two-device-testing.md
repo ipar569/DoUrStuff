@@ -8,7 +8,9 @@ what happened for every line; a step that was not done is "not run".
 
 **Prepare.** Note the build folder's `build.json`, the phone's model, Android
 version and time zone, and the Windows version. Export a backup of any tasks
-already in the Windows app: the package uses the same data folder. The phone
+already in the Windows app: the package uses the same data folder. Turn
+reminders off in an unpackaged Windows build and stop using it: the package
+cannot cancel notifications the other one scheduled. The phone
 needs a screen lock. An app installed from a debug build must be removed
 first, with its data.
 
@@ -28,10 +30,10 @@ and the local Auth server must allow the release address.
 
 | Step | Expect |
 | --- | --- |
+| Start a sign-in on the phone and cancel it on the GitHub page | The app says so and stays usable |
 | Sign in on the phone through GitHub | The browser returns to the app; the guest task was not uploaded |
 | Close the app, turn the internet off, open it | The account opens (the record was read back from the phone's Keystore) |
 | Sign in on the PC, with the app open | The browser returns to the same window, not a second one |
-| Start a sign-in and cancel it on the GitHub page | The app says so and stays usable |
 
 ## 3. Twenty changes
 
@@ -61,7 +63,7 @@ and **Keep mine** ends the same on both.
 
 | Step | Expect |
 | --- | --- |
-| Phone, Android 13 or later: turn reminders on | Android asks for permission. Deny: the app says so. Allow it in Android's settings: reminders work |
+| Phone, Android 13 or later: turn reminders on | Android asks for permission. Deny: the app says so. Allow it in Android's settings and turn reminders on again: they stay on |
 | Reminder in 5 minutes, app closed from the recent apps | It appears, possibly some minutes late |
 | Tap it | The task opens |
 | Another one: **Snooze 1 hour** | The task shows one snooze an hour ahead |

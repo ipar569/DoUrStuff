@@ -60,7 +60,7 @@ must have a migration before a build that needs it is installed.
 Weekly while it is in use, and before each migration:
 
 ```powershell
-supabase db dump --linked --data-only --use-copy --schema auth,sync_private --file dourstuff-<date>.sql
+supabase db dump --linked --data-only --use-copy --schema auth,sync_private --file "$HOME\dourstuff-<date>.sql"
 ```
 
 The file holds task text and sign-in data in the clear: keep it encrypted and
@@ -75,8 +75,9 @@ devices kept working and send what they saved.
 **The database went back in time** (restored from a backup or a dump). The
 devices are ahead of it, so it must become a new server incarnation:
 
-1. For a new or emptied project, apply the migrations, then load the dump
-   with `psql`, as one transaction:
+1. These steps are for the **same project**: the app keeps one account folder
+   per project address. For an emptied database, apply the migrations, then
+   load the dump with `psql`, as one transaction:
 
    ```sql
    begin;
@@ -98,9 +99,12 @@ devices are ahead of it, so it must become a new server incarnation:
 `tool/rehearse_backend_restore.py` does steps 1 and 2 on every backend change
 in CI, in an empty database.
 
-**The project is gone and there is no dump.** Export a backup from the device
-with the newest tasks, deploy a new project, install new builds (they start
-signed out), sign in and restore the backup file into the account.
+**The project is gone.** A new project has a new address, so work that a
+device had not sent stays in the old account folder, which the new build does
+not open. First export a backup on **every** device with the old build. Then
+deploy a new project (loading a dump as in step 1, if there is one), install
+new builds (they start signed out), sign in and restore the backup files into
+the account.
 
 **A leaked key or lost device.** The publishable key is public. For a lost
 device, end its sessions in Auth, Users. Rotate the database password or the

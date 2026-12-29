@@ -53,9 +53,11 @@ jobs:
           import json
           images = json.load(open('supabase/images.lock.json'))['images']
           for name in ('db', 'kong', 'auth', 'rest'):
-              print(images[name]['repo_digests'][0], images[name]['repo_tags'][0])
+              # GitHub's registry serves the same digests, without the limit
+              # the other one puts on shared CI machines.
+              print(images[name]['repo_digests'][0].replace('public.ecr.aws', 'ghcr.io'), images[name]['repo_tags'][0])
           PY
-          xargs -P 4 -L 1 sh -c 'docker pull --quiet "$0" && docker tag "$0" "$1"' < images.txt
+          xargs -P 4 -L 1 sh -c 'for wait in 10 30 0; do docker pull --quiet "$0" && break; sleep $wait; done; docker tag "$0" "$1"' < images.txt
       - name: Start the stack with all migrations
         # The output names this stack's keys: throwaway, but not worth a log.
         run: '"$RUNNER_TEMP/supabase/supabase" start -x studio,realtime,storage-api,imgproxy,postgres-meta,mailpit,edge-runtime,logflare,vector,supavisor > start.log 2>&1 || { grep -i error start.log; exit 1; }'

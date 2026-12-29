@@ -56,9 +56,14 @@ def main():
     backend.add_argument('--guest-only', action='store_true', help='a build without a backend')
     parser.add_argument('--flutter', default='flutter')
     args = parser.parse_args()
-    flutter = shutil.which(args.flutter)
-    require(flutter, 'Flutter not found')
-    dart = Path(flutter).with_name(Path(flutter).name.replace('flutter', 'dart'))
+    found = shutil.which(args.flutter)
+    require(found, 'Flutter not found')
+    # Absolute: Windows does not start a program from a relative path here.
+    flutter = Path(found).resolve()
+    dart = flutter.with_name(flutter.name.replace('flutter', 'dart'))
+    pinned = (ROOT / '.flutter-version').read_text().strip()
+    used = re.search(r'"frameworkVersion":\s*"([^"]+)"', run([flutter, '--version', '--machine'], capture_output=True))
+    require(used and used.group(1) == pinned, f'A release is built with Flutter {pinned}: pass it as --flutter')
 
     require(not run(['git', 'status', '--porcelain'], capture_output=True),
             'Commit or put aside your changes first: a release is built from a commit')
@@ -99,7 +104,7 @@ def main():
     (work / 'build.json').write_text(json.dumps({
         'commit': commit,
         'version': version,
-        'flutter': (ROOT / '.flutter-version').read_text().strip(),
+        'flutter': pinned,
         'schema': int(constant('lib/data/local/database.dart', r'^const localSchemaVersion = (\d+)')),
         'last_migration': sorted((ROOT / 'supabase/migrations').glob('*.sql'))[-1].name,
         'backend': origin,
