@@ -83,7 +83,7 @@ devices are ahead of it, so it must become a new server incarnation:
    begin;
    set local session_replication_role = replica;
    delete from sync_private.backend_state;
-   \i dourstuff-<date>.sql
+   \i 'C:/Users/<you>/dourstuff-<date>.sql'
    update sync_private.backend_state set server_epoch = gen_random_uuid();
    commit;
    ```
@@ -104,7 +104,8 @@ device had not sent stays in the old account folder, which the new build does
 not open. First export a backup on **every** device with the old build. Then
 deploy a new project (loading a dump as in step 1, if there is one), install
 new builds (they start signed out), sign in and restore the backup files into
-the account.
+the account. After loading a dump, choose the backup's version where a task
+differs: the default keeps the older one from the dump.
 
 **A leaked key or lost device.** The publishable key is public. For a lost
 device, end its sessions in Auth, Users. Rotate the database password or the

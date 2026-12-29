@@ -33,7 +33,7 @@ Delivered:
 | Check | Result |
 | --- | --- |
 | `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
-| `flutter test --no-pub` | 720 passed |
+| `flutter test --no-pub` | 719 passed, 1 skipped |
 | `run_backend_suites.py --part server`, in CI and on the local stack | Passed: 23 steps, each captured reply also checked with the Dart wire rules |
 | CI, `run_backend_suites.py --part client` | Passed: transport, worker, read model, sign-in, two local pulls, 27 local-command scenarios |
 | CI, `rehearse_backend_restore.py` | Passed: dump, empty database, load, new epoch; the account signed in and had its task; the old epoch was refused |
