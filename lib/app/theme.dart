@@ -32,6 +32,16 @@ class AppTokens extends ThemeExtension<AppTokens> {
     sidebar: Color(0xff12151c),
   );
 
+  static const light = AppTokens(
+    priorityHigh: Color(0xffb3261e),
+    priorityMedium: Color(0xff855000),
+    priorityLow: Color(0xff0b5d9e),
+    success: Color(0xff146c43),
+    danger: Color(0xffb3261e),
+    muted: Color(0xff565e6d),
+    sidebar: Color(0xffeef0f6),
+  );
+
   @override
   AppTokens copyWith({
     Color? priorityHigh,
@@ -67,38 +77,93 @@ class AppTokens extends ThemeExtension<AppTokens> {
 
 extension AppTokensContext on BuildContext {
   AppTokens get tokens =>
-      Theme.of(this).extension<AppTokens>() ?? AppTokens.dark;
+      Theme.of(this).extension<AppTokens>() ??
+      (Theme.of(this).brightness == Brightness.dark
+          ? AppTokens.dark
+          : AppTokens.light);
+
+  /// [normal], or no time at all when the user asked for less motion.
+  Duration motion(Duration normal) =>
+      MediaQuery.disableAnimationsOf(this) ? Duration.zero : normal;
 }
 
-ThemeData buildDarkTheme() {
-  const tokens = AppTokens.dark;
-  final scheme =
-      ColorScheme.fromSeed(
-        seedColor: const Color(0xff8f9bff),
-        brightness: Brightness.dark,
-      ).copyWith(
-        primary: const Color(0xffa9b4ff),
-        onPrimary: const Color(0xff10163a),
-        primaryContainer: const Color(0xff2b3260),
-        onPrimaryContainer: const Color(0xffe0e4ff),
-        secondaryContainer: const Color(0xff262c4d),
-        onSecondaryContainer: const Color(0xffdfe3ff),
-        surface: const Color(0xff0f1218),
-        onSurface: const Color(0xffe8ebf2),
-        onSurfaceVariant: tokens.muted,
-        surfaceContainerLowest: const Color(0xff0c0e13),
-        surfaceContainerLow: const Color(0xff151922),
-        surfaceContainer: const Color(0xff1a1f29),
-        surfaceContainerHigh: const Color(0xff202632),
-        surfaceContainerHighest: const Color(0xff272e3b),
-        outline: const Color(0xff727c8e),
-        outlineVariant: const Color(0xff2a313d),
-        error: tokens.danger,
-        onError: const Color(0xff3b0a10),
-      );
+/// The highlight colour of buttons, selection and focus. Status, priority and
+/// error colours never follow it.
+enum AppAccent {
+  indigo('Indigo', Color(0xff8f9bff)),
+  teal('Teal', Color(0xff14b8a6)),
+  rose('Rose', Color(0xffe8638c)),
+  amber('Amber', Color(0xffd99a2b));
+
+  const AppAccent(this.label, this.seed);
+  final String label;
+  final Color seed;
+}
+
+ThemeData buildDarkTheme({AppAccent accent = AppAccent.indigo}) =>
+    _build(Brightness.dark, accent);
+
+ThemeData buildLightTheme({AppAccent accent = AppAccent.indigo}) =>
+    _build(Brightness.light, accent);
+
+ColorScheme _scheme(Brightness brightness, AppAccent accent, AppTokens tokens) {
+  final seeded = ColorScheme.fromSeed(
+    seedColor: accent.seed,
+    brightness: brightness,
+  );
+  final indigo = accent == AppAccent.indigo;
+  if (brightness == Brightness.light) {
+    return seeded.copyWith(
+      primary: indigo ? const Color(0xff3f4bb8) : null,
+      onPrimary: indigo ? Colors.white : null,
+      primaryContainer: indigo ? const Color(0xffdfe3ff) : null,
+      onPrimaryContainer: indigo ? const Color(0xff141c5a) : null,
+      secondaryContainer: indigo ? const Color(0xffe1e5fb) : null,
+      onSecondaryContainer: indigo ? const Color(0xff232a55) : null,
+      surface: const Color(0xfff7f8fc),
+      onSurface: const Color(0xff171a21),
+      onSurfaceVariant: tokens.muted,
+      surfaceContainerLowest: const Color(0xfff0f2f7),
+      surfaceContainerLow: Colors.white,
+      surfaceContainer: Colors.white,
+      surfaceContainerHigh: Colors.white,
+      surfaceContainerHighest: const Color(0xffe6e9f1),
+      outline: const Color(0xff747c8c),
+      outlineVariant: const Color(0xffd9dde7),
+      error: tokens.danger,
+      onError: Colors.white,
+    );
+  }
+  return seeded.copyWith(
+    primary: indigo ? const Color(0xffa9b4ff) : null,
+    onPrimary: indigo ? const Color(0xff10163a) : null,
+    primaryContainer: indigo ? const Color(0xff2b3260) : null,
+    onPrimaryContainer: indigo ? const Color(0xffe0e4ff) : null,
+    secondaryContainer: indigo ? const Color(0xff262c4d) : null,
+    onSecondaryContainer: indigo ? const Color(0xffdfe3ff) : null,
+    surface: const Color(0xff0f1218),
+    onSurface: const Color(0xffe8ebf2),
+    onSurfaceVariant: tokens.muted,
+    surfaceContainerLowest: const Color(0xff0c0e13),
+    surfaceContainerLow: const Color(0xff151922),
+    surfaceContainer: const Color(0xff1a1f29),
+    surfaceContainerHigh: const Color(0xff202632),
+    surfaceContainerHighest: const Color(0xff272e3b),
+    outline: const Color(0xff727c8e),
+    outlineVariant: const Color(0xff2a313d),
+    error: tokens.danger,
+    onError: const Color(0xff3b0a10),
+  );
+}
+
+ThemeData _build(Brightness brightness, AppAccent accent) {
+  final tokens = brightness == Brightness.dark
+      ? AppTokens.dark
+      : AppTokens.light;
+  final scheme = _scheme(brightness, accent, tokens);
   final base = ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
+    brightness: brightness,
     colorScheme: scheme,
   );
   final control = RoundedRectangleBorder(
@@ -110,7 +175,7 @@ ThemeData buildDarkTheme() {
         borderSide: BorderSide(color: color, width: width),
       );
   return base.copyWith(
-    extensions: const [tokens],
+    extensions: [tokens],
     scaffoldBackgroundColor: scheme.surface,
     textTheme: base.textTheme.copyWith(
       headlineMedium: base.textTheme.headlineMedium?.copyWith(

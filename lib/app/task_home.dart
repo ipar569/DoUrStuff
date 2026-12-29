@@ -1,24 +1,32 @@
-import '../data/local/reminder_reconciler.dart';
-import 'reminder_dialogs.dart';
-
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../domain/sync_conflict.dart';
-import '../domain/task.dart';
-import 'conflict_review.dart';
+import '../data/local/reminder_reconciler.dart';
+import '../data/reschedule.dart';
+import '../data/time_policy.dart';
 import '../domain/query.dart';
-import 'task_editor.dart';
-import 'query_editor.dart';
-import 'due_date_button.dart';
+import '../domain/quick_add.dart';
+import '../domain/sync_conflict.dart';
+import '../domain/tag_normalization.dart';
+import '../domain/task.dart';
+import 'app_requests.dart';
+import 'appearance.dart';
 import 'backup_dialog.dart';
 import 'calendar_view.dart';
+import 'command_palette.dart';
+import 'conflict_review.dart';
+import 'date_choices.dart';
+import 'diagnostics.dart';
+import 'due_date_button.dart';
+import 'editor_sheet.dart';
+import 'query_editor.dart';
+import 'reminder_dialogs.dart';
+import 'task_editor.dart';
 import 'task_tile.dart';
 import 'theme.dart';
-import 'diagnostics.dart';
 
 class TaskHome extends StatefulWidget {
   const TaskHome({
@@ -26,6 +34,10 @@ class TaskHome extends StatefulWidget {
     required this.repository,
     this.backupWriter,
     this.backupReader,
+    this.backupSaver,
+    this.appearance,
+    this.requests,
+    this.profileChanging = false,
     this.reminders,
     this.deviceZone = 'UTC',
     this.notice,
@@ -45,6 +57,17 @@ class TaskHome extends StatefulWidget {
   final ValueListenable<String>? notice;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
+  final BackupSaver? backupSaver;
+
+  /// The theme choice; null hides its setting.
+  final Appearance? appearance;
+
+  /// Notification taps and shared text to serve.
+  final AppRequests? requests;
+
+  /// Another profile may replace this one shortly, so a requested task that
+  /// is not here may still be in that one.
+  final bool profileChanging;
 
   /// Null where this platform has no reminder notifications.
   final ReminderReconciler? reminders;
@@ -85,6 +108,9 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   TaskQuery query = TaskQuery();
   String? activeView, error, loadError;
   CivilDate? captureDate;
+
+  /// The user asked to keep the quick-add text exactly as typed.
+  bool literal = false;
   bool saving = false, initialized = false, selecting = false;
   bool calendar = false;
   @override
@@ -92,6 +118,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _listen();
+    widget.requests?.addListener(_serve);
     timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -126,6 +153,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           }
           selected.removeWhere((id) => !w.tasks.any((t) => t.id == id));
         });
+        _serve();
       },
       onError: (Object failure, StackTrace stack) {
         reportFailure('task list', failure, stack);
@@ -136,6 +164,53 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         }
       },
     );
+  }
+
+  @override
+  void didUpdateWidget(TaskHome old) {
+    super.didUpdateWidget(old);
+    if (old.requests != widget.requests) {
+      old.requests?.removeListener(_serve);
+      widget.requests?.addListener(_serve);
+    }
+    // Dialogs cannot open during a build.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _serve());
+  }
+
+  /// Serves what a notification or another app asked for, once tasks are
+  /// loaded.
+  void _serve() {
+    final requests = widget.requests;
+    if (requests == null ||
+        !mounted ||
+        workspace == null ||
+        widget.profileChanging) {
+      return;
+    }
+    for (
+      var request = requests.next;
+      request != null;
+      request = requests.next
+    ) {
+      requests.done(request);
+      switch (request) {
+        case SharedText():
+          edit(null, draft: request.draft);
+        case TaskRequest(:final taskId, :final snooze):
+          final task = workspace!.tasks
+              .where((t) => t.id == taskId)
+              .firstOrNull;
+          if (task == null) {
+            message('That task is no longer here.');
+          } else if (snooze == null) {
+            edit(task);
+          } else if (!task.status.isOpen) {
+            message('That task is already closed.');
+          } else {
+            _snooze(task, DateTime.now().toUtc().add(snooze));
+          }
+      }
+    }
   }
 
   @override
@@ -150,6 +225,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.requests?.removeListener(_serve);
     subscription.cancel();
     timer.cancel();
     title.dispose();
@@ -188,12 +264,38 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     }
   }
 
+  QuickAdd get _parsed => literal
+      ? QuickAdd.literal(title.text)
+      : QuickAdd.parse(title.text, DateTime.now(), date: captureDate);
+
+  /// The due value the capture form would save.
+  Due _captureDue(QuickAdd parsed) {
+    final date = captureDate ?? parsed.date;
+    if (date == null) return const Due.none();
+    return parsed.time == null
+        ? Due.date(date)
+        : TimePolicy.resolve('$date', parsed.time!, widget.deviceZone);
+  }
+
+  /// The saved tag a typed name means; an underscore can stand for a space.
+  Tag? _tagNamed(String name) {
+    final tags = workspace?.tags ?? const <Tag>[];
+    for (final wanted in {name, name.replaceAll('_', ' ')}) {
+      final key = normalizedTagName(wanted);
+      for (final tag in tags) {
+        if (normalizedTagName(tag.name) == key) return tag;
+      }
+    }
+    return null;
+  }
+
   Future<void> capture() async {
     if (saving) {
       reportIgnored('quick add', 'an earlier save is still running');
       return;
     }
-    if (title.text.trim().isEmpty || title.text.trim().length > 500) {
+    final parsed = _parsed;
+    if (parsed.title.isEmpty || parsed.title.length > 500) {
       setState(() => error = 'Enter a title between 1 and 500 characters.');
       return;
     }
@@ -202,18 +304,27 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       error = null;
     });
     try {
+      final tagIds = <String>{
+        for (final name in parsed.tags)
+          _tagNamed(name)?.id ?? await widget.repository.saveTag(name),
+      };
       await widget.repository.saveTask(
         TaskDraft(
-          title: title.text,
-          due: captureDate == null ? const Due.none() : Due.date(captureDate),
+          title: parsed.title,
+          due: _captureDue(parsed),
+          priority: parsed.priority ?? TaskPriority.none,
+          tagIds: tagIds.toList(),
         ),
       );
       if (mounted) {
         title.clear();
         captureDate = null;
+        literal = false;
         captureFocus.requestFocus();
         message('Task saved on this device.');
       }
+    } on ArgumentError catch (failure) {
+      if (mounted) setState(() => error = '${failure.message}');
     } catch (failure, stack) {
       reportFailure('quick add', failure, stack);
       if (mounted) {
@@ -224,6 +335,50 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => saving = false);
     }
+  }
+
+  /// What quick add understood, before it is saved.
+  Widget capturePreview() {
+    final parsed = _parsed;
+    if (!parsed.hasDetails && !literal) return const SizedBox.shrink();
+    Widget part(IconData icon, String text) => Chip(
+      avatar: Icon(icon, size: 18),
+      label: Text(text),
+      visualDensity: VisualDensity.compact,
+    );
+    final l10n = MaterialLocalizations.of(context);
+    // The date button already shows a date chosen there.
+    final showDue = parsed.time != null || captureDate == null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(
+        key: const ValueKey('capture-preview'),
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (parsed.hasDetails) ...[
+            if (_captureDue(parsed) case final due
+                when due.kind != 'none' && showDue)
+              part(
+                Icons.event_outlined,
+                friendlyDue(due, DateTime.now(), l10n),
+              ),
+            if (parsed.priority case final priority?)
+              part(Icons.flag_outlined, '${priority.name} priority'),
+            for (final name in parsed.tags)
+              part(
+                Icons.label_outline,
+                _tagNamed(name)?.name ?? '$name (new tag)',
+              ),
+          ],
+          TextButton(
+            onPressed: saving ? null : () => setState(() => literal = !literal),
+            child: Text(literal ? 'Read dates and tags' : 'Keep as typed'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget captureForm() => LayoutBuilder(
@@ -238,8 +393,12 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         readOnly: saving,
         maxLength: 500,
         onSubmitted: (_) => capture(),
+        onChanged: (text) => setState(() {
+          if (text.isEmpty) literal = false;
+        }),
         decoration: InputDecoration(
           labelText: 'What needs doing?',
+          hintText: 'Pay rent tomorrow 5pm #home !high',
           prefixIcon: const Icon(Icons.add_circle_outline),
           counterText: '',
           errorText: error,
@@ -267,84 +426,223 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: compact
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [input, const SizedBox(height: 12), actions],
-                )
-              : Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (compact) ...[
+                input,
+                capturePreview(),
+                const SizedBox(height: 12),
+                actions,
+              ] else ...[
+                Row(
                   children: [
                     Expanded(child: input),
                     const SizedBox(width: 16),
                     actions,
                   ],
                 ),
+                capturePreview(),
+              ],
+            ],
+          ),
         ),
       );
     },
   );
 
-  Future<void> edit(Task? task) async {
-    final saved = await Navigator.push<bool>(
+  Future<void> edit(Task? task, {TaskDraft? draft}) async {
+    final saved = await showEditorSheet<bool>(
       context,
-      MaterialPageRoute(
-        builder: (_) => TaskEditor(
-          repository: widget.repository,
-          task: task,
-          reminderZone: widget.deviceZone,
-        ),
+      TaskEditor(
+        repository: widget.repository,
+        task: task,
+        draft: draft,
+        reminderZone: widget.deviceZone,
       ),
     );
     if (saved == true) message('Task saved on this device.');
   }
 
-  Future<void> toggle(Task task) async {
+  /// The task as committed now, which can be newer than the last read shown.
+  Future<Task?> _fresh(String id) async =>
+      (await widget.repository.watchTasks().first)
+          .where((t) => t.id == id)
+          .firstOrNull;
+
+  /// Puts back what [task] was before it was closed, moved or skipped, unless
+  /// it changed again since [after]. Reopening an occurrence takes back the
+  /// next one it added.
+  Future<void> _putBack(Task task, Task after) async {
+    await widget.repository.saveTask(TaskDraft.from(task), base: after);
+    final snoozed = task.snoozedUntil;
+    if (task.status.isOpen &&
+        !after.status.isOpen &&
+        snoozed != null &&
+        snoozed.isAfter(DateTime.now())) {
+      await widget.repository.snoozeTask(task.id, snoozed);
+    }
+  }
+
+  /// Runs one change of [task] and offers to undo exactly that change.
+  Future<void> _change(
+    Task task,
+    String done,
+    Future<void> Function() action, {
+    String failed = 'Change could not be saved. Please try again.',
+  }) async {
     if (!busyTasks.add(task.id)) return;
     setState(() {});
     try {
-      await widget.repository.setCompleted(
-        task.id,
-        completed: task.status != TaskStatus.completed,
-      );
-      final updated = workspace?.tasks
-          .where((t) => t.id == task.id)
-          .firstOrNull;
-      // Read committed state before offering a guarded undo, including cancelled/in-progress.
-      final after = updated?.status == task.status
-          ? (await widget.repository.watchTasks().first)
-                .where((t) => t.id == task.id)
-                .firstOrNull
-          : updated;
+      await action();
+      // Read committed state before offering a guarded undo.
+      final after = await _fresh(task.id);
       message(
-        'Status saved.',
-        undo: after == null
-            ? null
-            : () => run(() async {
-                await widget.repository.saveTask(
-                  TaskDraft.from(task),
-                  base: after,
-                );
-              }),
+        done,
+        undo: after == null ? null : () => run(() => _putBack(task, after)),
       );
+    } on UnsupportedError catch (e) {
+      message(e.message ?? 'Not available.');
     } catch (error, stack) {
-      reportFailure('status change', error, stack);
-      message('Change could not be saved. Please try again.');
+      reportFailure('task change', error, stack);
+      message(failed);
     } finally {
       busyTasks.remove(task.id);
       if (mounted) setState(() {});
     }
   }
 
-  Future<void> remove(Iterable<String> ids) async {
+  Future<void> toggle(Task task) => _change(
+    task,
+    'Status saved.',
+    () => widget.repository.setCompleted(
+      task.id,
+      completed: task.status != TaskStatus.completed,
+    ),
+  );
+
+  Future<void> skip(Task task) => _change(
+    task,
+    'Occurrence skipped. The next one was added.',
+    () => widget.repository.skipOccurrence(task.id),
+  );
+
+  Future<void> askMove(Task task) async {
+    final day = await askNewDay(context, task);
+    if (day != null) await moveTo(task, day);
+  }
+
+  Future<void> moveTo(Task task, CivilDate day) {
+    final Due due;
+    try {
+      due = moveDue(task.due, day);
+    } on FormatException {
+      message('This task cannot be moved here. Edit it instead.');
+      return Future.value();
+    } on ArgumentError {
+      message('Choose another date.');
+      return Future.value();
+    }
+    final label = MaterialLocalizations.of(context)
+        .formatMediumDate(DateTime(day.year, day.month, day.day));
+    return _change(
+      task,
+      task.recurrence == null
+          ? 'Moved to $label.'
+          : 'Only this occurrence moved to $label.',
+      () => widget.repository.saveTask(
+        TaskDraft.from(task)..due = due,
+        base: task,
+      ),
+    );
+  }
+
+  Future<void> _snooze(Task task, DateTime until) async {
+    if (!until.isAfter(DateTime.now().toUtc())) {
+      message('Choose a time in the future.');
+      return;
+    }
+    final on = widget.reminders?.status.value.enabled ?? false;
+    await run(
+      () => widget.repository.snoozeTask(task.id, until),
+      success: on
+          ? 'Snoozed until ${localStamp(until)}. The due date is unchanged.'
+          : 'Snoozed until ${localStamp(until)}. Reminders are off on this device.',
+    );
+  }
+
+  /// Deletes one task. The open newest occurrence of a repeating task can go
+  /// alone or take the repeat with it.
+  Future<void> removeTask(Task task) async {
+    if (!task.status.isOpen || !(task.recurrence?.isHead ?? false)) {
+      return remove([task.id]);
+    }
+    final all = await showDialog<bool>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Delete repeating task?'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Delete only this occurrence'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete this and stop repeating'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (all == null) return;
+    // Nothing follows a deleted newest occurrence, so the repeat stops there
+    // and Undo brings both back.
+    if (all) return remove([task.id], confirm: false);
+    if (!busyTasks.add(task.id)) return;
+    setState(() {});
+    try {
+      await widget.repository.skipOccurrence(task.id);
+      final skipped = await _fresh(task.id);
+      final receipt = await widget.repository.deleteTasks([task.id]);
+      message(
+        'Occurrence deleted. The next one was added.',
+        undo: skipped == null
+            ? null
+            : () => run(() async {
+                await widget.repository.restoreTasks(receipt);
+                await _putBack(task, await _fresh(task.id) ?? skipped);
+              }, success: 'Task restored.'),
+      );
+    } catch (error, stack) {
+      reportFailure('delete', error, stack);
+      message('Delete could not be saved. Please check the task.');
+    } finally {
+      busyTasks.remove(task.id);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> remove(Iterable<String> ids, {bool confirm = true}) async {
     final keys = ids.toSet();
     if (keys.isEmpty) return;
-    if (!await confirmDialog(
-      context,
-      'Delete ${keys.length == 1 ? 'task' : '${keys.length} tasks'}?',
-      'Tasks and their checklists will be hidden. You can undo this deletion.',
-      'Delete',
-    )) {
-      return;
+    if (confirm) {
+      final repeating =
+          workspace?.tasks.any(
+            (t) => keys.contains(t.id) && (t.recurrence?.isHead ?? false),
+          ) ??
+          false;
+      if (!await confirmDialog(
+        context,
+        'Delete ${keys.length == 1 ? 'task' : '${keys.length} tasks'}?',
+        'Tasks and their checklists will be hidden. You can undo this deletion.'
+            '${repeating ? ' A repeating task among them stops repeating.' : ''}',
+        'Delete',
+      )) {
+        return;
+      }
     }
     try {
       final receipt = await widget.repository.deleteTasks(keys);
@@ -370,11 +668,9 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   }
 
   Future<void> filters() async {
-    final q = await Navigator.push<TaskQuery>(
+    final q = await showEditorSheet<TaskQuery>(
       context,
-      MaterialPageRoute(
-        builder: (_) => QueryEditor(query: query, tags: workspace?.tags ?? []),
-      ),
+      QueryEditor(query: query, tags: workspace?.tags ?? []),
     );
     if (q != null && mounted) {
       setState(() {
@@ -433,6 +729,170 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     ),
   );
 
+  void openBuiltIn(BuiltInView v) => setState(() {
+    calendar = false;
+    activeView = null;
+    query = TaskQuery(builtIn: v);
+    search.clear();
+    selected.clear();
+  });
+
+  void openView(SavedView v) => setState(() {
+    calendar = false;
+    activeView = v.id;
+    query = v.query.copy();
+    search.text = query.search;
+    selected.clear();
+  });
+
+  void openCalendar() => setState(() {
+    calendar = true;
+    selecting = false;
+    selected.clear();
+  });
+
+  void openReminders(ReminderReconciler reminders) => showDialog<void>(
+    context: context,
+    builder: (_) => ReminderSettingsDialog(reminders: reminders),
+  );
+
+  void openAppearance(Appearance appearance) => showDialog<void>(
+    context: context,
+    builder: (_) => AppearanceDialog(appearance: appearance),
+  );
+
+  void openBackup() => showDialog<void>(
+    context: context,
+    builder: (_) => BackupDialog(
+      repository: widget.repository,
+      writer: widget.backupWriter,
+      reader: widget.backupReader,
+      saver: widget.backupSaver,
+    ),
+  );
+
+  /// Starts a task due on [day] in the capture form.
+  void addOn(CivilDate day) {
+    setState(() => captureDate = day);
+    captureFocus.requestFocus();
+  }
+
+  bool _paletteOpen = false;
+  Future<void> openPalette() async {
+    // The shortcut also reaches this screen while the palette is open.
+    if (_paletteOpen) return;
+    _paletteOpen = true;
+    try {
+      await showCommandPalette(
+        context,
+        tasks: workspace?.tasks ?? const [],
+        onOpen: edit,
+        onAdd: (text) {
+          setState(() {
+            title.text = text;
+            literal = false;
+          });
+          capture();
+        },
+        commands: [
+          PaletteCommand(
+            'New task',
+            Icons.add,
+            captureFocus.requestFocus,
+            shortcut: 'Ctrl+N',
+          ),
+          PaletteCommand(
+            'New task with details',
+            Icons.edit_note,
+            () => edit(null),
+          ),
+          for (final v in BuiltInView.values)
+            PaletteCommand(
+              'Go to ${viewLabel(v)}',
+              Icons.list,
+              () => openBuiltIn(v),
+            ),
+          PaletteCommand(
+            'Go to Calendar',
+            Icons.calendar_month_outlined,
+            openCalendar,
+          ),
+          for (final v in workspace?.views ?? const <SavedView>[])
+            PaletteCommand(
+              'Go to view ${v.name}',
+              Icons.filter_alt_outlined,
+              () => openView(v),
+            ),
+          if (!calendar)
+            PaletteCommand(
+              'Filters & sort',
+              Icons.tune,
+              filters,
+              shortcut: 'Ctrl+F',
+            ),
+          PaletteCommand('Manage tags', Icons.label_outline, manageTags),
+          if (widget.reminders case final reminders?)
+            PaletteCommand(
+              'Reminders',
+              Icons.notifications_outlined,
+              () => openReminders(reminders),
+            ),
+          if (widget.appearance case final appearance?)
+            PaletteCommand(
+              'Appearance',
+              Icons.palette_outlined,
+              () => openAppearance(appearance),
+            ),
+          PaletteCommand('Back up data', Icons.save_alt, openBackup),
+        ],
+      );
+    } finally {
+      _paletteOpen = false;
+    }
+  }
+
+  /// What an empty list says: which kind of nothing this is.
+  ({IconData icon, String title, String detail}) get _empty {
+    if (workspace!.tasks.isEmpty) {
+      return (
+        icon: Icons.checklist_rounded,
+        title: 'Room for your next step.',
+        detail: 'Add your first task above. No sign-up needed.',
+      );
+    }
+    final plain =
+        activeView == null &&
+        TaskQuery(
+              builtIn: query.builtIn,
+              group: query.group,
+              sort: query.sort,
+              descending: query.descending,
+            ).encode() ==
+            query.encode();
+    return switch (query.builtIn) {
+      BuiltInView.today when plain => (
+        icon: Icons.wb_sunny_outlined,
+        title: 'Nothing due today.',
+        detail: 'Add a task above, or look ahead in Upcoming.',
+      ),
+      BuiltInView.upcoming when plain => (
+        icon: Icons.event_available_outlined,
+        title: 'Nothing coming up.',
+        detail: 'Tasks with a later due date appear here.',
+      ),
+      BuiltInView.overdue when plain => (
+        icon: Icons.task_alt,
+        title: 'Nothing overdue.',
+        detail: 'You are up to date.',
+      ),
+      _ => (
+        icon: Icons.search_off,
+        title: 'No tasks match these filters.',
+        detail: 'Change your search or reset the filters.',
+      ),
+    };
+  }
+
   Widget navigation({bool drawer = false}) {
     final open = counts(DateTime.now());
     return ListView(
@@ -464,13 +924,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                     ),
                   ),
             onTap: () {
-              setState(() {
-                calendar = false;
-                activeView = null;
-                query = TaskQuery(builtIn: v);
-                search.clear();
-                selected.clear();
-              });
+              openBuiltIn(v);
               if (drawer) Navigator.pop(context);
             },
           ),
@@ -479,11 +933,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           leading: const Icon(Icons.calendar_month_outlined),
           title: const Text('Calendar'),
           onTap: () {
-            setState(() {
-              calendar = true;
-              selecting = false;
-              selected.clear();
-            });
+            openCalendar();
             if (drawer) Navigator.pop(context);
           },
         ),
@@ -499,13 +949,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                   : Icons.filter_alt_outlined,
             ),
             onTap: () {
-              setState(() {
-                calendar = false;
-                activeView = v.id;
-                query = v.query.copy();
-                search.text = query.search;
-                selected.clear();
-              });
+              openView(v);
               if (drawer) Navigator.pop(context);
             },
           ),
@@ -552,10 +996,16 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             title: const Text('Reminders'),
             onTap: () {
               if (drawer) Navigator.pop(context);
-              showDialog<void>(
-                context: context,
-                builder: (_) => ReminderSettingsDialog(reminders: reminders),
-              );
+              openReminders(reminders);
+            },
+          ),
+        if (widget.appearance case final appearance?)
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Appearance'),
+            onTap: () {
+              if (drawer) Navigator.pop(context);
+              openAppearance(appearance);
             },
           ),
         ListTile(
@@ -563,14 +1013,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           title: const Text('Back up data'),
           onTap: () {
             if (drawer) Navigator.pop(context);
-            showDialog<void>(
-              context: context,
-              builder: (_) => BackupDialog(
-                repository: widget.repository,
-                writer: widget.backupWriter,
-                reader: widget.backupReader,
-              ),
-            );
+            openBackup();
           },
         ),
         Padding(
@@ -598,9 +1041,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width >= 1000 &&
-        MediaQuery.textScalerOf(context).scale(1) < 1.6;
+    final wide = isWide(context);
     final now = DateTime.now();
     final tokens = context.tokens;
     final tasks = calendar
@@ -619,430 +1060,458 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         if (!calendar)
           const SingleActivator(LogicalKeyboardKey.keyF, control: true):
               filters,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            openPalette,
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ExcludeSemantics(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primary,
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.check_rounded,
-                      size: 20,
-                      color: Theme.of(context).colorScheme.onPrimary,
+      // Shortcuts work before anything has been clicked.
+      child: Focus(
+        autofocus: true,
+        skipTraversal: true,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 10),
+                const Flexible(
+                  child: Text('DoUrStuff', overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Search and commands (Ctrl+K)',
+                icon: const Icon(Icons.manage_search),
+                onPressed: openPalette,
               ),
-              const SizedBox(width: 10),
-              const Flexible(
-                child: Text('DoUrStuff', overflow: TextOverflow.ellipsis),
+              ?widget.accountAction,
+              IconButton(
+                tooltip: 'Storage information',
+                icon: Icon(
+                  widget.inAccount
+                      ? Icons.cloud_outlined
+                      : Icons.cloud_off_outlined,
+                ),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    title: const Text('Saved on this device'),
+                    content: Text(
+                      widget.inAccount
+                          ? 'Everything here works offline. Changes are sent to '
+                                'your account when a connection is available.'
+                          : 'Everything here works offline and stays on this '
+                                'device.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(c),
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
-          actions: [
-            ?widget.accountAction,
-            IconButton(
-              tooltip: 'Storage information',
-              icon: Icon(
-                widget.inAccount
-                    ? Icons.cloud_outlined
-                    : Icons.cloud_off_outlined,
-              ),
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Saved on this device'),
-                  content: Text(
-                    widget.inAccount
-                        ? 'Everything here works offline. Changes are sent to '
-                              'your account when a connection is available.'
-                        : 'Everything here works offline and stays on this '
-                              'device.',
+          drawer: wide
+              ? null
+              : Drawer(child: SafeArea(child: navigation(drawer: true))),
+          body: SafeArea(
+            child: Row(
+              children: [
+                if (wide) ...[
+                  SizedBox(
+                    width: 264,
+                    child: Material(color: tokens.sidebar, child: navigation()),
                   ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c),
-                      child: const Text('Close'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        drawer: wide
-            ? null
-            : Drawer(child: SafeArea(child: navigation(drawer: true))),
-        body: SafeArea(
-          child: Row(
-            children: [
-              if (wide) ...[
-                SizedBox(
-                  width: 264,
-                  child: Material(color: tokens.sidebar, child: navigation()),
-                ),
-                const VerticalDivider(width: 1),
-              ],
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    // Keep the content column readable on very wide windows.
-                    final gutter = box.maxWidth > 968
-                        ? (box.maxWidth - 920) / 2
-                        : box.maxWidth < 600
-                        ? 16.0
-                        : 24.0;
-                    return CustomScrollView(
-                      slivers: [
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(gutter, 24, gutter, 16),
-                          sliver: SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Text(
-                                  heading,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${MaterialLocalizations.of(context).formatFullDate(now)} · $openCount open · ${tasks.length - openCount} closed',
-                                  style: TextStyle(color: tokens.muted),
-                                ),
-                                const SizedBox(height: 24),
-                                if (widget.notice != null)
-                                  ValueListenableBuilder<String>(
-                                    valueListenable: widget.notice!,
-                                    // Nothing to say takes no space.
-                                    builder: (context, text, _) => text.isEmpty
-                                        ? const SizedBox.shrink()
-                                        : Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 16,
-                                            ),
-                                            child: Text(
-                                              text,
-                                              key: const ValueKey('notice'),
-                                              style: TextStyle(
-                                                color: tokens.muted,
-                                              ),
-                                            ),
-                                          ),
-                                  ),
-                                if (widget.repository
-                                    case final ConflictReview review
-                                    when waiting > 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: Wrap(
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      spacing: 12,
-                                      children: [
-                                        Text(
-                                          waiting == 1
-                                              ? '1 change waits for your choice.'
-                                              : '$waiting changes wait for your choice.',
-                                          key: const ValueKey('waiting'),
-                                        ),
-                                        OutlinedButton(
-                                          key: const ValueKey('review'),
-                                          onPressed: () async {
-                                            await showConflictReview(
-                                              context,
-                                              review,
-                                            );
-                                            _countWaiting();
-                                          },
-                                          child: const Text('Review'),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                captureForm(),
-                                const SizedBox(height: 24),
-                                if (!calendar) ...[
-                                  if (searchExpanded) ...[
-                                    TextField(
-                                      key: const ValueKey('search'),
-                                      maxLength: 2000,
-                                      controller: search,
-                                      focusNode: searchFocus,
-                                      onChanged: (v) => setState(() {
-                                        query.search = v;
-                                        selected.clear();
-                                      }),
-                                      decoration: InputDecoration(
-                                        labelText: 'Search tasks',
-                                        counterText: '',
-                                        prefixIcon: const Icon(Icons.search),
-                                        suffixIcon: IconButton(
-                                          tooltip: 'Collapse search',
-                                          icon: const Icon(Icons.close),
-                                          onPressed: () {
-                                            setState(
-                                              () => searchExpanded = false,
-                                            );
-                                            searchButtonFocus.requestFocus();
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                  ],
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      if (!searchExpanded)
-                                        OutlinedButton.icon(
-                                          focusNode: searchButtonFocus,
-                                          onPressed: () {
-                                            setState(
-                                              () => searchExpanded = true,
-                                            );
-                                            searchFocus.requestFocus();
-                                          },
-                                          icon: const Icon(Icons.search),
-                                          label: Text(
-                                            query.search.trim().isEmpty
-                                                ? 'Search'
-                                                : 'Search (active)',
-                                          ),
-                                        ),
-                                      OutlinedButton.icon(
-                                        onPressed: filters,
-                                        icon: const Icon(Icons.tune),
-                                        label: const Text('Filters & sort'),
-                                      ),
-                                      TextButton(
-                                        onPressed: () => saveView(),
-                                        child: const Text('Save view'),
-                                      ),
-                                      if (activeView != null)
-                                        PopupMenuButton<String>(
-                                          tooltip: 'Saved view options',
-                                          onSelected: (v) async {
-                                            if (v == 'edit') {
-                                              await saveView(update: true);
-                                            }
-                                            if (v == 'default') {
-                                              await run(
-                                                () => widget.repository
-                                                    .setDefaultView(activeView),
-                                              );
-                                            }
-                                            if (v == 'clearDefault') {
-                                              await run(
-                                                () => widget.repository
-                                                    .setDefaultView(null),
-                                              );
-                                            }
-                                            if (v == 'delete' &&
-                                                context.mounted &&
-                                                await confirmDialog(
-                                                  context,
-                                                  'Delete saved view?',
-                                                  'Tasks will be kept. A deleted default falls back to All Tasks.',
-                                                  'Delete',
-                                                )) {
-                                              await run(
-                                                () => widget.repository
-                                                    .deleteView(activeView!),
-                                              );
-                                            }
-                                          },
-                                          itemBuilder: (_) => const [
-                                            PopupMenuItem(
-                                              value: 'edit',
-                                              child: Text(
-                                                'Update name and current settings',
-                                              ),
-                                            ),
-                                            PopupMenuItem(
-                                              value: 'default',
-                                              child: Text(
-                                                'Use as startup default',
-                                              ),
-                                            ),
-                                            PopupMenuItem(
-                                              value: 'clearDefault',
-                                              child: Text(
-                                                'Use All Tasks as default',
-                                              ),
-                                            ),
-                                            PopupMenuItem(
-                                              value: 'delete',
-                                              child: Text('Delete saved view'),
-                                            ),
-                                          ],
-                                        ),
-                                      TextButton(
-                                        onPressed: () => setState(() {
-                                          selecting = !selecting;
-                                          selected.clear();
-                                        }),
-                                        child: Text(
-                                          selecting
-                                              ? 'Cancel selection'
-                                              : 'Select tasks',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '${tasks.length} unique task${tasks.length == 1 ? '' : 's'} · ${groupLabel(query.group)} · ${sortLabel(query.sort)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(color: tokens.muted),
-                                  ),
-                                  if (selecting)
-                                    Wrap(
-                                      spacing: 8,
-                                      children: [
-                                        TextButton(
-                                          onPressed: () => setState(
-                                            () => selected.addAll(
-                                              tasks.map((t) => t.id),
-                                            ),
-                                          ),
-                                          child: const Text(
-                                            'Select all results',
-                                          ),
-                                        ),
-                                        TextButton(
-                                          onPressed: selected.isEmpty
-                                              ? null
-                                              : () => remove(selected),
-                                          child: Text(
-                                            'Delete ${selected.length} selected',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                ],
-                                if (loadError != null) ...[
-                                  Text(loadError!),
-                                  TextButton(
-                                    onPressed: () async {
-                                      await subscription.cancel();
-                                      _listen();
-                                    },
-                                    child: const Text('Retry'),
-                                  ),
-                                ],
-                              ],
+                  const VerticalDivider(width: 1),
+                ],
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      // Keep the content column readable on very wide windows.
+                      final gutter = box.maxWidth > 968
+                          ? (box.maxWidth - 920) / 2
+                          : box.maxWidth < 600
+                          ? 16.0
+                          : 24.0;
+                      return CustomScrollView(
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              24,
+                              gutter,
+                              16,
                             ),
-                          ),
-                        ),
-                        if (workspace == null && loadError == null)
-                          const SliverToBoxAdapter(
-                            child: Center(child: CircularProgressIndicator()),
-                          ),
-                        if (workspace != null && tasks.isEmpty && !calendar)
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
+                            sliver: SliverToBoxAdapter(
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .secondaryContainer,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(20),
-                                      child: Icon(
-                                        workspace!.tasks.isEmpty
-                                            ? Icons.checklist_rounded
-                                            : Icons.search_off,
-                                        size: 36,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSecondaryContainer,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
                                   Text(
-                                    workspace!.tasks.isEmpty
-                                        ? 'Room for your next step.'
-                                        : 'No tasks match these filters.',
-                                    textAlign: TextAlign.center,
+                                    heading,
                                     style: Theme.of(context)
                                         .textTheme
-                                        .titleMedium,
+                                        .headlineMedium,
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 4),
                                   Text(
-                                    workspace!.tasks.isEmpty
-                                        ? 'Add your first task above. No sign-up needed.'
-                                        : 'Change your search or reset the filters.',
-                                    textAlign: TextAlign.center,
+                                    '${MaterialLocalizations.of(context).formatFullDate(now)} · $openCount open · ${tasks.length - openCount} closed',
                                     style: TextStyle(color: tokens.muted),
                                   ),
+                                  const SizedBox(height: 24),
+                                  if (widget.notice != null)
+                                    ValueListenableBuilder<String>(
+                                      valueListenable: widget.notice!,
+                                      // Nothing to say takes no space.
+                                      builder: (context, text, _) =>
+                                          text.isEmpty
+                                          ? const SizedBox.shrink()
+                                          : Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 16,
+                                              ),
+                                              child: Text(
+                                                text,
+                                                key: const ValueKey('notice'),
+                                                style: TextStyle(
+                                                  color: tokens.muted,
+                                                ),
+                                              ),
+                                            ),
+                                    ),
+                                  if (widget.repository
+                                      case final ConflictReview review
+                                      when waiting > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 16,
+                                      ),
+                                      child: Wrap(
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: 12,
+                                        children: [
+                                          Text(
+                                            waiting == 1
+                                                ? '1 change waits for your choice.'
+                                                : '$waiting changes wait for your choice.',
+                                            key: const ValueKey('waiting'),
+                                          ),
+                                          OutlinedButton(
+                                            key: const ValueKey('review'),
+                                            onPressed: () async {
+                                              await showConflictReview(
+                                                context,
+                                                review,
+                                              );
+                                              _countWaiting();
+                                            },
+                                            child: const Text('Review'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  captureForm(),
+                                  const SizedBox(height: 24),
+                                  if (!calendar) ...[
+                                    if (searchExpanded) ...[
+                                      TextField(
+                                        key: const ValueKey('search'),
+                                        maxLength: 2000,
+                                        controller: search,
+                                        focusNode: searchFocus,
+                                        onChanged: (v) => setState(() {
+                                          query.search = v;
+                                          selected.clear();
+                                        }),
+                                        decoration: InputDecoration(
+                                          labelText: 'Search tasks',
+                                          counterText: '',
+                                          prefixIcon: const Icon(Icons.search),
+                                          suffixIcon: IconButton(
+                                            tooltip: 'Collapse search',
+                                            icon: const Icon(Icons.close),
+                                            onPressed: () {
+                                              setState(
+                                                () => searchExpanded = false,
+                                              );
+                                              searchButtonFocus.requestFocus();
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        if (!searchExpanded)
+                                          OutlinedButton.icon(
+                                            focusNode: searchButtonFocus,
+                                            onPressed: () {
+                                              setState(
+                                                () => searchExpanded = true,
+                                              );
+                                              searchFocus.requestFocus();
+                                            },
+                                            icon: const Icon(Icons.search),
+                                            label: Text(
+                                              query.search.trim().isEmpty
+                                                  ? 'Search'
+                                                  : 'Search (active)',
+                                            ),
+                                          ),
+                                        OutlinedButton.icon(
+                                          onPressed: filters,
+                                          icon: const Icon(Icons.tune),
+                                          label: const Text('Filters & sort'),
+                                        ),
+                                        TextButton(
+                                          onPressed: () => saveView(),
+                                          child: const Text('Save view'),
+                                        ),
+                                        if (activeView != null)
+                                          PopupMenuButton<String>(
+                                            tooltip: 'Saved view options',
+                                            onSelected: (v) async {
+                                              if (v == 'edit') {
+                                                await saveView(update: true);
+                                              }
+                                              if (v == 'default') {
+                                                await run(
+                                                  () => widget.repository
+                                                      .setDefaultView(
+                                                        activeView,
+                                                      ),
+                                                );
+                                              }
+                                              if (v == 'clearDefault') {
+                                                await run(
+                                                  () => widget.repository
+                                                      .setDefaultView(null),
+                                                );
+                                              }
+                                              if (v == 'delete' &&
+                                                  context.mounted &&
+                                                  await confirmDialog(
+                                                    context,
+                                                    'Delete saved view?',
+                                                    'Tasks will be kept. A deleted default falls back to All Tasks.',
+                                                    'Delete',
+                                                  )) {
+                                                await run(
+                                                  () => widget.repository
+                                                      .deleteView(activeView!),
+                                                );
+                                              }
+                                            },
+                                            itemBuilder: (_) => const [
+                                              PopupMenuItem(
+                                                value: 'edit',
+                                                child: Text(
+                                                  'Update name and current settings',
+                                                ),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'default',
+                                                child: Text(
+                                                  'Use as startup default',
+                                                ),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'clearDefault',
+                                                child: Text(
+                                                  'Use All Tasks as default',
+                                                ),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'delete',
+                                                child: Text(
+                                                  'Delete saved view',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        TextButton(
+                                          onPressed: () => setState(() {
+                                            selecting = !selecting;
+                                            selected.clear();
+                                          }),
+                                          child: Text(
+                                            selecting
+                                                ? 'Cancel selection'
+                                                : 'Select tasks',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      '${tasks.length} unique task${tasks.length == 1 ? '' : 's'} · ${groupLabel(query.group)} · ${sortLabel(query.sort)}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(color: tokens.muted),
+                                    ),
+                                    if (selecting)
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          TextButton(
+                                            onPressed: () => setState(
+                                              () => selected.addAll(
+                                                tasks.map((t) => t.id),
+                                              ),
+                                            ),
+                                            child: const Text(
+                                              'Select all results',
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: selected.isEmpty
+                                                ? null
+                                                : () => remove(selected),
+                                            child: Text(
+                                              'Delete ${selected.length} selected',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                  if (loadError != null) ...[
+                                    Text(loadError!),
+                                    TextButton(
+                                      onPressed: () async {
+                                        await subscription.cancel();
+                                        _listen();
+                                      },
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
                           ),
-                        if (calendar && workspace != null)
-                          CalendarView(
-                            tasks: tasks,
-                            now: now,
-                            gutter: gutter,
-                            tile: (task) => taskTile(task, now),
-                            onOpen: edit,
-                          ),
-                        if (!calendar)
-                          for (final group in groups.entries) ...[
-                            if (query.group != TaskGrouping.none)
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    gutter,
-                                    16,
-                                    gutter,
-                                    4,
-                                  ),
-                                  child: Text(
-                                    '${group.key} · ${group.value.length}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge
-                                        ?.copyWith(color: tokens.muted),
-                                  ),
+                          if (workspace == null && loadError == null)
+                            const SliverToBoxAdapter(
+                              child: Center(child: CircularProgressIndicator()),
+                            ),
+                          if (workspace != null && tasks.isEmpty && !calendar)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Column(
+                                  children: [
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .secondaryContainer,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(20),
+                                        child: Icon(
+                                          _empty.icon,
+                                          size: 36,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSecondaryContainer,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      _empty.title,
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      _empty.detail,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: tokens.muted),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            SliverPadding(
-                              padding: EdgeInsets.symmetric(horizontal: gutter),
-                              sliver: SliverList.builder(
-                                itemCount: group.value.length,
-                                itemBuilder: (context, i) =>
-                                    taskTile(group.value[i], now),
-                              ),
                             ),
-                          ],
-                        const SliverToBoxAdapter(child: SizedBox(height: 48)),
-                      ],
-                    );
-                  },
+                          if (calendar && workspace != null)
+                            CalendarView(
+                              tasks: tasks,
+                              now: now,
+                              gutter: gutter,
+                              tile: (task) => taskTile(task, now),
+                              onOpen: edit,
+                              onAdd: addOn,
+                              onMove: moveTo,
+                            ),
+                          if (!calendar)
+                            for (final group in groups.entries) ...[
+                              if (query.group != TaskGrouping.none)
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      gutter,
+                                      16,
+                                      gutter,
+                                      4,
+                                    ),
+                                    child: Text(
+                                      '${group.key} · ${group.value.length}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(color: tokens.muted),
+                                    ),
+                                  ),
+                                ),
+                              SliverPadding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: gutter,
+                                ),
+                                sliver: SliverList.builder(
+                                  itemCount: group.value.length,
+                                  findChildIndexCallback: (key) {
+                                    final i = group.value.indexWhere(
+                                      (t) => ValueKey(t.id) == key,
+                                    );
+                                    return i < 0 ? null : i;
+                                  },
+                                  itemBuilder: (context, i) =>
+                                      taskTile(group.value[i], now),
+                                ),
+                              ),
+                            ],
+                          const SliverToBoxAdapter(child: SizedBox(height: 48)),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1050,6 +1519,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   }
 
   Widget taskTile(Task task, DateTime now) => TaskTile(
+    key: ValueKey(task.id),
     task: task,
     now: now,
     selecting: selecting,
@@ -1063,25 +1533,18 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       }
     },
     onOpen: () => edit(task),
-    onDelete: () => remove([task.id]),
-    onSkip: () => run(
-      () => widget.repository.skipOccurrence(task.id),
-      success: 'Occurrence skipped. The next one was added.',
+    onDelete: () => removeTask(task),
+    onMove: () => askMove(task),
+    onUpcoming: () => showUpcomingDates(
+      context,
+      title: task.title,
+      schedule: task.recurrence!.schedule,
+      first: task.recurrence!.ordinal + 1,
     ),
+    onSkip: () => skip(task),
     onSnooze: () async {
       final until = await askSnooze(context);
-      if (until == null) return;
-      if (!until.isAfter(DateTime.now().toUtc())) {
-        message('Choose a time in the future.');
-        return;
-      }
-      final on = widget.reminders?.status.value.enabled ?? false;
-      await run(
-        () => widget.repository.snoozeTask(task.id, until),
-        success: on
-            ? 'Snoozed until ${localStamp(until)}. The due date is unchanged.'
-            : 'Snoozed until ${localStamp(until)}. Reminders are off on this device.',
-      );
+      if (until != null) await _snooze(task, until);
     },
     onClearSnooze: () => run(
       () => widget.repository.snoozeTask(task.id, null),

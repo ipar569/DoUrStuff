@@ -371,366 +371,361 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       // Rejects a zone the bundled rules do not know.
       TimePolicy.resolve('2000-01-01', rule.time, rule.zone);
     }
-    return database.transaction(() async {
-      final before = await _readWorkspace();
-      final id = base?.id ?? _uuid.v4();
-      final matches = before.tasks.where((t) => t.id == id);
-      final current = matches.isEmpty ? null : matches.single;
-      if (base != null &&
-          (current == null ||
-              _fingerprint(base) != _fingerprint(current) ||
-              _reminderPrint(base.reminders) !=
-                  _reminderPrint(current.reminders))) {
-        throw StateError(
-          'This task changed or was deleted. Reopen it before saving; your draft is kept.',
-        );
-      }
-      if (!draft.tagIds.every((id) => before.tags.any((t) => t.id == id))) {
-        throw ArgumentError('A selected tag is no longer available.');
-      }
-      final rec = current?.recurrence;
-      if (base != null &&
-          jsonEncode(base.recurrence?.toJson()) != jsonEncode(rec?.toJson())) {
-        throw StateError(
-          'This task changed or was deleted. Reopen it before saving; your draft is kept.',
-        );
-      }
-      final future = scope == domain.RecurrenceScope.thisAndFuture;
-      final rule = draft.repeat;
-      if (future && !(rec?.isHead ?? false)) {
-        throw ArgumentError(
-          'Only the newest occurrence can change future occurrences.',
-        );
-      }
-      final ruleChanged =
-          rec != null &&
-          jsonEncode(rule?.toJson()) != jsonEncode(rec.rule.toJson());
-      if (ruleChanged && !future) {
-        throw ArgumentError(
-          'A repeat rule change applies to this and future occurrences.',
-        );
-      }
-      final starting = rec == null && rule != null;
-      final ending = rec != null && future && rule == null;
-      final dueChanged =
-          current != null &&
-          jsonEncode(draft.due.toJson()) != jsonEncode(current.due.toJson());
-      final rescheduling =
-          rec != null && future && rule != null && (ruleChanged || dueChanged);
-      var due = draft.due;
-      domain.RecurrenceSchedule? newSchedule;
-      if (starting || rescheduling) {
-        (newSchedule, due) = RecurrencePlan.segment(
-          rule: rule,
-          due: due,
-          from: rescheduling ? rec : null,
-          dueChanged: dueChanged,
-        );
-      }
-      final now = _now;
-      final completed = draft.status == domain.TaskStatus.completed
-          ? current?.completedAt ?? _instant(now)
-          : null;
-      final milestones = <domain.Milestone>[];
-      for (final step in draft.milestones) {
-        final old = current?.milestones
-            .where((s) => s.id == step.id)
-            .firstOrNull;
-        if (step.id != null && old == null) {
-          throw ArgumentError('Unknown milestone.');
-        }
-        milestones.add(
-          domain.Milestone(
-            id: step.id ?? _uuid.v4(),
-            title: step.title.trim(),
-            completedAt: step.completedAt == null
-                ? null
-                : old?.completedAt ?? _instant(now),
-          ),
-        );
-      }
-      final reminders = <domain.ReminderRule>[];
-      for (final rule in draft.reminders) {
-        if (rule.id != null &&
-            !(current?.reminders.any((r) => r.id == rule.id) ?? false)) {
-          throw ArgumentError('Unknown reminder.');
-        }
-        reminders.add(
-          domain.ReminderRule(
-            id: rule.id ?? _uuid.v4(),
-            unit: rule.unit,
-            value: rule.value,
-            time: rule.time,
-            zone: rule.zone,
-          ),
-        );
-      }
-      reminders.sort(RecurrencePlan.byOffset);
-      final remindersChanged =
-          _reminderPrint(current?.reminders ?? const []) !=
-          _reminderPrint(reminders);
-      final next = domain.Task(
-        id: id,
-        title: draft.title.trim(),
-        description: draft.description,
-        status: draft.status,
-        priority: draft.priority,
-        due: due,
-        estimateMinutes: draft.estimateMinutes,
-        createdAt: current?.createdAt ?? _instant(now),
-        updatedAt: _instant(now),
-        completedAt: completed,
-        tags: before.tags.where((t) => draft.tagIds.contains(t.id)).toList(),
-        milestones: milestones,
-        reminders: List.unmodifiable(reminders),
-        snoozedUntil: current?.snoozedUntil,
+    return database.transaction(
+      () async => _saveIn(await _readWorkspace(), draft, base, scope),
+    );
+  }
+
+  /// Saves a validated [draft] in the caller's transaction, where [before] is
+  /// the current workspace. A restore passes the version it [restores]: that
+  /// one's completion times are kept, and the result can miss what the save
+  /// changed in a series.
+  Future<domain.Task> _saveIn(
+    domain.Workspace before,
+    domain.TaskDraft draft,
+    domain.Task? base,
+    domain.RecurrenceScope scope, {
+    domain.Task? restores,
+  }) async {
+    final id = base?.id ?? _uuid.v4();
+    final matches = before.tasks.where((t) => t.id == id);
+    final current = matches.isEmpty ? null : matches.single;
+    if (base != null &&
+        (current == null ||
+            _fingerprint(base) != _fingerprint(current) ||
+            _reminderPrint(base.reminders) !=
+                _reminderPrint(current.reminders))) {
+      throw StateError(
+        'This task changed or was deleted. Reopen it before saving; your draft is kept.',
       );
-      if (current != null &&
-          _fingerprint(current) == _fingerprint(next) &&
-          !remindersChanged &&
-          !starting &&
-          !future) {
-        return current;
+    }
+    if (!draft.tagIds.every((id) => before.tags.any((t) => t.id == id))) {
+      throw ArgumentError('A selected tag is no longer available.');
+    }
+    final rec = current?.recurrence;
+    if (base != null &&
+        jsonEncode(base.recurrence?.toJson()) != jsonEncode(rec?.toJson())) {
+      throw StateError(
+        'This task changed or was deleted. Reopen it before saving; your draft is kept.',
+      );
+    }
+    final future = scope == domain.RecurrenceScope.thisAndFuture;
+    final rule = draft.repeat;
+    if (future && !(rec?.isHead ?? false)) {
+      throw ArgumentError(
+        'Only the newest occurrence can change future occurrences.',
+      );
+    }
+    final ruleChanged =
+        rec != null &&
+        jsonEncode(rule?.toJson()) != jsonEncode(rec.rule.toJson());
+    if (ruleChanged && !future) {
+      throw ArgumentError(
+        'A repeat rule change applies to this and future occurrences.',
+      );
+    }
+    final starting = rec == null && rule != null;
+    final ending = rec != null && future && rule == null;
+    final dueChanged =
+        current != null &&
+        jsonEncode(draft.due.toJson()) != jsonEncode(current.due.toJson());
+    final rescheduling =
+        rec != null && future && rule != null && (ruleChanged || dueChanged);
+    var due = draft.due;
+    domain.RecurrenceSchedule? newSchedule;
+    if (starting || rescheduling) {
+      (newSchedule, due) = RecurrencePlan.segment(
+        rule: rule,
+        due: due,
+        from: rescheduling ? rec : null,
+        dueChanged: dueChanged,
+      );
+    }
+    final now = _now;
+    final completed = draft.status == domain.TaskStatus.completed
+        ? restores?.completedAt ?? current?.completedAt ?? _instant(now)
+        : null;
+    final milestones = <domain.Milestone>[];
+    for (final step in draft.milestones) {
+      final old = current?.milestones.where((s) => s.id == step.id).firstOrNull;
+      if (step.id != null && old == null) {
+        throw ArgumentError('Unknown milestone.');
       }
-      final fields = _fields(next);
-      final oldFields = current == null
-          ? <String, Object?>{}
-          : _fields(current);
-      final patch = {
-        for (final e in fields.entries)
-          if (jsonEncode(e.value) != jsonEncode(oldFields[e.key]))
-            e.key: e.value,
-      };
-      if (current == null || _fingerprint(current) != _fingerprint(next)) {
-        await database.customStatement(
-          'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
-          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description,status=excluded.status,priority=excluded.priority,'
-          'due_kind=excluded.due_kind,due_date=excluded.due_date,due_instant=excluded.due_instant,due_zone=excluded.due_zone,due_wall_time=excluded.due_wall_time,'
-          'estimate_minutes=excluded.estimate_minutes,updated_at=excluded.updated_at,completed_at=excluded.completed_at',
-          [
-            id,
-            next.title,
-            next.description,
-            next.status.wire,
-            next.priority.index,
-            next.due.kind,
-            next.due.date?.toString(),
-            next.due.instant?.millisecondsSinceEpoch,
-            next.due.zone,
-            next.due.wallTime,
-            next.estimateMinutes,
-            next.createdAt.millisecondsSinceEpoch,
-            now,
-            completed?.millisecondsSinceEpoch,
-          ],
-        );
-        // Task dependency is recorded before dependent membership/milestone commands.
-        await _record(id, current == null ? 'task.create' : 'task.edit', {
-          ...patch,
-          if (current == null) 'created_at': now,
-          'updated_at': now,
-        }, now);
+      milestones.add(
+        domain.Milestone(
+          id: step.id ?? _uuid.v4(),
+          title: step.title.trim(),
+          completedAt: step.completedAt == null
+              ? null
+              : restores != null
+              ? step.completedAt
+              : old?.completedAt ?? _instant(now),
+        ),
+      );
+    }
+    final reminders = <domain.ReminderRule>[];
+    for (final rule in draft.reminders) {
+      if (rule.id != null &&
+          !(current?.reminders.any((r) => r.id == rule.id) ?? false)) {
+        throw ArgumentError('Unknown reminder.');
       }
-      final oldTagIds = current?.tags.map((t) => t.id).toSet() ?? <String>{};
-      for (final tagId in {...oldTagIds, ...draft.tagIds}) {
-        final removed = !draft.tagIds.contains(tagId);
-        if (oldTagIds.contains(tagId) == !removed) continue;
-        await database.customStatement(
-          'INSERT INTO task_tags(task_id,tag_id,removed) VALUES (?,?,?) ON CONFLICT(task_id,tag_id) DO UPDATE SET removed=excluded.removed',
-          [id, tagId, removed ? 1 : 0],
-        );
-        await _record('membership:$id:$tagId', 'task.tag', {
-          'task_id': id,
-          'tag_id': tagId,
-          'removed': removed,
-        }, now);
-      }
-      for (final old in current?.milestones ?? <domain.Milestone>[]) {
-        if (!milestones.any((s) => s.id == old.id)) {
-          await database.customStatement(
-            'UPDATE milestones SET deleted_at=? WHERE id=?',
-            [now, old.id],
-          );
-          await _record(old.id!, 'milestone.delete', {
-            'task_id': id,
-            'deleted_at': now,
-          }, now);
-        }
-      }
-      for (var i = 0; i < milestones.length; i++) {
-        final step = milestones[i];
-        final old = current?.milestones
-            .where((s) => s.id == step.id)
-            .firstOrNull;
-        await database.customStatement(
-          'INSERT INTO milestones(id,task_id,title,position,completed_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,position=excluded.position,completed_at=excluded.completed_at',
-          [
-            step.id,
-            id,
-            step.title,
-            i,
-            step.completedAt?.millisecondsSinceEpoch,
-          ],
-        );
-        final changes = <String, Object?>{
-          if (old == null) 'task_id': id,
-          if (old?.title != step.title) 'title': step.title,
-          if (old == null || old.completedAt != step.completedAt)
-            'completed_at': step.completedAt?.millisecondsSinceEpoch,
-        };
-        if (changes.isNotEmpty) {
-          await _record(
-            step.id!,
-            old == null ? 'milestone.create' : 'milestone.edit',
-            changes,
-            now,
-          );
-        }
-      }
-      final order = milestones.map((s) => s.id).toList();
-      if (jsonEncode(order) !=
-          jsonEncode(current?.milestones.map((s) => s.id).toList() ?? [])) {
-        await _record(id, 'task.milestone_order', {'ordered_ids': order}, now);
-      }
-      if (remindersChanged) {
-        await _saveReminders(
+      reminders.add(
+        domain.ReminderRule(
+          id: rule.id ?? _uuid.v4(),
+          unit: rule.unit,
+          value: rule.value,
+          time: rule.time,
+          zone: rule.zone,
+        ),
+      );
+    }
+    reminders.sort(RecurrencePlan.byOffset);
+    final remindersChanged =
+        _reminderPrint(current?.reminders ?? const []) !=
+        _reminderPrint(reminders);
+    final next = domain.Task(
+      id: id,
+      title: draft.title.trim(),
+      description: draft.description,
+      status: draft.status,
+      priority: draft.priority,
+      due: due,
+      estimateMinutes: draft.estimateMinutes,
+      createdAt: current?.createdAt ?? _instant(now),
+      updatedAt: _instant(now),
+      completedAt: completed,
+      tags: before.tags.where((t) => draft.tagIds.contains(t.id)).toList(),
+      milestones: milestones,
+      reminders: List.unmodifiable(reminders),
+      snoozedUntil: current?.snoozedUntil,
+    );
+    if (current != null &&
+        _fingerprint(current) == _fingerprint(next) &&
+        !remindersChanged &&
+        !starting &&
+        !future) {
+      return current;
+    }
+    final fields = _fields(next);
+    final oldFields = current == null ? <String, Object?>{} : _fields(current);
+    final patch = {
+      for (final e in fields.entries)
+        if (jsonEncode(e.value) != jsonEncode(oldFields[e.key])) e.key: e.value,
+    };
+    if (current == null || _fingerprint(current) != _fingerprint(next)) {
+      await database.customStatement(
+        'INSERT INTO tasks (id,title,description,status,priority,due_kind,due_date,due_instant,due_zone,due_wall_time,estimate_minutes,created_at,updated_at,completed_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, description=excluded.description,status=excluded.status,priority=excluded.priority,'
+        'due_kind=excluded.due_kind,due_date=excluded.due_date,due_instant=excluded.due_instant,due_zone=excluded.due_zone,due_wall_time=excluded.due_wall_time,'
+        'estimate_minutes=excluded.estimate_minutes,updated_at=excluded.updated_at,completed_at=excluded.completed_at',
+        [
           id,
-          current?.reminders ?? const [],
-          reminders,
+          next.title,
+          next.description,
+          next.status.wire,
+          next.priority.index,
+          next.due.kind,
+          next.due.date?.toString(),
+          next.due.instant?.millisecondsSinceEpoch,
+          next.due.zone,
+          next.due.wallTime,
+          next.estimateMinutes,
+          next.createdAt.millisecondsSinceEpoch,
           now,
-        );
-      }
-      final template = RecurrencePlan.templateOf(next);
-      if (starting) {
-        await _startSeries(id, template, newSchedule!, now);
-      } else if (rec != null && ending) {
+          completed?.millisecondsSinceEpoch,
+        ],
+      );
+      // Task dependency is recorded before dependent membership/milestone commands.
+      await _record(id, current == null ? 'task.create' : 'task.edit', {
+        ...patch,
+        if (current == null) 'created_at': now,
+        'updated_at': now,
+      }, now);
+    }
+    final oldTagIds = current?.tags.map((t) => t.id).toSet() ?? <String>{};
+    for (final tagId in {...oldTagIds, ...draft.tagIds}) {
+      final removed = !draft.tagIds.contains(tagId);
+      if (oldTagIds.contains(tagId) == !removed) continue;
+      await database.customStatement(
+        'INSERT INTO task_tags(task_id,tag_id,removed) VALUES (?,?,?) ON CONFLICT(task_id,tag_id) DO UPDATE SET removed=excluded.removed',
+        [id, tagId, removed ? 1 : 0],
+      );
+      await _record('membership:$id:$tagId', 'task.tag', {
+        'task_id': id,
+        'tag_id': tagId,
+        'removed': removed,
+      }, now);
+    }
+    for (final old in current?.milestones ?? <domain.Milestone>[]) {
+      if (!milestones.any((s) => s.id == old.id)) {
         await database.customStatement(
-          'UPDATE recurrence_series SET deleted_at=? WHERE id=?',
-          [now, rec.seriesId],
+          'UPDATE milestones SET deleted_at=? WHERE id=?',
+          [now, old.id],
         );
-        await _record(rec.seriesId, 'series.end', {
+        await _record(old.id!, 'milestone.delete', {
           'task_id': id,
           'deleted_at': now,
         }, now);
-      } else if (rec != null && future) {
-        if (rescheduling) {
-          await _cutSegment(
-            id,
-            rec,
-            newSchedule!,
-            now,
-            // Still skipped only while it stays cancelled.
-            skipReason: next.status == domain.TaskStatus.cancelled
-                ? rec.skipReason
-                : null,
-            // A one-off moved date stays recorded when only the rule changed.
-            overrides: {
-              if (!dueChanged &&
-                  jsonEncode(due.toJson()) ==
-                      jsonEncode(current!.due.toJson()) &&
-                  rec.overrides.containsKey('due'))
-                'due': rec.overrides['due'],
-            },
-          );
-        } else if (rec.overrides.isNotEmpty) {
-          // The occurrence now equals the template again.
-          final occurrence = occurrenceId(
-            rec.seriesId,
-            rec.segmentId,
-            rec.ordinal,
-          );
-          await database.customStatement(
-            "UPDATE occurrence_state SET overrides_json='{}' WHERE id=?",
-            [occurrence],
-          );
-          await _record(occurrence, 'occurrence.override', {
-            'task_id': id,
-            'fields': const <String>[],
-            'cleared': true,
-          }, now);
-        }
-        final stored = before.series
-            .where((s) => s.id == rec.seriesId)
-            .single
-            .template;
-        if (jsonEncode(stored.toJson()) != jsonEncode(template.toJson())) {
-          await database.customStatement(
-            'UPDATE recurrence_series SET template_json=? WHERE id=?',
-            [jsonEncode(template.toJson()), rec.seriesId],
-          );
-          await _record(rec.seriesId, 'series.edit', {
-            'template': template.toJson(),
-          }, now);
-        }
-      } else if (rec != null) {
-        final oldTemplate = RecurrencePlan.templateOf(current!);
-        final overrides = <String, Object?>{
-          for (final e in patch.entries)
-            if (e.key != 'status_group') e.key: e.value,
-          if (jsonEncode(oldTemplate.tagIds) != jsonEncode(template.tagIds))
-            'tag_ids': template.tagIds,
-          if (jsonEncode(oldTemplate.milestones) !=
-              jsonEncode(template.milestones))
-            'milestones': template.milestones,
-        };
-        if (overrides.isNotEmpty) {
-          final occurrence = occurrenceId(
-            rec.seriesId,
-            rec.segmentId,
-            rec.ordinal,
-          );
-          await database.customStatement(
-            'UPDATE occurrence_state SET overrides_json=? WHERE id=?',
-            [
-              jsonEncode({...rec.overrides, ...overrides}),
-              occurrence,
-            ],
-          );
-          await _record(occurrence, 'occurrence.override', {
-            'task_id': id,
-            'fields': overrides.keys.toList(),
-          }, now);
-        }
       }
-      final wasOpen = current?.status.isOpen ?? true;
-      if (wasOpen != next.status.isOpen) {
-        await _statusChanged(
-          id,
-          open: next.status.isOpen,
-          reason: next.status == domain.TaskStatus.cancelled
-              ? 'cancelled'
-              : null,
-          now: now,
+    }
+    for (var i = 0; i < milestones.length; i++) {
+      final step = milestones[i];
+      final old = current?.milestones.where((s) => s.id == step.id).firstOrNull;
+      await database.customStatement(
+        'INSERT INTO milestones(id,task_id,title,position,completed_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,position=excluded.position,completed_at=excluded.completed_at',
+        [step.id, id, step.title, i, step.completedAt?.millisecondsSinceEpoch],
+      );
+      final changes = <String, Object?>{
+        if (old == null) 'task_id': id,
+        if (old?.title != step.title) 'title': step.title,
+        if (old == null || old.completedAt != step.completedAt)
+          'completed_at': step.completedAt?.millisecondsSinceEpoch,
+      };
+      if (changes.isNotEmpty) {
+        await _record(
+          step.id!,
+          old == null ? 'milestone.create' : 'milestone.edit',
+          changes,
+          now,
         );
-      } else if (!next.status.isOpen && (starting || rescheduling)) {
-        // A closed task that starts or extends a series still needs its
-        // next occurrence.
-        await _statusChanged(
+      }
+    }
+    final order = milestones.map((s) => s.id).toList();
+    if (jsonEncode(order) !=
+        jsonEncode(current?.milestones.map((s) => s.id).toList() ?? [])) {
+      await _record(id, 'task.milestone_order', {'ordered_ids': order}, now);
+    }
+    if (remindersChanged) {
+      await _saveReminders(id, current?.reminders ?? const [], reminders, now);
+    }
+    final template = RecurrencePlan.templateOf(next);
+    if (starting) {
+      await _startSeries(id, template, newSchedule!, now);
+    } else if (rec != null && ending) {
+      await database.customStatement(
+        'UPDATE recurrence_series SET deleted_at=? WHERE id=?',
+        [now, rec.seriesId],
+      );
+      await _record(rec.seriesId, 'series.end', {
+        'task_id': id,
+        'deleted_at': now,
+      }, now);
+    } else if (rec != null && future) {
+      if (rescheduling) {
+        await _cutSegment(
           id,
-          open: false,
-          reason: next.status == domain.TaskStatus.cancelled
-              ? rec?.skipReason ?? 'cancelled'
-              : null,
-          now: now,
-        );
-      } else if (rec != null && current!.status != next.status) {
-        await _setSkipReason(
           rec,
-          next.status == domain.TaskStatus.cancelled
-              ? rec.skipReason ?? 'cancelled'
+          newSchedule!,
+          now,
+          // Still skipped only while it stays cancelled.
+          skipReason: next.status == domain.TaskStatus.cancelled
+              ? rec.skipReason
               : null,
+          // A one-off moved date stays recorded when only the rule changed.
+          overrides: {
+            if (!dueChanged &&
+                jsonEncode(due.toJson()) == jsonEncode(current!.due.toJson()) &&
+                rec.overrides.containsKey('due'))
+              'due': rec.overrides['due'],
+          },
         );
+      } else if (rec.overrides.isNotEmpty) {
+        // The occurrence now equals the template again.
+        final occurrence = occurrenceId(
+          rec.seriesId,
+          rec.segmentId,
+          rec.ordinal,
+        );
+        await database.customStatement(
+          "UPDATE occurrence_state SET overrides_json='{}' WHERE id=?",
+          [occurrence],
+        );
+        await _record(occurrence, 'occurrence.override', {
+          'task_id': id,
+          'fields': const <String>[],
+          'cleared': true,
+        }, now);
       }
-      database.markTablesUpdated({
-        database.tasks,
-        database.taskTags,
-        database.milestones,
-      });
-      if (!starting && rec == null && wasOpen == next.status.isOpen) {
-        return next;
+      final stored = before.series
+          .where((s) => s.id == rec.seriesId)
+          .single
+          .template;
+      if (jsonEncode(stored.toJson()) != jsonEncode(template.toJson())) {
+        await database.customStatement(
+          'UPDATE recurrence_series SET template_json=? WHERE id=?',
+          [jsonEncode(template.toJson()), rec.seriesId],
+        );
+        await _record(rec.seriesId, 'series.edit', {
+          'template': template.toJson(),
+        }, now);
       }
-      return (await _readWorkspace()).tasks.singleWhere((t) => t.id == id);
+    } else if (rec != null) {
+      final oldTemplate = RecurrencePlan.templateOf(current!);
+      final overrides = <String, Object?>{
+        for (final e in patch.entries)
+          if (e.key != 'status_group') e.key: e.value,
+        if (jsonEncode(oldTemplate.tagIds) != jsonEncode(template.tagIds))
+          'tag_ids': template.tagIds,
+        if (jsonEncode(oldTemplate.milestones) !=
+            jsonEncode(template.milestones))
+          'milestones': template.milestones,
+      };
+      if (overrides.isNotEmpty) {
+        final occurrence = occurrenceId(
+          rec.seriesId,
+          rec.segmentId,
+          rec.ordinal,
+        );
+        await database.customStatement(
+          'UPDATE occurrence_state SET overrides_json=? WHERE id=?',
+          [
+            jsonEncode({...rec.overrides, ...overrides}),
+            occurrence,
+          ],
+        );
+        await _record(occurrence, 'occurrence.override', {
+          'task_id': id,
+          'fields': overrides.keys.toList(),
+        }, now);
+      }
+    }
+    final wasOpen = current?.status.isOpen ?? true;
+    if (wasOpen != next.status.isOpen) {
+      await _statusChanged(
+        id,
+        open: next.status.isOpen,
+        reason: next.status == domain.TaskStatus.cancelled ? 'cancelled' : null,
+        now: now,
+      );
+    } else if (!next.status.isOpen && (starting || rescheduling)) {
+      // A closed task that starts or extends a series still needs its
+      // next occurrence.
+      await _statusChanged(
+        id,
+        open: false,
+        reason: next.status == domain.TaskStatus.cancelled
+            ? rec?.skipReason ?? 'cancelled'
+            : null,
+        now: now,
+      );
+    } else if (rec != null && current!.status != next.status) {
+      await _setSkipReason(
+        rec,
+        next.status == domain.TaskStatus.cancelled
+            ? rec.skipReason ?? 'cancelled'
+            : null,
+      );
+    }
+    database.markTablesUpdated({
+      database.tasks,
+      database.taskTags,
+      database.milestones,
     });
+    if (restores != null ||
+        !starting && rec == null && wasOpen == next.status.isOpen) {
+      return next;
+    }
+    return (await _readWorkspace()).tasks.singleWhere((t) => t.id == id);
   }
 
   Future<void> _insertSegment(
@@ -1485,8 +1480,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
 
   @override
   Future<ImportPlan> importBackup(
-    BackupDocument backup,
-  ) => database.transaction(() async {
+    BackupDocument backup, {
+    RestoreChoice onDifferent = RestoreChoice.keep,
+    void Function(int done, int total)? onProgress,
+  }) => database.transaction(() async {
     // One pass over the journal instead of one search per command: the
     // journal has no index on the entity, so each search for an entity
     // that is new reads every row.
@@ -1500,7 +1497,12 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         r.read<String>('entity_id'): r.read<String>('operation_id'),
     };
     return runZoned(
-      () => _mergeBackup(backup, apply: true),
+      () => _mergeBackup(
+        backup,
+        apply: true,
+        onDifferent: onDifferent,
+        onProgress: onProgress,
+      ),
       zoneValues: {_journalHeads: heads},
     );
   });
@@ -1517,15 +1519,105 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       r.read<String>('id'): r.read<bool>('gone'),
   };
 
-  /// Additive merge: items whose ID is unknown here are created with their
-  /// original IDs through ordinary journalled commands. Anything already
-  /// present, different or deleted on this device is left exactly as it is.
+  /// Whether two versions of a task say the same. The IDs of steps and
+  /// reminders are not content: replacing a task can give them new ones.
+  bool _sameContent(domain.Task a, domain.Task b) {
+    String shape(domain.Task t) => jsonEncode({
+      ..._fields(t),
+      'tags': t.tags.map((t) => t.id).toList()..sort(),
+      'milestones': [
+        for (final s in t.milestones)
+          [s.title, s.completedAt?.millisecondsSinceEpoch],
+      ],
+      'reminders': [for (final r in t.reminders) jsonEncode(r.toJson())]
+        ..sort(),
+    });
+    return shape(a) == shape(b);
+  }
+
+  /// Gives [current] the content of [source] through an ordinary edit. Steps
+  /// and reminders that are still here keep their identity. An occurrence of
+  /// a repeating task keeps its place in the series and its status, so that
+  /// a restore never adds or withdraws other occurrences.
+  Future<void> _replaceTask(
+    domain.Workspace workspace,
+    domain.Task current,
+    domain.Task source,
+  ) async {
+    final series = current.recurrence != null;
+    final free = [...current.milestones];
+    final matched = <domain.Milestone, String>{};
+    void match(bool Function(domain.Milestone, domain.Milestone) same) {
+      for (final step in source.milestones) {
+        if (matched.containsKey(step)) continue;
+        final own = free.where((s) => same(s, step)).firstOrNull;
+        if (own == null) continue;
+        free.remove(own);
+        matched[step] = own.id!;
+      }
+    }
+
+    match((a, b) => a.id == b.id);
+    match((a, b) => a.title == b.title);
+    final reminders = {for (final r in current.reminders) r.key: r.id};
+    await _saveIn(
+      workspace,
+      domain.TaskDraft(
+        title: source.title,
+        description: source.description,
+        status: series ? current.status : source.status,
+        priority: source.priority,
+        // A repeating task cannot lose its date.
+        due: series && source.due.kind == 'none' ? current.due : source.due,
+        estimateMinutes: source.estimateMinutes,
+        tagIds: [for (final t in source.tags) t.id],
+        milestones: [
+          for (final s in source.milestones)
+            domain.Milestone(
+              id: matched[s],
+              title: s.title,
+              completedAt: s.completedAt,
+            ),
+        ],
+        repeat: current.recurrence?.rule,
+        reminders: [
+          for (final r in source.reminders)
+            domain.ReminderRule(
+              id: reminders[r.key],
+              unit: r.unit,
+              value: r.value,
+              time: r.time,
+              zone: r.zone,
+            ),
+        ],
+      ),
+      current,
+      domain.RecurrenceScope.thisOccurrence,
+      restores: source,
+    );
+  }
+
+  /// Items whose ID is unknown here are created with their original IDs
+  /// through ordinary journalled commands. Anything deleted on this device
+  /// stays deleted. What is here with different content is left exactly as
+  /// it is, unless [onDifferent] says otherwise.
   Future<ImportPlan> _mergeBackup(
     BackupDocument backup, {
     required bool apply,
+    RestoreChoice onDifferent = RestoreChoice.keep,
+    void Function(int done, int total)? onProgress,
   }) async {
     final workspace = await _readWorkspace();
     final now = _now;
+    final replace = apply && onDifferent == RestoreChoice.replace;
+    final copy = apply && onDifferent == RestoreChoice.copy;
+    var replaced = 0, copied = 0, handled = 0;
+    final total =
+        backup.tags.length +
+        backup.series.length +
+        backup.tasks.length +
+        backup.views.length;
+    void step() => onProgress?.call(++handled, total);
 
     // Tags. A missing tag whose name already exists maps onto that tag,
     // because names are unique; that is the only name-based matching.
@@ -1538,6 +1630,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     final tagMap = <String, String?>{};
     var tagsAdded = 0, tagsSame = 0, tagsDifferent = 0, tagsDeleted = 0;
     for (final tag in backup.tags) {
+      step();
       final clean = cleanTagName(tag.name);
       final normalized = normalizedTagName(clean);
       if (tagRows[tag.id] == true) {
@@ -1546,6 +1639,16 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       } else if (liveTags[tag.id] case final current?) {
         current.name == clean ? tagsSame++ : tagsDifferent++;
         tagMap[tag.id] = tag.id;
+        // Names are unique: one that another tag has now is not taken over.
+        if (replace &&
+            current.name != clean &&
+            (byName[normalized] ?? tag.id) == tag.id) {
+          byName
+            ..remove(normalizedTagName(cleanTagName(current.name)))
+            ..[normalized] = tag.id;
+          await saveTag(clean, id: tag.id);
+          replaced++;
+        }
       } else if (byName[normalized] case final existing?) {
         tagsSame++;
         tagMap[tag.id] = existing;
@@ -1597,6 +1700,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     };
     var seriesAdded = 0, seriesSame = 0, seriesDifferent = 0, seriesDeleted = 0;
     for (final source in backup.series) {
+      step();
       final template = domain.RecurrenceTemplate(
         title: source.template.title.trim(),
         description: source.template.description,
@@ -1675,6 +1779,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     final reminderRows = await _rowStates('reminder_rules');
     final liveTasks = {for (final t in workspace.tasks) t.id: t};
     var tasksAdded = 0, tasksSame = 0, tasksDifferent = 0, tasksDeleted = 0;
+    // Different tasks with what they become, handled after every addition so
+    // that no ID they give out can meet one still to be added.
+    final changed = <(domain.Task, domain.Task)>[];
+    final clashing = <domain.Task>[];
     for (final source in backup.tasks) {
       final tagIds = <String>{for (final t in source.tags) ?tagMap[t.id]};
       final completed = source.status == domain.TaskStatus.completed
@@ -1704,14 +1812,18 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       );
       if (taskRows[task.id] == true) {
         tasksDeleted++;
+        step();
         continue;
       }
       if (liveTasks[task.id] case final current?) {
-        _fingerprint(current) == _fingerprint(task) &&
-                _reminderPrint(current.reminders) ==
-                    _reminderPrint(task.reminders)
-            ? tasksSame++
-            : tasksDifferent++;
+        if (_sameContent(current, task)) {
+          tasksSame++;
+          step();
+        } else {
+          tasksDifferent++;
+          changed.add((current, task));
+          if (!replace && !copy) step();
+        }
         continue;
       }
       // A step or reminder ID that already belongs to something else cannot
@@ -1719,9 +1831,13 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       if (task.milestones.any((s) => stepRows.containsKey(s.id)) ||
           task.reminders.any((r) => reminderRows.containsKey(r.id))) {
         tasksDifferent++;
+        // There is no current version to replace.
+        clashing.add(task);
+        if (!copy) step();
         continue;
       }
       tasksAdded++;
+      step();
       for (final s in task.milestones) {
         stepRows[s.id!] = false;
       }
@@ -1758,12 +1874,72 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       );
     }
 
+    if (replace && changed.isNotEmpty) {
+      // Tags were added and renamed above; tasks are as they were.
+      final current = domain.Workspace(
+        workspace.tasks,
+        [
+          for (final id in {...tagMap.values.nonNulls, ...liveTags.keys})
+            ?tagNames[id],
+        ],
+        workspace.views,
+        workspace.defaultViewId,
+        series: workspace.series,
+      );
+      for (final (own, source) in changed) {
+        await _replaceTask(current, own, source);
+        replaced++;
+        step();
+      }
+    }
+    if (copy) {
+      for (final source in [for (final (_, s) in changed) s, ...clashing]) {
+        await _insertNewTask(
+          domain.Task(
+            id: _uuid.v4(),
+            title: source.title,
+            description: source.description,
+            status: source.status,
+            priority: source.priority,
+            due: source.due,
+            estimateMinutes: source.estimateMinutes,
+            createdAt: _instant(now),
+            updatedAt: _instant(now),
+            completedAt: source.completedAt,
+            tags: source.tags,
+            milestones: [
+              for (final s in source.milestones)
+                domain.Milestone(
+                  id: _uuid.v4(),
+                  title: s.title,
+                  completedAt: s.completedAt,
+                ),
+            ],
+            reminders: [
+              for (final r in source.reminders)
+                domain.ReminderRule(
+                  id: _uuid.v4(),
+                  unit: r.unit,
+                  value: r.value,
+                  time: r.time,
+                  zone: r.zone,
+                ),
+            ],
+          ),
+          now,
+        );
+        copied++;
+        step();
+      }
+    }
+
     // Saved views. Tag filters follow the tag mapping; a filter on a tag
     // that is unavailable here is kept as it was, as the app already allows.
     final viewRows = await _rowStates('saved_views');
     final liveViews = {for (final v in workspace.views) v.id: v};
     var viewsAdded = 0, viewsSame = 0, viewsDifferent = 0, viewsDeleted = 0;
     for (final source in backup.views) {
+      step();
       final query = source.query.copy()
         ..tags = {for (final id in source.query.tags) tagMap[id] ?? id};
       final name = _name(source.name);
@@ -1771,11 +1947,20 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         viewsDeleted++;
       } else if (viewRows.containsKey(source.id)) {
         final current = liveViews[source.id];
-        current != null &&
-                current.name == name &&
-                current.query.encode() == query.encode()
-            ? viewsSame++
-            : viewsDifferent++;
+        if (current != null &&
+            current.name == name &&
+            current.query.encode() == query.encode()) {
+          viewsSame++;
+          continue;
+        }
+        viewsDifferent++;
+        if (replace) {
+          await saveView(name, query, id: source.id);
+          replaced++;
+        } else if (copy) {
+          await saveView(name, query);
+          copied++;
+        }
       } else {
         viewsAdded++;
         if (apply) {
@@ -1826,6 +2011,8 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         different: seriesDifferent,
         deleted: seriesDeleted,
       ),
+      replaced: replaced,
+      copied: copied,
     );
   }
 

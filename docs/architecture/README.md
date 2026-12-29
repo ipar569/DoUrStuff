@@ -107,3 +107,6 @@ resolution remain phase 4 work.
 
 Profile switching, secure tokens, adoption, bootstrap, auth recovery and account
 deletion will ship together with their safety paths in phase 3.
+
+Quick add, the command palette, sharing, themes, the editor layout and motion
+(tracks L5, D2 and D3) are in [capture, layout and motion](local-ui.md).

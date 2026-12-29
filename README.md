@@ -10,8 +10,11 @@ ordered independent milestones. Search, filter, group and sort tasks; use
 Today/Upcoming/Overdue/All or named saved views with a persistent startup default.
 No account or network is required.
 
-Dark layouts adapt to narrow touch screens and desktop windows. Ctrl+N focuses
-capture, Ctrl+F opens filters, and Ctrl+S saves task details. Failed saves keep
+Light and dark layouts adapt to narrow touch screens and desktop windows. Type
+`Pay rent tomorrow 5pm #home !high` to set date, tag and priority in one line.
+Ctrl+N focuses capture, Ctrl+K opens commands and task search, Ctrl+F opens
+filters, and Ctrl+S saves task details. Android can share text into a new task.
+See [capture, layout and motion](docs/architecture/local-ui.md). Failed saves keep
 the draft. See the [offline guide](docs/architecture/phase-2-offline.md) for query,
 date/time, saved-view and undo behavior.
 
@@ -26,7 +29,7 @@ within a window, so they can be late; see
 [reminders](docs/architecture/reminders-v1.md). They are checked on an
 Android emulator only, not on a physical device.
 
-The calendar shows due dates as an agenda or a month, including later
+The calendar shows due dates as an agenda, a week or a month, including later
 occurrences of repeating tasks; see
 [calendar](docs/architecture/calendar-v1.md).
 
@@ -60,11 +63,17 @@ release (3.6) remain. Accounts and sync are not enabled in release builds.**
 
 Actual Flutter widget render with synthetic SQLite data (not an installed-device screenshot):
 
-![Offline desktop preview](docs/screenshots/phase-2-1100.png)
+![Desktop list, dark](docs/screenshots/ui-home-dark-1100.png)
 
-[Narrow-screen preview](docs/screenshots/phase-2-390.png) and
-[task editor](docs/screenshots/phase-2-800.png). Regenerate with
-`flutter test tool/render_preview.dart`; set FLUTTER_ROOT to the SDK if needed.
+[Light list](docs/screenshots/ui-home-light-1100.png), narrow
+[light list](docs/screenshots/ui-home-light-390.png), the editor in
+[dark](docs/screenshots/ui-editor-dark-1100.png) and
+[light](docs/screenshots/ui-editor-light-800.png),
+[filters](docs/screenshots/ui-filters-dark-390.png) and the week in
+[light](docs/screenshots/ui-week-light-1100.png) and
+[dark](docs/screenshots/ui-week-dark-390.png). Regenerate with
+`flutter test tool/render_preview.dart`, which writes every screen, theme and
+width to `build/previews`; set FLUTTER_ROOT to the SDK if needed.
 Calendar: [agenda](docs/screenshots/calendar-agenda-1100.png),
 [month](docs/screenshots/calendar-month-1100.png) and narrow
 [agenda](docs/screenshots/calendar-agenda-390.png) and

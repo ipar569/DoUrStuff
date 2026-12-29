@@ -119,8 +119,9 @@ and device registrations are not exported.
 
 ## Not in v1
 
-- Notification action buttons (complete, snooze) and opening the task from a
-  tap; a tap opens the app.
+- Completing a task from its notification, and snoozing without opening the
+  app. A tap opens the task and **Snooze 1 hour** snoozes it, both in the app
+  ([notifications](local-ui.md#notifications)).
 - A setting for the date-only reminder time (fixed at 09:00 when added) and
   for hiding titles; an "exact time" mode on Android.
 - In-app list of reminders missed while the device was off.

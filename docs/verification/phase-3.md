@@ -103,8 +103,9 @@ sign-in after these changes, and the manual deletion on a hosted project.
 
 ### Next
 
-1. B4: L5, D2, D3 and the open local items of L1 to L4.
-2. B5: S5 and R1 with all installed-device checks, including a sign-in
+1. B4 (local UI): done 29 December 2026, see
+   [re-plan verification](replan.md).
+2. B5, the only batch left: S5 and R1 with all installed-device checks, including a sign-in
    redirect for release builds.
 
 ## Handoff — B2 full replication (S3), 29 December 2026
