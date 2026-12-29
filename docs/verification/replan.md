@@ -20,7 +20,7 @@ dependency change. Behaviour and limits are in
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 717 passed |
+| `flutter test --no-pub` | 719 passed |
 | `flutter test --no-pub tool/render_preview.dart tool/render_calendar.dart` | 28 renders: home, editor, filters and week at 390, 800 and 1100 px in both themes, plus the four calendar images; a selection inspected |
 | `flutter build apk --debug`, `flutter build windows --release` | Both built |
 
@@ -50,6 +50,12 @@ recreated the app; and adding a task in the palette erased a half-typed one.
 The Android fixes are read and compiled only. A new test of undo in an
 account also showed that "stop repeating" brought back the next occurrence
 after an undone skip; the screen now deletes both, and Undo restores both.
+
+The second review (`b8169bf`) confirmed those fixes and found one major fault
+in them: in an account, a next occurrence whose only edit was a removed step
+was hidden when the earlier one was reopened, and deleted if the repeat then
+ended. Fixed with a test, as were two minor ones (an Undo left on screen
+after a quick profile switch, and a wrong "next one was added").
 
 Not verified until B5: any emulator or installed device, so notification
 taps and the snooze button, sharing from another app, the Android save dialog,

@@ -180,7 +180,10 @@ final class AccountRecurrence {
     if (order is Map) {
       for (final id in order['ordered_ids'] as List) {
         final step = await _read(_step(id as String));
-        if (step.values.isNotEmpty && !_untouched(step)) return false;
+        // Removing a step is an edit of the occurrence.
+        if (step.values.isNotEmpty && (!step.visible || !_untouched(step))) {
+          return false;
+        }
       }
     }
     return _hasTemplateTags(own);

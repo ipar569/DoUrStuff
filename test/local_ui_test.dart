@@ -581,6 +581,19 @@ void main() {
       }
     });
 
+    testWidgets('skipping an earlier occurrence adds nothing', (t) async {
+      final first = await daily();
+      await repo.setCompleted(first.id, completed: true);
+      final next = (await tasks()).singleWhere((x) => x.id != first.id);
+      await repo.saveTask(TaskDraft.from(next)..title = 'Edited', base: next);
+      await repo.setCompleted(first.id, completed: false);
+      await app(t);
+      await menu(t, 'Skip this occurrence');
+      expect(find.text('Occurrence skipped.'), findsOneWidget);
+      expect(await tasks(), hasLength(2));
+      await close(t);
+    });
+
     testWidgets('an undo does not outlive its profile', (t) async {
       await daily();
       Widget home(String key) => MaterialApp(
@@ -590,10 +603,15 @@ void main() {
       await t.pumpAndSettle();
       await menu(t, 'Skip this occurrence');
       expect(find.text('Undo'), findsOneWidget);
+      // A second message still waits for the first to leave.
+      await t.ensureVisible(find.byType(Checkbox).last);
+      await t.tap(find.byType(Checkbox).last);
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 1));
+      }
       await t.pumpWidget(home('two'));
       await t.pumpAndSettle();
       expect(find.text('Undo'), findsNothing);
-      expect(await tasks(), hasLength(2));
       await close(t);
     });
 

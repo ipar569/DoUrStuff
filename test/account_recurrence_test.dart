@@ -157,6 +157,29 @@ void main() {
     await clean(a, tasks);
   });
 
+  test('a next occurrence that lost a step stays when the one before is '
+      'reopened', () async {
+    final (a, tasks) = await client('a');
+    final task = await tasks.saveTask(
+      daily()
+        ..milestones = [
+          const Milestone(title: 'One'),
+          const Milestone(title: 'Two'),
+        ],
+    );
+    await tasks.setCompleted(task.id, completed: true);
+    final next = (await all(tasks)).last;
+    await tasks.saveTask(
+      TaskDraft.from(next)..milestones = [next.milestones.first],
+      base: next,
+    );
+    await tasks.setCompleted(task.id, completed: false);
+    expect((await all(tasks)).map((t) => t.id), [task.id, next.id]);
+    await a.sync();
+    expect((await all(tasks)).last.milestones.single.title, 'One');
+    await clean(a, tasks);
+  });
+
   test('a next occurrence whose tags changed stays when the one before is '
       'reopened', () async {
     final (a, tasks) = await client('a');

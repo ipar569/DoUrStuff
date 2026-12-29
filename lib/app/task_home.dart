@@ -227,7 +227,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     // Another profile may open here: an undo for this one must not stay.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_messenger?.mounted ?? false) _shown?.close();
+      if (_messenger?.mounted ?? false) _messenger!.clearSnackBars();
     });
     widget.requests?.removeListener(_serve);
     subscription.cancel();
@@ -240,16 +240,15 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// The message on screen. It outlives this widget, because the messenger
-  /// belongs to the app.
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _shown;
+  /// Where messages are shown. It belongs to the app and outlives this
+  /// widget, the only one that shows any.
   ScaffoldMessengerState? _messenger;
 
   void message(String text, {VoidCallback? undo}) {
     if (!mounted) return;
     final messenger = _messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
-    final shown = _shown = messenger.showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: Text(text),
         action: undo == null
@@ -262,9 +261,6 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
               ),
       ),
     );
-    shown.closed.whenComplete(() {
-      if (identical(_shown, shown)) _shown = null;
-    });
   }
 
   Future<void> run(
@@ -510,16 +506,18 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           .where((t) => t.id == id)
           .firstOrNull;
 
-  /// What came after an occurrence that was closed: its rule may have ended.
-  Future<String> _following(Task task) async =>
-      (await widget.repository.watchTasks().first).any(
-        (t) =>
-            t.id != task.id &&
-            t.status.isOpen &&
-            t.recurrence?.seriesId == task.recurrence?.seriesId,
-      )
-      ? 'The next one was added.'
-      : 'It was the last one.';
+  /// What came after an occurrence that was closed: its rule may have ended,
+  /// and an earlier occurrence adds nothing.
+  Future<String> _following(Task task) async {
+    final own = task.recurrence;
+    if (own == null || !own.isHead) return '';
+    final added = (await widget.repository.watchTasks().first).any(
+      (t) =>
+          t.recurrence?.segmentId == own.segmentId &&
+          t.recurrence?.ordinal == own.ordinal + 1,
+    );
+    return added ? ' The next one was added.' : ' It was the last one.';
+  }
 
   /// Puts back what [task] was before it was closed, moved or skipped, unless
   /// it changed again since [after]. Reopening an occurrence takes back the
@@ -574,7 +572,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
 
   Future<void> skip(Task task) => _change(
     task,
-    () async => 'Occurrence skipped. ${await _following(task)}',
+    () async => 'Occurrence skipped.${await _following(task)}',
     () => widget.repository.skipOccurrence(task.id),
   );
 
@@ -659,7 +657,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       final skipped = await _fresh(task.id);
       final receipt = await widget.repository.deleteTasks([task.id]);
       message(
-        'Occurrence deleted. ${await _following(task)}',
+        'Occurrence deleted.${await _following(task)}',
         undo: skipped == null
             ? null
             : () => run(() async {
