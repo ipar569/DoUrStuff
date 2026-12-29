@@ -5,6 +5,8 @@ import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 Map<String, dynamic> copy(Object? value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 
@@ -20,8 +22,14 @@ void main() {
       final r = resolveCreateRecoveryCodec.decodeReply(
         golden['reply'],
       ) as SyncSuccess<ResolveCreateRecoveryResult>;
-      expect(resolveCreateRecoveryCodec.encodeRequest(q), golden['request']);
-      expect(resolveCreateRecoveryCodec.encodeReply(r), golden['reply']);
+      expect(
+        resolveCreateRecoveryCodec.encodeRequest(q),
+        restated(golden['request']),
+      );
+      expect(
+        resolveCreateRecoveryCodec.encodeReply(r),
+        restated(golden['reply']),
+      );
       validateCreateRecoveryReply(q, r.value);
       final refreshed = copy(golden['request']);
       refreshed['cursor']['revision'] = 100;

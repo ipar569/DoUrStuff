@@ -1,8 +1,9 @@
-# Recurrence v1 (local)
+# Recurrence v1
 
 Implemented by `lib/domain/recurrence.dart` (pure rule arithmetic) and
-`lib/data/local/task_repository.dart` (SQLite commands). Guest profile only;
-sync of recurrence joins the protocol as v3 in track S4. This narrows section
+`lib/data/local/task_repository.dart` (SQLite commands). Account
+profiles use the same rules through
+[protocol v3](account-protocol-v3.md) (`account_recurrence.dart`). This narrows section
 6 of the [accepted architecture](../proposals/2026-10-03-offline-first-architecture.md)
 and follows [ADR 005](../adr/005-temporal-semantics.md). No schema change: it
 uses the `recurrence_series`, `recurrence_segments` and `occurrence_state`
@@ -84,7 +85,7 @@ the `task.status` payload, and cleared overrides on `occurrence.override`.
   occurrence is materialised. The [calendar](calendar-v1.md) computes later
   ones from the rule for display only; they are not tasks.
 - Changing settings of all uncompleted occurrences at once; mapping
-  superseded occurrences; conflict handling between devices (S4).
+  superseded occurrences.
 - Deleting the newest occurrence leaves its series without an open
   occurrence, so it stops generating until the task is restored with Undo.
   There is no separate "delete series" choice.

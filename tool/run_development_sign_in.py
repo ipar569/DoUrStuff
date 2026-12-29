@@ -1,20 +1,29 @@
 """Manual run of development sign-in on an Android emulator, local stack only.
 
-start     builds a debug package with DOURSTUFF_DEVELOPMENT_SIGN_IN and the
-          local stack's three sync values, installs and launches it.
+start     builds a debug package with the local stack's three sync values,
+          installs and launches it.
 complete  stands in for the GitHub page in the browser: after you choose
           Sign in in the app, it reads the app's sign-in URL from the
           emulator's Chrome, has the local Auth server issue a code for that
           same PKCE challenge and redirect through a magic link sent to a new
           synthetic user, and opens the resulting callback with an implicit
-          VIEW intent, as the browser would.
+          VIEW intent, as the browser would. With --second-device it also
+          writes the four values a Windows preview of the same synthetic
+          account needs to second-device.json in the session directory (for
+          flutter run --dart-define-from-file); that file holds the user's
+          access token, for the local stack only, until stop deletes it.
 stop      stops the app, removes the port mappings and deletes the synthetic
           users and the session directory.
+
+The emulator's Chrome can hold a real GitHub session, and then GitHub signs
+the app in with that account before complete runs. Take the emulator off the
+internet for the sign-in (adb shell svc wifi disable; svc data disable); the
+local stack stays reachable through adb. The app needs a screen lock.
 
 start also maps port 3000, where tool/local_auth_page.py serves the page for
 the local Auth server's browser errors; run that alongside to see it.
 
-The package embeds only the local URL, the local publishable key and the
+The installed package embeds only the local URL, the local publishable key and the
 server epoch: no token. Nothing here accepts a remote backend. The callback,
 code and sign-in URL are never printed. The real GitHub step is the S1 check
 in the phase 3 report and is not done here.
@@ -23,6 +32,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -76,7 +86,7 @@ def start(args):
     try:
         epoch = sql('select server_epoch from sync_private.backend_state;')
         values = {'DOURSTUFF_SYNC_URL': backend.url, 'DOURSTUFF_SYNC_KEY': backend.anon,
-                  'DOURSTUFF_SYNC_EPOCH': epoch, 'DOURSTUFF_DEVELOPMENT_SIGN_IN': 'true'}
+                  'DOURSTUFF_SYNC_EPOCH': epoch}
         (work / 'defines.json').write_text(json.dumps(values), encoding='utf-8')
         (work / 'session.json').write_text(json.dumps({'adb': adb, 'users': []}), encoding='utf-8')
         run('Debug build', [tool(args.flutter), 'build', 'apk', '--debug',
@@ -160,11 +170,20 @@ def complete(args):
     backend = Backend(args.supabase)
     challenge, redirect = sign_in_url(adb)
     email = 'sign-in-' + uuid.uuid4().hex + '@example.invalid'
+    password = secrets.token_urlsafe(32)
     status, user = backend.request('POST', '/auth/v1/admin/users', backend.admin,
-                                   {'email': email, 'email_confirm': True})
+                                   {'email': email, 'password': password, 'email_confirm': True})
     require(status == 200, 'Synthetic user creation')
     session['users'].append(str(uuid.UUID(user['id'])))
     (work / 'session.json').write_text(json.dumps(session), encoding='utf-8')
+    if args.second_device:
+        status, other = backend.request('POST', '/auth/v1/token?grant_type=password',
+                                        body={'email': email, 'password': password})
+        require(status == 200, 'Second session')
+        values = {'DOURSTUFF_SYNC_URL': backend.url, 'DOURSTUFF_SYNC_KEY': backend.anon,
+                  'DOURSTUFF_SYNC_TOKEN': other['access_token'],
+                  'DOURSTUFF_SYNC_EPOCH': sql('select server_epoch from sync_private.backend_state;')}
+        (work / 'second-device.json').write_text(json.dumps(values), encoding='utf-8')
     status, _ = backend.request(
         'POST', '/auth/v1/otp?redirect_to=' + urllib.parse.quote(redirect, safe=''), body={
             'email': email, 'create_user': False,
@@ -223,6 +242,8 @@ def main():
     two.add_argument('--supabase', default='supabase')
     two.add_argument('--replay', type=float, metavar='SECONDS',
                      help='deliver the same callback again after this many seconds')
+    two.add_argument('--second-device', action='store_true',
+                     help='also write the values for a preview of the same account')
     two.set_defaults(run=complete)
     three = commands.add_parser('stop')
     three.add_argument('session', type=Path)

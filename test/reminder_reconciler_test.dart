@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:dourstuff/data/reminder_planner.dart';
 import 'package:dourstuff/data/local/database.dart' show AppDatabase;
 import 'package:dourstuff/data/local/reminder_reconciler.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
@@ -368,13 +369,18 @@ void main() {
       expect((await retry.reconcile()).failed, isFalse);
       expect(os.log, ['schedule 1', 'schedule 2']);
 
-      // An OS that cannot list what it holds still gets everything again.
+      // An OS that cannot list what it holds gets everything again, and
+      // every other number is cancelled.
       final blind = start();
       addTearDown(blind.dispose);
       os.canList = false;
       os.log.clear();
       await blind.reconcile();
-      expect(os.log, ['schedule 1', 'schedule 2']);
+      expect(os.log, [
+        'schedule 1',
+        'schedule 2',
+        for (var id = 3; id <= 2 * ReminderPlanner.limit; id++) 'cancel $id',
+      ]);
     },
   );
 

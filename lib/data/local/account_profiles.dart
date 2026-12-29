@@ -5,6 +5,7 @@ import '../../domain/account_sync.dart';
 import '../../domain/account_sync_rpc.dart';
 import '../../domain/ports.dart' show Clock, SystemClock;
 import '../../domain/sign_in.dart';
+import '../../domain/task.dart' show Task;
 import '../sync/account_sync_worker.dart';
 import 'account_store.dart';
 import 'account_task_repository.dart';
@@ -217,6 +218,62 @@ final class AccountProfiles {
     if (cleared || _current?.session.generation == generation) await _retire();
     return cleared;
   }
+
+  /// Removes the signed-out [owner]'s file from this device: the account's
+  /// tasks and every change not yet uploaded. The server keeps the account.
+  /// False when another DoUrStuff process still uses the file, which is
+  /// then left whole.
+  Future<bool> removeLocal(String owner) => _serial(() async {
+    _open();
+    if (_current?.session.owner == owner ||
+        _auth.retainedSession?.owner == owner) {
+      throw StateError('The account is still signed in.');
+    }
+    final id = AccountStore.profileId(owner, backend: _auth.backend);
+    final dir = Directory.fromUri(_root.resolve('$id/'));
+    if (!dir.existsSync()) return true;
+    final base = File.fromUri(dir.uri.resolve('tasks.sqlite')).path;
+    final guard = File('$base.create-lock');
+    final lock = await guard.open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      // The database first: when it cannot go, its log must stay too.
+      for (final name in [
+        base,
+        for (final suffix in const [
+          '-wal',
+          '-shm',
+          '-journal',
+          '.new',
+          '.new-wal',
+          '.new-shm',
+          '.new-journal',
+        ])
+          '$base$suffix',
+      ]) {
+        final file = File(name);
+        if (file.existsSync()) await file.delete();
+      }
+      // A schema upgrade leaves a full copy of the file as it was before.
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is File &&
+            entry.uri.pathSegments.last.startsWith('tasks.sqlite.backup-')) {
+          await entry.delete();
+        }
+      }
+    } on FileSystemException {
+      return false;
+    } finally {
+      await lock.close();
+    }
+    try {
+      await guard.delete();
+      await dir.delete(); // Only when nothing else is in it.
+    } on FileSystemException {
+      // An empty folder with an unreadable name holds nothing of the user.
+    }
+    return true;
+  });
 
   /// Close file handles without signing out. The next instance must resume
   /// or refresh.
@@ -441,6 +498,17 @@ final class AccountProfile {
       _run(() => _store.projection(entity));
 
   Future<AccountCursor?> checkpoint() => _run(_store.checkpoint);
+
+  /// Changes that exist only in this file so far.
+  Future<int> undelivered() => _run(_store.undelivered);
+
+  /// Builds what keeps this device's notifications in step with the tasks.
+  /// The one user of the file besides the store: it may touch only the
+  /// device tables for notifications, which never replicate, and must end
+  /// before the profile is given up.
+  T reminders<T>(
+    T Function(AppDatabase database, Future<List<Task>> Function() tasks) build,
+  ) => build(_store.db, _tasks.tasksForReminders);
 
   Future<void> beginSnapshot(SnapshotManifest manifest, DateTime nowUtc) =>
       _run(() => _store.beginSnapshot(manifest, nowUtc), local: false);

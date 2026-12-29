@@ -1,3 +1,4 @@
+import '../../domain/account_recurrence_validation.dart';
 import '../../domain/account_sync.dart';
 import '../../domain/account_task_validation.dart';
 import '../../domain/account_view_validation.dart';
@@ -6,7 +7,7 @@ import '../time_policy.dart';
 
 /// Bounded local command surface. Wire decoding intentionally remains broader:
 /// invalid/unsupported retained originals must still be available for recovery.
-const localAccountCommands = {
+final localAccountCommands = {
   'task.create',
   'task.edit',
   'task.status',
@@ -24,11 +25,127 @@ const localAccountCommands = {
   'view.edit',
   'view.delete',
   'preference.set',
+  ..._v3Shapes.keys,
+};
+
+typedef _Shape = ({Set<String> required, Set<String> optional, int parents});
+
+/// Version 3 commands: the groups each must and may carry, and how many
+/// parent dependencies it may name.
+const _v3Shapes = <String, _Shape>{
+  'task.generate': (
+    required: {'existence', 'title', 'priority', 'status_group', 'occurrence'},
+    optional: {'description', 'estimate_minutes', 'due', 'milestone_order'},
+    parents: 0,
+  ),
+  'task.occurrence': (required: {'occurrence'}, optional: {}, parents: 0),
+  'task.snooze': (required: {'snooze'}, optional: {}, parents: 0),
+  'milestone.generate': (
+    required: {'existence', 'title', 'completion', 'parent'},
+    optional: {},
+    parents: 1,
+  ),
+  'membership.generate': (required: {'membership'}, optional: {}, parents: 2),
+  'series.create': (
+    required: {'existence', 'template', 'description', 'schedule'},
+    optional: {},
+    parents: 0,
+  ),
+  'series.edit': (
+    required: {},
+    optional: {'template', 'description', 'schedule'},
+    parents: 0,
+  ),
+  'series.delete': (required: {'existence'}, optional: {}, parents: 0),
+  'reminder.create': (
+    required: {'existence', 'rule', 'parent'},
+    optional: {},
+    parents: 1,
+  ),
+  'reminder.generate': (
+    required: {'existence', 'rule', 'parent'},
+    optional: {},
+    parents: 1,
+  ),
+  'reminder.edit': (required: {'rule'}, optional: {}, parents: 0),
+  'reminder.delete': (required: {'existence'}, optional: {}, parents: 0),
+};
+
+bool _validV3Command(AccountOperation operation, _Shape shape) {
+  final patches = operation.patches;
+  if (!shape.required.every(patches.containsKey) ||
+      patches.keys.any(
+        (g) => !shape.required.contains(g) && !shape.optional.contains(g),
+      ) ||
+      operation.dependencies.length > shape.parents) {
+    return false;
+  }
+  final creates =
+      operation.command.endsWith('.create') ||
+      isGenerateCommand(operation.command);
+  if (creates && patches.values.any((p) => p.base is! AbsentBase)) return false;
+  if (operation.command.endsWith('.delete')) {
+    final base = patches['existence']!.base;
+    final observed = switch (base) {
+      ObservedBase() => base.value,
+      PredecessorBase() => base.value,
+      AbsentBase() => null,
+    };
+    if (observed != true) return false;
+  }
+  for (final entry in patches.entries) {
+    final value = entry.value.value;
+    final valid = switch (entry.key) {
+      'existence' => value == creates,
+      'membership' => value == true,
+      'occurrence' => validAccountOccurrence(value),
+      'snooze' => validAccountSnooze(value),
+      'template' => validAccountSeriesTemplate(value),
+      'schedule' => validAccountSeriesSchedule(value),
+      'rule' => validAccountReminderRule(value),
+      _ => _validCommonValue(entry.key, value),
+    };
+    if (!valid) return false;
+  }
+  final parents = operation.entity.kind == SyncEntityKind.membership
+      ? {
+          SyncEntity(SyncEntityKind.task, [operation.entity.key[0]]).identity,
+          SyncEntity(SyncEntityKind.tag, [operation.entity.key[1]]).identity,
+        }
+      : {
+          if (patches['parent']?.value case final String parent)
+            SyncEntity(SyncEntityKind.task, [parent]).identity,
+        };
+  final named = operation.dependencies.map((d) => d.entity.identity).toSet();
+  return named.length == operation.dependencies.length &&
+      parents.containsAll(named) &&
+      _postgresStrings(operation.toJson());
+}
+
+/// Values shared by several entities. False for a group that is not one.
+bool _validCommonValue(String group, Object? value) => switch (group) {
+  'title' =>
+    value is String && value.trim().isNotEmpty && value.trim().length <= 500,
+  'description' => validAccountDescription(value),
+  'priority' => const {'none', 'low', 'medium', 'high'}.contains(value),
+  'estimate_minutes' => validAccountEstimate(value),
+  'due' => TimePolicy.validAccountDue(value),
+  'status_group' => validAccountStatusGroup(value),
+  'completion' => validAccountStatusGroup({
+    'status': value == null ? 'todo' : 'completed',
+    'completed_at': value,
+  }),
+  'parent' => isAccountUuid(value),
+  'milestone_order' => validAccountMilestoneOrder(value),
+  _ => false,
 };
 
 bool validLocalAccountCommand(AccountOperation operation) {
   final patches = operation.patches;
   final command = operation.command;
+  if (_v3Shapes[command] case final shape?) {
+    return _validV3Command(operation, shape);
+  }
   final task = operation.entity.kind == SyncEntityKind.task;
   final tag = operation.entity.kind == SyncEntityKind.tag;
   final view = operation.entity.kind == SyncEntityKind.view;
@@ -134,30 +251,11 @@ bool validLocalAccountCommand(AccountOperation operation) {
   for (final entry in patches.entries) {
     final value = entry.value.value;
     final valid = switch (entry.key) {
-      'title' =>
-        value is String &&
-            value.trim().isNotEmpty &&
-            value.trim().length <= 500,
-      'description' => validAccountDescription(value),
-      'priority' => const {'none', 'low', 'medium', 'high'}.contains(value),
-      'estimate_minutes' => validAccountEstimate(value),
-      'due' => TimePolicy.validAccountDue(value),
-      'status_group' => validAccountStatusGroup(value),
-      'completion' => validAccountStatusGroup({
-        'status': value == null ? 'todo' : 'completed',
-        'completed_at': value,
-      }),
-      'parent' =>
-        value is String &&
-            RegExp(
-              r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-            ).hasMatch(value),
       'existence' => value is bool,
-      'milestone_order' => validAccountMilestoneOrder(value),
       'name' => view ? validAccountViewName(value) : validAccountTagName(value),
       'query' => validAccountViewQuery(value),
       'membership' => value is bool,
-      _ => false,
+      _ => _validCommonValue(entry.key, value),
     };
     if (!valid) return false;
   }

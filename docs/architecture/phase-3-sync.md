@@ -317,16 +317,16 @@ Still unchecked from the transport work:
   and the draft kept, as in the guest editor.
 - **Scope.** Since B2, every Phase 2 entity: task fields, tags and task
   tags, milestones and their order, saved views, the default view,
-  deletion and undo. Repeating tasks, reminders and snooze are refused with
-  an error; nothing is dropped silently (their protocol state is B3). A task this
+  deletion and undo; since B3 also repeating tasks, reminders and snooze
+  ([protocol v3](account-protocol-v3.md)). A task this
   device has only downloaded has no creation time, because the protocol
   does not replicate one; it is shown as the Unix epoch.
 - **No task before the first snapshot.** The store refuses a command until
   a snapshot is installed, so a profile that has never reached the server
   shows an empty list and cannot capture.
 
-The development preview (`lib/app/account_preview.dart`) is the only way
-the app opens an account profile today. A debug build started with all
+The development preview (`lib/app/account_preview.dart`) opens an account
+profile without a sign-in. A debug build started with all
 four of `--dart-define=DOURSTUFF_SYNC_URL`, `DOURSTUFF_SYNC_KEY`,
 `DOURSTUFF_SYNC_TOKEN` and `DOURSTUFF_SYNC_EPOCH` opens that account's
 profile in place of the guest profile, with a worker over the transport
@@ -358,12 +358,11 @@ With the preview running under `flutter run` on two devices,
 `dart run tool/drive_preview_devices.dart <vm-a> <vm-b> <step>` drives
 both through their debug VM service URIs: it finds the one
 `AccountTaskRepository` and `AccountSyncWorker` in each app and evaluates
-calls on them (steps `state`, `commands`, `conflict`, `settle`, `cap`). It
+calls on them (steps `state`, `commands`, `conflict`, `settle`, `cap`,
+`guest`, `copied`, `repeat`). It
 prints task lines and sync states, never tokens.
 
-Not done: sign-in does not open this path, the guest profile and the
-account profile cannot be switched at run time, and recovery states other
-than the conflict list only show a sentence.
+Not done: recovery states other than the conflict list only show a sentence.
 
 ## Full replication (B2)
 
@@ -383,7 +382,7 @@ A child of work the server has not accepted yet, such as a tag on a task
 created offline, names the operation that creates it, so the server applies
 them in order. Undo needs the deletion's receipt: before that it says
 "Undo is available once the deletion has synced." Repeating tasks,
-reminders and snooze stay refused for accounts.
+reminders and snooze followed in [B3](#account-features-b3).
 
 **Descriptions.** At most 8,000 UTF-16 units, with no control character
 other than tab, line feed and carriage return; NUL and unpaired surrogates
@@ -463,6 +462,55 @@ to 11.0 s at 10,000 tasks on the development PC (5.3 s to 7.3 s on CI), and the 
 change. That is the measured risk the plan named, not a gate; an
 incremental read model is the follow-up. Milestone children are still found
 by projecting every milestone.
+
+## Account features (B3)
+
+Delivered on branch `claude/b3-account-features`, 29 December 2026
+([evidence](../verification/phase-3.md)). Server and wire rules for
+repeating tasks, reminders and snooze are in
+[protocol v3](account-protocol-v3.md).
+
+**Copying guest tasks.** After sign-in the account offers "Copy tasks from
+this device" once per guest profile. Nothing is copied or sent before the
+user confirms a dialog that says how many tasks, tags and views would be
+copied and what would change. `GuestCopy` (`lib/data/local/guest_copy.dart`)
+then writes ordinary account commands into the account file:
+
+- The guest file is only read. Its tasks stay on the device.
+- One task is one transaction with its row in `import_journal`, so an
+  interrupted copy continues where it stopped. A final row marks it done.
+- Tasks keep their guest IDs. One the account already knows, also as
+  deleted, is left as it is. Tags with the same normalized name are merged.
+- An account description holds 8,000 units. A longer one is cut there and
+  ends with a note that says so; the preview counts them. Control
+  characters an account refuses are replaced.
+- A repeating task's open occurrence starts a new segment in the account.
+  Its earlier occurrences become ordinary tasks. A series that no longer
+  repeats is copied as ordinary tasks.
+- The guest's default view is used only if the account never had one.
+
+**Status.** "Account status" shows the backend, whether sync is working,
+when it last completed, how many changes wait on this device, and **Sync
+now**.
+
+**Sign-out.** The dialog says how many changes have not been sent. By
+default the account's file stays on the device. "Remove the account's tasks
+from this device" deletes that profile's folder after the account is
+closed; unsent changes are then lost, and the dialog says so. The server
+copy is not affected: deleting that is a
+[manual procedure](../../supabase/README.md#deleting-an-account-by-hand).
+
+**Reminders** follow the profile on screen. Opening an account withdraws the
+guest profile's registrations and plans the account's; sign-out does the
+reverse. Device settings such as "reminders on" are shared.
+
+**Backup.** An account can be exported. Restoring into an account is not
+offered. Restoring into the guest profile and copying from there works only
+for an account that this guest profile was not copied to yet, and never
+brings back a task that was deleted in the account.
+
+Not done: sign-in in release builds (R1), deleting an account from the app,
+copying back from an account to the guest profile.
 
 ## Sync from a signed-in session
 
@@ -625,13 +673,12 @@ at registration; it cannot join the new history by accident. The cost is
 that such a restore needs a new build.
 
 `lib/main.dart` reads the configuration at start and reports a problem by
-value name only. Only a debug build that also carries the development
-flag acts on it ([development sign-in](#development-sign-in)); every other
+value name only. Only a debug build acts on it ([development sign-in](#development-sign-in)); every other
 build runs as a guest, apart from the debug-only
 [development preview](#account-read-model-and-development-preview). The
 preview uses the same three names and is asked for by its fourth value,
-the access token: a debug build with the three values and no token is an
-ordinary guest build. Before this change such a build failed at start.
+the access token: a debug build with the three values and no token starts
+as the guest app and offers sign-in.
 
 This replaces one line of the
 [accepted design](../proposals/2026-10-03-offline-first-architecture.md),
@@ -642,10 +689,11 @@ December 2026.
 
 ### Development sign-in
 
-A debug build started with `DOURSTUFF_DEVELOPMENT_SIGN_IN=true` and a
-usable build configuration offers sign-in. A release or profile build, a
-build without the flag, or one without the configuration is the guest app:
-no account control, no sign-in record, no account profile.
+A debug build with a usable build configuration offers sign-in; B3 removed
+the extra development flag. A release or profile build, or one without the
+configuration, is the guest app: no account control, no sign-in record, no
+account profile. Release builds need a redirect of their own first, which is
+chosen with R1 in batch B5.
 
 | Part | Where | What it does |
 | --- | --- | --- |
@@ -666,18 +714,17 @@ event) and exits; every other launch starts as before. The scheme must be
 registered for the executable by hand, as in the
 [receiver procedure](../verification/native-callback-routing.md).
 
-The guest profile is never read or uploaded. The account profile has its
-own file and starts empty; the status line says that the device's earlier
-tasks stay on the device. Sign-out shows the guest profile first, then
+The guest profile is read on this device to see whether a
+[copy](#account-features-b3) can be offered. It is copied only when the user
+asks, and is never changed by that. The
+account profile has its own file and starts empty. Sign-out shows the guest profile first, then
 closes the account; its file stays. At start a kept session opens the
 account at once, with no request to the Auth server (see
 [opening at start](#sync-from-a-signed-in-session)); its worker renews the
 session before it syncs, and a refused renewal keeps the account open and
 asks for sign-in. Only when the kept record cannot be opened does the
 guest profile stay, with **Try again** in the account menu. Sign-out also
-asks the Auth server to end the session, without waiting. Backup and reminders stay
-with the guest profile. The account profile has the read model's scope:
-every Phase 2 entity except repeating tasks, reminders and snooze.
+asks the Auth server to end the session, without waiting.
 
 The credential store needs a screen lock on Android: without one, sign-in
 cannot start and says so.

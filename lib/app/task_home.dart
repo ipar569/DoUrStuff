@@ -30,7 +30,11 @@ class TaskHome extends StatefulWidget {
     this.deviceZone = 'UTC',
     this.notice,
     this.accountAction,
+    this.inAccount = false,
   });
+
+  /// The tasks shown belong to an account, which syncs.
+  final bool inAccount;
   final TaskRepository repository;
 
   /// The account control in the app bar, in a build with development
@@ -572,7 +576,9 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.all(12),
           child: Text(
-            'Local only · No account needed',
+            widget.inAccount
+                ? 'Saved on this device and synced'
+                : 'Local only · No account needed',
             style: Theme.of(context).textTheme.labelMedium
                 ?.copyWith(color: context.tokens.muted),
           ),
@@ -645,13 +651,21 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             ?widget.accountAction,
             IconButton(
               tooltip: 'Storage information',
-              icon: const Icon(Icons.cloud_off_outlined),
+              icon: Icon(
+                widget.inAccount
+                    ? Icons.cloud_outlined
+                    : Icons.cloud_off_outlined,
+              ),
               onPressed: () => showDialog<void>(
                 context: context,
                 builder: (c) => AlertDialog(
                   title: const Text('Saved on this device'),
-                  content: const Text(
-                    'Everything here works offline. Cloud sync arrives in a later phase.',
+                  content: Text(
+                    widget.inAccount
+                        ? 'Everything here works offline. Changes are sent to '
+                              'your account when a connection is available.'
+                        : 'Everything here works offline and stays on this '
+                              'device.',
                   ),
                   actions: [
                     TextButton(

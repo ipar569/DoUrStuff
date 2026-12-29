@@ -8,6 +8,8 @@ import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:dourstuff/domain/query.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 String id(int n) => '00000000-0000-0000-0000-${n.toString().padLeft(12, '0')}';
 
 void main() {
@@ -105,7 +107,7 @@ void main() {
           .readAsStringSync(),
     );
     final request = applyCodec.decodeRequest(fixture);
-    expect(applyCodec.encodeRequest(request), fixture);
+    expect(applyCodec.encodeRequest(request), restated(fixture));
     final parent = request.operations.first;
     final child = request.operations.last;
     expect(child.entity.key, parent.entity.key);
@@ -142,7 +144,7 @@ void main() {
             .readAsStringSync(),
       );
       final request = applyCodec.decodeRequest(fixture);
-      expect(applyCodec.encodeRequest(request), fixture);
+      expect(applyCodec.encodeRequest(request), restated(fixture));
       final child = request.operations[1];
       final edit = request.operations[2];
       final deletion = request.operations[3];

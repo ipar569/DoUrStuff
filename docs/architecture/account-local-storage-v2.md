@@ -1,11 +1,13 @@
-# Account SQLite storage — updated 20 December 2026
+# Account SQLite storage — updated 29 December 2026
 
 SQLite v2 adds separate account tables alongside every unchanged guest v1 table.
 SQLite v3 adds local account command history and reminder-dirty intent. The
 bounded command API supports task create/edit/status/delete/restore and milestone
 create/edit/delete, milestone ordering, tags, task/tag memberships, saved
-views and the shared default view. Sign-in and profile management remain
-isolated from the guest app. Transport, adoption and workers are pending.
+views and the shared default view; B3 added repeating series, reminders and
+snooze ([protocol v3](account-protocol-v3.md)) without a schema change. The
+one-time guest copy records its progress in the reserved `import_journal`
+table of the account file ([account features](phase-3-sync.md#account-features-b3)).
 The filename is retained to preserve existing links.
 
 ## Authenticated profile lifecycle
@@ -26,6 +28,7 @@ or migration, and again inside the store transaction. Any existing owner in
 `account_state` must match too. An existing file with missing identity
 requires recovery. Unscoped test stores and the guest file
 stay separate. There is no automatic adoption or schema change.
+`removeLocal` deletes one profile's folder once its handle is closed.
 
 File operations run in order. A switch detaches the previous handle before
 waiting for pending work, conditionally advances its store generation and

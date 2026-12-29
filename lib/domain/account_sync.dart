@@ -1,7 +1,11 @@
 import 'dart:convert';
 
 /// Account protocol is separate from the retained guest v1 journal.
-const accountSyncProtocolVersion = 2;
+///
+/// Version 3 adds repeating series, occurrences, reminders and snooze. Its
+/// commands say version 3; every earlier command keeps its version 2 bytes.
+const accountSyncProtocolVersion = 3;
+const accountSyncReadableVersions = {2, 3};
 const maxAccountOperationBytes = 65536;
 const maxApplyOperations = 32;
 const maxSyncInteger = 9007199254740991;
@@ -49,7 +53,16 @@ void _uuid(String value) {
   }
 }
 
-enum SyncEntityKind { task, tag, milestone, membership, view, preference }
+enum SyncEntityKind {
+  task,
+  tag,
+  milestone,
+  membership,
+  view,
+  preference,
+  series,
+  reminder,
+}
 
 /// The authenticated account supplies the owner; it is never trusted wire data.
 final class SyncEntity {
@@ -172,7 +185,27 @@ const _commandKinds = {
   'view.edit': SyncEntityKind.view,
   'view.delete': SyncEntityKind.view,
   'preference.set': SyncEntityKind.preference,
+  ..._v3CommandKinds,
 };
+
+const _v3CommandKinds = {
+  'task.generate': SyncEntityKind.task,
+  'task.occurrence': SyncEntityKind.task,
+  'task.snooze': SyncEntityKind.task,
+  'milestone.generate': SyncEntityKind.milestone,
+  'membership.generate': SyncEntityKind.membership,
+  'series.create': SyncEntityKind.series,
+  'series.edit': SyncEntityKind.series,
+  'series.delete': SyncEntityKind.series,
+  'reminder.create': SyncEntityKind.reminder,
+  'reminder.edit': SyncEntityKind.reminder,
+  'reminder.delete': SyncEntityKind.reminder,
+  'reminder.generate': SyncEntityKind.reminder,
+};
+
+/// Generating the same occurrence on two devices is expected. When the entity
+/// exists already, a value that is equal or was changed since stands.
+bool isGenerateCommand(String command) => command.endsWith('.generate');
 
 const _groups = {
   SyncEntityKind.task: {
@@ -184,12 +217,16 @@ const _groups = {
     'status_group',
     'existence',
     'milestone_order',
+    'occurrence',
+    'snooze',
   },
   SyncEntityKind.tag: {'name', 'existence'},
   SyncEntityKind.milestone: {'title', 'completion', 'existence', 'parent'},
   SyncEntityKind.membership: {'membership'},
   SyncEntityKind.view: {'name', 'query', 'existence'},
   SyncEntityKind.preference: {'value'},
+  SyncEntityKind.series: {'template', 'description', 'schedule', 'existence'},
+  SyncEntityKind.reminder: {'rule', 'parent', 'existence'},
 };
 
 bool isSyncFieldGroup(SyncEntityKind kind, String group) =>
@@ -269,6 +306,8 @@ final class AccountOperation {
   final Map<String, Object?> provenance;
   final RestorePrecondition? restore;
 
+  int get protocolVersion => _v3CommandKinds.containsKey(command) ? 3 : 2;
+
   bool get hasExactRestorePatch {
     final patch = patches['existence'];
     final base = patch?.base;
@@ -281,7 +320,7 @@ final class AccountOperation {
   }
 
   Map<String, Object?> toJson() => {
-    'protocol_version': accountSyncProtocolVersion,
+    'protocol_version': protocolVersion,
     'operation_id': operationId,
     'device_epoch': deviceEpoch,
     'sequence': sequence,

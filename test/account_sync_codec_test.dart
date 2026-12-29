@@ -6,6 +6,8 @@ import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 String id(int n) => '00000000-0000-0000-0000-${n.toString().padLeft(12, '0')}';
 Map<String, dynamic> copy(Object? value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
@@ -45,10 +47,10 @@ void main() {
         decoded.value.groups.single.recovery.single.operation.payloadIdentity,
         operation.payloadIdentity,
       );
-      expect(pullCodec.encodeReply(decoded), pull);
+      expect(pullCodec.encodeReply(decoded), restated(pull));
       expect(
         snapshotPageCodec.encodeReply(snapshotPageCodec.decodeReply(snapshot)),
-        snapshot,
+        restated(snapshot),
       );
 
       // Reply wrapping must not relax the embedded operation's own depth limit.
@@ -68,11 +70,11 @@ void main() {
     test('${entry.key} request/reply match retained v2 goldens', () {
       expect(
         entry.value.encodeRequest(entry.value.decodeRequest(request)),
-        request,
+        restated(request),
       );
       expect(
         entry.value.encodeReply(entry.value.decodeReply(golden['reply'])),
-        golden['reply'],
+        restated(golden['reply']),
       );
     });
     test(
@@ -159,7 +161,7 @@ void main() {
       };
       final reply = applyCodec.decodeReply(golden) as SyncFailure<ApplyResult>;
       expect(reply.code, code);
-      expect(applyCodec.encodeReply(reply), golden);
+      expect(applyCodec.encodeReply(reply), restated(golden));
     }
     for (final reply in [
       const SyncFailure<ApplyResult>(SyncFailureCode.sequenceGap),

@@ -45,7 +45,7 @@ ParentDisposition checkParentDependency({
               parent.key.single == child.entity.key[0]) ||
           (parent.kind == SyncEntityKind.tag &&
               parent.key.single == child.entity.key[1]),
-    SyncEntityKind.milestone =>
+    SyncEntityKind.milestone || SyncEntityKind.reminder =>
       parent.kind == SyncEntityKind.task &&
           child.patches['parent']?.value == parent.key.single,
     SyncEntityKind.preference =>

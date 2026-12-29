@@ -8,25 +8,26 @@ import 'package:path/path.dart' as path;
 
 import '../data/auth/native_credential_protection.dart';
 import '../data/local/account_profiles.dart';
+import '../data/local/guest_copy.dart';
+import '../data/local/reminder_reconciler.dart';
 import '../data/local/sign_in_coordinator.dart';
 import '../data/sync/account_sync_worker.dart';
 import '../data/sync/sync_build_config.dart';
+import 'account_dialogs.dart';
 import 'diagnostics.dart';
 
-/// Sign-in in a development build. Debug builds only, and only when the
-/// build is started with the flag and a usable sync configuration:
+/// Whether this build offers sign-in. It does when it is started with a
+/// usable sync configuration:
 ///
 /// ```
-/// --dart-define=DOURSTUFF_DEVELOPMENT_SIGN_IN=true
 /// --dart-define-from-file=<file with the three DOURSTUFF_SYNC_ values>
 /// ```
 ///
-/// Any other build is the guest app: no sign-in control, no sign-in record
-/// and no account profile.
+/// Debug builds only for now: the address the browser returns to is routed
+/// to the app by debug builds alone, and the release address is chosen with
+/// the signed releases (R1). Any other build is the guest app: no sign-in
+/// control, no sign-in record and no account profile.
 abstract final class DevelopmentSignIn {
-  static const flagName = 'DOURSTUFF_DEVELOPMENT_SIGN_IN';
-  static const _flag = bool.fromEnvironment(flagName);
-
   /// The existing development redirect: the one the local Auth server and
   /// the development callback receiver use. Debug Android builds and the
   /// Windows runner route it to the app. A release redirect is not chosen.
@@ -35,31 +36,37 @@ abstract final class DevelopmentSignIn {
   /// The backend to sign in to, or null for the guest app.
   static SyncBuildConfig? select({
     required bool debug,
-    required bool flag,
     required SyncBuildRead sync,
-  }) => debug && flag ? sync.config : null;
+  }) => debug ? sync.config : null;
 
   static SyncBuildConfig? fromEnvironment(SyncBuildRead sync) =>
-      select(debug: kDebugMode, flag: _flag, sync: sync);
+      select(debug: kDebugMode, sync: sync);
 }
 
 /// Opens a browser at the sign-in page. False when none could be opened.
 typedef BrowserLauncher = Future<bool> Function(Uri url);
 
 /// The guest app's link to one account: sign-in, the callback, the opened
-/// account profile with its worker, and sign-out. The guest profile is
-/// never read or uploaded here; an account has its own profile file.
+/// account profile with its worker, and sign-out. An account has its own
+/// profile file. The guest profile is read here to see whether a copy can be
+/// offered, and copied only when the user asks, after a preview.
 final class AccountSession extends ChangeNotifier {
   AccountSession(
     this._profiles, {
     required this._launch,
     required this._backend,
+    this._guest,
+    this._guestReminders,
     Future<void> Function()? afterSwap,
     Duration? expiryCheck,
   }) : _afterSwap = afterSwap ?? _nextFrame,
        _expiryCheck =
            expiryCheck ??
-           SignInCoordinator.attemptLifetime + const Duration(seconds: 1);
+           SignInCoordinator.attemptLifetime + const Duration(seconds: 1) {
+    // A kept session is about to be opened by [restore]: until that ended,
+    // the guest's reminders must not take the account's place.
+    if (_profiles.retainedSession != null) _guestReminders?.suspend().ignore();
+  }
 
   /// No frame comes while the app is hidden: the screen is drawn again
   /// when it is shown, so giving the profile up does not wait for that.
@@ -79,6 +86,8 @@ final class AccountSession extends ChangeNotifier {
     Directory support,
     SyncBuildConfig config, {
     required BrowserLauncher launch,
+    Future<GuestSource> Function()? guest,
+    ReminderReconciler? guestReminders,
   }) {
     final installation = Directory(
       path.join(support.path, 'development-sign-in'),
@@ -95,8 +104,37 @@ final class AccountSession extends ChangeNotifier {
       ),
       launch: launch,
       backend: config.backend.host,
+      guest: guest,
+      guestReminders: guestReminders,
     );
   }
+
+  /// Reads the guest profile, for the copy only. Null: no copy is offered.
+  final Future<GuestSource> Function()? _guest;
+
+  /// The guest profile's reminders, whose notifier, on/off choice and texts
+  /// an opened account uses in turn. Null where this platform has no
+  /// reminder notifications.
+  final ReminderReconciler? _guestReminders;
+
+  /// The opened account's reminders on this device.
+  ReminderReconciler? get reminders => _reminders;
+  ReminderReconciler? _reminders;
+
+  /// Whether this device has guest tasks that were never copied to the
+  /// opened account.
+  bool get offersCopy => _profile != null && _offersCopy;
+  var _offersCopy = false;
+
+  /// When the last pass of the opened profile completed, since it opened.
+  DateTime? get lastSync => _lastSync;
+  DateTime? _lastSync;
+
+  /// The latest sync state of the opened profile.
+  SyncStatus? get status => _status;
+  SyncStatus? _status;
+
+  String get backend => _backend;
 
   final AccountProfiles _profiles;
   final BrowserLauncher _launch;
@@ -209,8 +247,17 @@ final class AccountSession extends ChangeNotifier {
   /// account's tasks. The worker renews the session before it syncs; if
   /// the server refuses it, the account stays open and asks for sign-in.
   Future<void> restore() => _step('restore', () async {
+    if (_profile != null) return;
+    try {
+      await _restore();
+    } finally {
+      if (_profile == null) _guestReminders?.resume().ignore();
+    }
+  });
+
+  Future<void> _restore() async {
     final retained = _profiles.retainedSession;
-    if (retained == null || _profile != null) return;
+    if (retained == null) return;
     switch (await _profiles.resume(retained)) {
       case SignInResult.committed:
         await _open(retained);
@@ -230,7 +277,7 @@ final class AccountSession extends ChangeNotifier {
           );
         }
     }
-  });
+  }
 
   /// True when a session is kept but its profile is not open: reopening
   /// it at start did not succeed.
@@ -287,14 +334,92 @@ final class AccountSession extends ChangeNotifier {
   });
 
   /// Signs out of the account, or forgets a session kept while offline.
-  /// The account's file stays on this device; the guest profile is shown.
-  Future<void> signOut() => _step('sign-out', () async {
-    final generation =
-        _profile?.session.generation ?? _profiles.retainedSession?.generation;
-    await _detach();
-    if (generation != null) await _profiles.signOut(generation);
-    _say('Signed out. These are the tasks saved on this device.');
-  });
+  /// The guest profile is shown. The account's file stays on this device,
+  /// with changes not uploaded yet, unless [removeLocal] is asked for.
+  Future<void> signOut({bool removeLocal = false}) =>
+      _step('sign-out', () async {
+        final session = _profile?.session ?? _profiles.retainedSession;
+        await _detach();
+        if (session != null) await _profiles.signOut(session.generation);
+        const shown = 'These are the tasks saved on this device.';
+        if (!removeLocal || session == null) {
+          _say('Signed out. $shown');
+        } else if (await _profiles.removeLocal(session.owner)) {
+          _say(
+            'Signed out, and the account was removed from this device. '
+            '$shown',
+          );
+        } else {
+          _say(
+            "Signed out, but the account's file could not be removed: "
+            'another DoUrStuff window may still use it. Close it, sign in '
+            'and sign out again to remove it. $shown',
+          );
+        }
+      });
+
+  /// How many changes only this device has, or null when that is not known
+  /// because the account's file is not open.
+  Future<int?> undelivered() async {
+    try {
+      return await _profile?.undelivered();
+    } on Object {
+      return null; // Closed meanwhile.
+    }
+  }
+
+  /// Starts a sync pass now.
+  void syncNow() => _profile?.worker?.resume();
+
+  /// What copying the guest tasks would do, or null when it must wait for
+  /// the account's first completed sync. Nothing is written.
+  Future<(GuestSource, GuestCopyReport)?> previewCopy() async {
+    final profile = _profile;
+    if (profile == null || _lastSync == null) return null;
+    final source = await _guest!();
+    try {
+      return (source, await profile.tasks.previewGuestCopy(source));
+    } on GuestCopyNotReady {
+      return null;
+    }
+  }
+
+  /// Copies [source] into the opened account. Null when it was interrupted;
+  /// what was copied stays, and a later call continues.
+  Future<GuestCopyReport?> copyGuest(
+    GuestSource source, {
+    void Function(int done, int total)? progress,
+  }) async {
+    GuestCopyReport? report;
+    await _step('guest copy', () async {
+      final profile = _profile;
+      if (profile == null) return;
+      try {
+        report = await profile.tasks.copyGuest(source, progress: progress);
+        _offersCopy = false;
+      } on Object catch (error, stack) {
+        reportFailure('guest copy', error, stack);
+      }
+      _notice();
+    });
+    return report;
+  }
+
+  Future<void> _checkCopy(AccountProfile profile) async {
+    final read = _guest;
+    if (read == null) return;
+    try {
+      final source = await read();
+      final offer =
+          !source.isEmpty && !await profile.tasks.guestCopied(source.lineage);
+      if (!identical(_profile, profile)) return;
+      _offersCopy = offer;
+      _notice();
+      notifyListeners();
+    } on Object catch (error, stack) {
+      reportFailure('guest copy check', error, stack);
+    }
+  }
 
   /// The app was shown or hidden. A hidden app does not sync.
   void shown(bool value) {
@@ -308,15 +433,41 @@ final class AccountSession extends ChangeNotifier {
 
   Future<void> _open(SignedInOwner session) async {
     final opened = await _profiles.open(session);
+    if (_guestReminders case final guest?) {
+      // One profile at a time registers notifications on this device. A
+      // guest held back since the start registered nothing.
+      await (guest.suspended ? guest.suspend() : guest.release());
+      _reminders = opened.reminders(
+        (database, tasks) => ReminderReconciler(
+          database: database,
+          settings: guest.database,
+          readTasks: tasks,
+          notifier: guest.notifier,
+          describe: guest.describe,
+        ),
+      );
+    }
     _profile = opened;
-    _needsSignIn = false;
+    _needsSignIn = _offersCopy = false;
+    _lastSync = null;
+    _status = null;
     _say('');
-    accountNotice.value = describe(null, backend: _backend);
+    _notice();
     _statuses = opened.worker?.statuses.listen(
       (status) => _onStatus(opened, status),
     );
     notifyListeners();
     if (_shown) opened.worker?.resume();
+    _checkCopy(opened).ignore();
+  }
+
+  void _notice() {
+    accountNotice.value = [
+      describe(_status, backend: _backend, paused: !_shown),
+      if (_offersCopy)
+        'The tasks saved on this device before sign-in are not in the '
+            'account. You can copy them from the account menu.',
+    ].join(' ');
   }
 
   void _onStatus(AccountProfile from, SyncStatus status) {
@@ -334,7 +485,14 @@ final class AccountSession extends ChangeNotifier {
       return;
     }
     _needsSignIn = status.phase == SyncPhase.signInRequired;
-    accountNotice.value = describe(status, backend: _backend, paused: !_shown);
+    // Idle also follows a pass cut short because the app was hidden.
+    if (status.phase == SyncPhase.idle &&
+        _status?.phase == SyncPhase.syncing &&
+        _shown) {
+      _lastSync = DateTime.now();
+    }
+    _status = status;
+    _notice();
     notifyListeners();
   }
 
@@ -345,9 +503,16 @@ final class AccountSession extends ChangeNotifier {
     await _statuses?.cancel();
     _statuses = null;
     _profile = null;
-    _needsSignIn = false;
+    _needsSignIn = _offersCopy = false;
+    final reminders = _reminders;
+    _reminders = null;
     notifyListeners();
+    // Before the file closes. The account's reminders leave the device with
+    // it; the guest's are registered again.
+    await reminders?.release();
+    _guestReminders?.resume().ignore();
     await _afterSwap();
+    reminders?.dispose();
   }
 
   /// [paused]: the app is hidden, so the worker is suspended.
@@ -356,11 +521,7 @@ final class AccountSession extends ChangeNotifier {
     required String backend,
     bool paused = false,
   }) {
-    final scope =
-        'Signed in (development) and syncing with $backend. Repeating '
-        'tasks, reminders and snoozing are not available here. '
-        'Tasks saved on this device before sign-in stay here and are not '
-        'copied to the account.';
+    final scope = 'Signed in, syncing with $backend.';
     final state = status == null
         ? 'Not synced yet.'
         : switch (status.phase) {
@@ -396,6 +557,8 @@ final class AccountSession extends ChangeNotifier {
     _expiry?.cancel();
     await _statuses?.cancel();
     _profile = null;
+    // The registered reminders stay: they fire while the app is closed.
+    await _reminders?.suspend();
     await _profiles.close();
     guestNotice.dispose();
     accountNotice.dispose();
@@ -421,9 +584,18 @@ class AccountMenu extends StatelessWidget {
       onSelected: (choice) => switch (choice) {
         'sign-in' => session.signIn(),
         'retry' => session.restore(),
-        _ => session.signOut(),
+        'status' => showAccountStatus(context, session),
+        'copy' => showGuestCopy(context, session),
+        _ => confirmSignOut(context, session),
       },
       itemBuilder: (_) => [
+        if (signedIn)
+          const PopupMenuItem(value: 'status', child: Text('Account status')),
+        if (session.offersCopy)
+          const PopupMenuItem(
+            value: 'copy',
+            child: Text('Copy tasks from this device'),
+          ),
         if (!signedIn && session.canRetry)
           const PopupMenuItem(value: 'retry', child: Text('Try again')),
         // A kept session is not offered for replacement: a new sign-in
@@ -431,9 +603,7 @@ class AccountMenu extends StatelessWidget {
         if (signedIn ? session.needsSignIn : !session.canRetry)
           PopupMenuItem(
             value: 'sign-in',
-            child: Text(
-              signedIn ? 'Sign in again' : 'Sign in with GitHub (development)',
-            ),
+            child: Text(signedIn ? 'Sign in again' : 'Sign in with GitHub'),
           ),
         if (signedIn || session.canRetry)
           const PopupMenuItem(value: 'sign-out', child: Text('Sign out')),

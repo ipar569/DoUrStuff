@@ -11,6 +11,7 @@ import '../../domain/recurrence_identity.dart';
 import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart' as domain;
 import '../backup_codec.dart';
+import '../recurrence_plan.dart';
 import '../time_policy.dart';
 import 'database.dart';
 
@@ -213,7 +214,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       }
     }
     for (final rules in taskReminders.values) {
-      rules.sort(_byOffset);
+      rules.sort(RecurrencePlan.byOffset);
     }
     final snoozes = {
       for (final r
@@ -323,14 +324,6 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     },
   };
 
-  /// Nearest the due time first; days sort after minutes of the same size.
-  static int _byOffset(domain.ReminderRule a, domain.ReminderRule b) {
-    int weight(domain.ReminderRule r) =>
-        r.unit == domain.ReminderUnit.days ? r.value * 1440 + 1 : r.value * 2;
-    final order = weight(a).compareTo(weight(b));
-    return order != 0 ? order : (a.id ?? '').compareTo(b.id ?? '');
-  }
-
   /// Reminders are compared apart from [_fingerprint]: changing only them
   /// is not a task edit and never becomes an occurrence override.
   static String _reminderPrint(Iterable<domain.ReminderRule> rules) =>
@@ -427,56 +420,12 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       var due = draft.due;
       domain.RecurrenceSchedule? newSchedule;
       if (starting || rescheduling) {
-        var effective = rule;
-        if (rescheduling &&
-            rule.count != null &&
-            rule.count == rec.rule.count) {
-          // Slots already used keep counting toward an unchanged total.
-          effective = rule.withCount(rule.count! - rec.ordinal);
-        }
-        final monthly =
-            effective.frequency == domain.RecurrenceFrequency.monthly;
-        if (rescheduling && !dueChanged) {
-          // Only the rule changed: continue from this occurrence's own slot
-          // and keep the monthly anchor, even if its due date was moved or
-          // clamped (31 Jan → 28 Feb must return to the 31st).
-          final start = domain.CivilDate.parse(
-            rec.originalSlot.substring(0, 10),
-          );
-          if (monthly) {
-            final anchor =
-                rec.rule.frequency == domain.RecurrenceFrequency.monthly
-                ? rec.rule.monthDay ?? rec.schedule.start.day
-                : null;
-            // Named only when it differs from the start's own day.
-            effective = effective.withMonthDay(
-              anchor != null && anchor > start.day ? anchor : null,
-            );
-          }
-          newSchedule = domain.RecurrenceSchedule(
-            rule: effective,
-            start: start,
-            time: rec.schedule.time,
-            zone: rec.schedule.zone,
-          );
-        } else {
-          // A new or moved due value is the new start and the new anchor.
-          newSchedule = _scheduleFor(
-            monthly ? effective.withMonthDay(null) : effective,
-            due,
-          );
-        }
-        final first = newSchedule.slot(0);
-        if (first == null) {
-          throw ArgumentError(
-            'This repeat rule has no occurrences. Check when it ends.',
-          );
-        }
-        // An occurrence is always on a slot of its own segment: if the start
-        // is not one (weekly on other days), it moves to the first slot.
-        if ('$first' != '${newSchedule.start}') {
-          due = _slotDue(newSchedule, first);
-        }
+        (newSchedule, due) = RecurrencePlan.segment(
+          rule: rule,
+          due: due,
+          from: rescheduling ? rec : null,
+          dueChanged: dueChanged,
+        );
       }
       final now = _now;
       final completed = draft.status == domain.TaskStatus.completed
@@ -516,7 +465,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           ),
         );
       }
-      reminders.sort(_byOffset);
+      reminders.sort(RecurrencePlan.byOffset);
       final remindersChanged =
           _reminderPrint(current?.reminders ?? const []) !=
           _reminderPrint(reminders);
@@ -651,7 +600,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           now,
         );
       }
-      final template = _templateOf(next);
+      final template = RecurrencePlan.templateOf(next);
       if (starting) {
         await _startSeries(id, template, newSchedule!, now);
       } else if (rec != null && ending) {
@@ -714,7 +663,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
           }, now);
         }
       } else if (rec != null) {
-        final oldTemplate = _templateOf(current!);
+        final oldTemplate = RecurrencePlan.templateOf(current!);
         final overrides = <String, Object?>{
           for (final e in patch.entries)
             if (e.key != 'status_group') e.key: e.value,
@@ -783,36 +732,6 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
       return (await _readWorkspace()).tasks.singleWhere((t) => t.id == id);
     });
   }
-
-  static domain.RecurrenceTemplate _templateOf(domain.Task task) =>
-      domain.RecurrenceTemplate(
-        title: task.title,
-        description: task.description,
-        priority: task.priority.index,
-        estimateMinutes: task.estimateMinutes,
-        tagIds: task.tags.map((t) => t.id).toList()..sort(),
-        milestones: [for (final s in task.milestones) s.title],
-      );
-
-  static domain.RecurrenceSchedule _scheduleFor(
-    domain.RecurrenceRule rule,
-    domain.Due due,
-  ) => domain.RecurrenceSchedule(
-    rule: rule,
-    start: due.date ?? domain.CivilDate.parse(due.wallTime!.substring(0, 10)),
-    time: due.wallTime?.substring(11),
-    zone: due.zone,
-  );
-
-  /// Date-only slots stay civil dates. Timed slots keep their wall time in
-  /// the named zone: a DST gap advances by the gap, a repeated time resolves
-  /// to the earlier instant.
-  static domain.Due _slotDue(
-    domain.RecurrenceSchedule schedule,
-    domain.CivilDate slot,
-  ) => schedule.time == null
-      ? domain.Due.date(slot)
-      : TimePolicy.resolve('$slot', schedule.time!, schedule.zone!);
 
   Future<void> _insertSegment(
     String seriesId,
@@ -1218,7 +1137,7 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         description: template.description,
         status: domain.TaskStatus.todo,
         priority: domain.TaskPriority.values[template.priority],
-        due: _slotDue(schedule, slot),
+        due: RecurrencePlan.slotDue(schedule, slot),
         estimateMinutes: template.estimateMinutes,
         createdAt: _instant(now),
         updatedAt: _instant(now),

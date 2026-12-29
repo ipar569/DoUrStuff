@@ -349,16 +349,6 @@ void main() {
     await a.sync();
     await tasks.createTask('Plain');
     final task = (await tasks.readWorkspace()).tasks.single;
-    await expectLater(
-      tasks.saveTask(
-        TaskDraft(
-          title: 'Repeating',
-          due: Due.date(CivilDate(2026, 12, 24)),
-          repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
-        ),
-      ),
-      throwsArgumentError,
-    );
     // A tag that does not exist fails the whole save: no task without it.
     await expectLater(
       tasks.saveTask(TaskDraft(title: 'Tagged', tagIds: [id(7)])),
@@ -385,7 +375,6 @@ void main() {
         throwsArgumentError,
       );
     }
-    await expectLater(tasks.snoozeTask(task.id, null), throwsUnsupportedError);
     await expectLater(tasks.saveTag('  '), throwsArgumentError);
     await expectLater(tasks.deleteTag(id(9)), throwsStateError);
     await expectLater(tasks.setDefaultView(id(9)), throwsStateError);

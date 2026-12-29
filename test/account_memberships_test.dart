@@ -7,6 +7,8 @@ import 'package:dourstuff/domain/account_sync_policy.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 void main() {
   test(
     'membership wire retains exact parent identities and original bases',
@@ -16,7 +18,7 @@ void main() {
             .readAsStringSync(),
       );
       final request = applyCodec.decodeRequest(fixture);
-      expect(applyCodec.encodeRequest(request), fixture);
+      expect(applyCodec.encodeRequest(request), restated(fixture));
       final task = request.operations[0];
       final tag = request.operations[1];
       final add = request.operations[2];

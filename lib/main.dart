@@ -17,6 +17,7 @@ import 'data/os_reminder_notifier.dart';
 import 'data/time_policy.dart';
 import 'data/backup_files.dart';
 import 'data/local/database.dart';
+import 'data/local/guest_copy.dart';
 import 'data/local/task_repository.dart';
 import 'data/sync/sync_build_config.dart';
 
@@ -53,27 +54,14 @@ Future<void> main() async {
       preview.worker.resume();
       return;
     }
-    // The backend this build names, if any. Only a debug build with the
-    // development sign-in flag offers sign-in; every other build runs as a
-    // guest. An unusable value is reported by name only and never stops
-    // the app.
+    // The backend this build names, if any. Only a debug build that names one
+    // offers sign-in; every other build runs as a guest. An unusable value is
+    // reported by name only and never stops the app.
     final sync = SyncBuildConfig.fromEnvironment();
     if (sync.problem != null) {
       debugPrint('Sync not configured: ${sync.problem}');
     }
     final signIn = DevelopmentSignIn.fromEnvironment(sync);
-    if (signIn != null) {
-      try {
-        account = AccountSession.open(
-          directory,
-          signIn,
-          launch: (url) => launchUrl(url, mode: LaunchMode.externalApplication),
-        );
-      } on Object catch (error) {
-        // Never a token: the sign-in record holds none in the clear.
-        debugPrint('Development sign-in not started: $error');
-      }
-    }
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),
     );
@@ -84,24 +72,40 @@ Future<void> main() async {
     await database.initializeProfile('guest');
     final repository = LocalTaskRepository(database);
     final notifier = await OsReminderNotifier.open();
+    final guest = database;
+    final reminders = notifier == null
+        ? null
+        : ReminderReconciler(
+            database: guest,
+            readTasks: () async => (await repository.readWorkspace()).tasks,
+            notifier: notifier,
+            describe: (task) => task.due.date != null
+                ? 'Due ${task.due.date}'
+                : task.due.instant != null
+                ? 'Due ${localStamp(task.due.instant!)}'
+                : 'Reminder',
+          );
+    if (signIn != null) {
+      try {
+        account = AccountSession.open(
+          directory,
+          signIn,
+          launch: (url) => launchUrl(url, mode: LaunchMode.externalApplication),
+          guest: () => GuestSource.read(guest, repository.readWorkspace),
+          guestReminders: reminders,
+        );
+      } on Object catch (error) {
+        // Never a token: the sign-in record holds none in the clear.
+        debugPrint('Sign-in not started: $error');
+      }
+    }
     runApp(
       DoUrStuffApp(
         repository: repository,
         backupWriter: writeBackupFile,
         backupReader: pickBackupFile,
         deviceZone: await _deviceZone(),
-        reminders: notifier == null
-            ? null
-            : ReminderReconciler(
-                database: database,
-                readTasks: () async => (await repository.readWorkspace()).tasks,
-                notifier: notifier,
-                describe: (task) => task.due.date != null
-                    ? 'Due ${task.due.date}'
-                    : task.due.instant != null
-                    ? 'Due ${localStamp(task.due.instant!)}'
-                    : 'Reminder',
-              ),
+        reminders: reminders,
         account: account,
       ),
     );

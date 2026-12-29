@@ -10,6 +10,8 @@ import 'package:dourstuff/domain/query.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 void main() {
   final fixture = jsonDecode(
     File('test/fixtures/account-protocol-v2-saved-views.json')
@@ -33,7 +35,7 @@ void main() {
   test(
     'saved views retain atomic queries and exact reference dependencies',
     () {
-      expect(applyCodec.encodeRequest(request), fixture);
+      expect(applyCodec.encodeRequest(request), restated(fixture));
       final create = request.operations[0];
       final select = request.operations[1];
       final rename = request.operations[2];

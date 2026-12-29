@@ -7,6 +7,8 @@ import 'package:dourstuff/domain/account_sync_policy.dart';
 import 'package:dourstuff/domain/account_task_validation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 void main() {
   final fixture = jsonDecode(
     File('test/fixtures/account-protocol-v2-milestone-order.json')
@@ -16,7 +18,7 @@ void main() {
     'ordering golden retains original groups, dependencies and payloads',
     () {
       final request = applyCodec.decodeRequest(fixture['request']);
-      expect(applyCodec.encodeRequest(request), fixture['request']);
+      expect(applyCodec.encodeRequest(request), restated(fixture['request']));
       final first = request.operations[3];
       final next = request.operations[4];
       expect(first.command, 'task.milestone_order');

@@ -51,11 +51,17 @@ final class ReminderReconciler {
     required this.database,
     required this.readTasks,
     required this.notifier,
+    AppDatabase? settings,
     this.clock = const SystemClock(),
     this.describe,
-  });
+  }) : _settings = settings ?? database;
 
+  /// Where this profile's own registrations are recorded.
   final AppDatabase database;
+
+  /// Where the on/off choice is kept: one for the installation, so the
+  /// guest profile's file also holds it for an account profile.
+  final AppDatabase _settings;
   final Future<List<Task>> Function() readTasks;
   final ReminderNotifier notifier;
   final Clock clock;
@@ -72,10 +78,42 @@ final class ReminderReconciler {
 
   /// Whether this process has checked the OS against the plan yet.
   bool _verified = false;
+
+  bool _suspended = false;
+  bool get suspended => _suspended;
+
+  /// Stops this profile's reminders while another profile is shown: only
+  /// one reconciler at a time may use the notifier, whose IDs both choose
+  /// for themselves. Completes when a run in progress has ended.
+  Future<void> suspend() {
+    _suspended = true;
+    return _queue;
+  }
+
+  /// Takes the notifier back. The first run checks what the OS holds and
+  /// removes whatever the other profile registered.
+  Future<ReminderStatus> resume() {
+    _suspended = false;
+    _verified = false;
+    return reconcile();
+  }
+
+  /// Suspends and removes every notification: the profile is given up.
+  /// Its records stay, and are repaired by the first run after it opens
+  /// again.
+  Future<void> release() async {
+    await suspend();
+    try {
+      await notifier.cancelAll();
+    } on Object {
+      // The next profile's first run removes what the OS still holds.
+    }
+  }
+
   Future<ReminderStatus>? _waiting;
 
   Future<bool> get enabled async {
-    final row = await database
+    final row = await _settings
         .customSelect(
           'SELECT value_json FROM device_preferences WHERE "key" = ?',
           variables: [const Variable(_enabledKey)],
@@ -91,7 +129,7 @@ final class ReminderReconciler {
       status.value = const ReminderStatus(permitted: false);
       return status.value;
     }
-    await database.customStatement(
+    await _settings.customStatement(
       'INSERT INTO device_preferences("key", value_json) VALUES (?, ?) '
       'ON CONFLICT("key") DO UPDATE SET value_json = excluded.value_json',
       [_enabledKey, jsonEncode(value)],
@@ -105,6 +143,7 @@ final class ReminderReconciler {
     if (_waiting case final waiting?) return waiting;
     final run = _queue.then((_) async {
       _waiting = null;
+      if (_suspended) return status.value;
       try {
         status.value = await _reconcile();
       } on Object {
@@ -276,7 +315,12 @@ final class ReminderReconciler {
     }
     if (verify) {
       try {
-        for (final id in await notifier.pendingIds() ?? const <int>{}) {
+        // An OS that cannot list them may hold any this app numbered:
+        // the planned ones, after those already shown.
+        final held =
+            await notifier.pendingIds() ??
+            {for (var id = 1; id <= 2 * ReminderPlanner.limit; id++) id};
+        for (final id in held) {
           if (!used.contains(id)) await notifier.cancel(id);
         }
       } on Object {
