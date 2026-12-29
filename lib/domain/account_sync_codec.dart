@@ -53,8 +53,10 @@ void _unique(Iterable<Object> values) {
 }
 
 void _version(_Json json) {
+  // Version 2 stays readable: requests, manifests and replies retained from
+  // before version 3 keep their original bytes.
   if (json['protocol_version'] is! int ||
-      json['protocol_version'] != accountSyncProtocolVersion) {
+      !accountSyncReadableVersions.contains(json['protocol_version'])) {
     _bad();
   }
 }
@@ -109,7 +111,7 @@ FieldBase _base(Object? value) {
   }
 }
 
-/// Parses structural v2 envelopes. Command/relationship policies are separate.
+/// Parses structural envelopes, each in the version its command belongs to. Command/relationship policies are separate.
 AccountOperation decodeAccountOperation(Object? value) {
   _bounded(value, maxAccountOperationBytes);
   final json = _map(
@@ -118,7 +120,7 @@ AccountOperation decodeAccountOperation(Object? value) {
   );
   _version(json);
   final patches = _map(json['patches']);
-  return AccountOperation(
+  final operation = AccountOperation(
     operationId: _id(json['operation_id']),
     deviceEpoch: _id(json['device_epoch']),
     sequence: _int(json['sequence'], min: 1),
@@ -139,6 +141,8 @@ AccountOperation decodeAccountOperation(Object? value) {
     provenance: _map(json['provenance']),
     restore: json.containsKey('restore') ? _restore(json['restore']) : null,
   );
+  if (operation.protocolVersion != json['protocol_version']) _bad();
+  return operation;
 }
 
 RestorePrecondition _restore(Object? value) {
@@ -356,7 +360,7 @@ OperationResult _operationResult(Object? value) {
       accepted: accepted,
       recoveryId: recoveryId,
     );
-  }, max: 8);
+  }, max: 16);
   _unique(fields.map((f) => f.group));
   final applied = fields.where((f) => f.accepted != null).length;
   final rejection = j['rejection_code'];
@@ -700,7 +704,10 @@ void validateApplyReply(ApplyRequest request, ApplyResult result) {
           reply.fields.any(
             (f) =>
                 !operation.patches.containsKey(f.group) ||
+                // Generating may accept a value another device changed since.
                 (f.accepted != null &&
+                    !(f.disposition == FieldDisposition.equivalent &&
+                        isGenerateCommand(operation.command)) &&
                     canonicalSyncJson(f.accepted!.value) !=
                         canonicalSyncJson(operation.patches[f.group]!.value)),
           )) {
@@ -824,6 +831,7 @@ StatusHistoryEvent _history(Object? value) {
                 'task.create',
                 'task.status',
                 'task.edit',
+                'task.generate',
               }.contains(op.command) ||
               !op.patches.containsKey('status_group') ||
               canonicalSyncJson(op.patches['status_group']!.value) !=

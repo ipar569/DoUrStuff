@@ -53,7 +53,7 @@ class DoUrStuffApp extends StatelessWidget {
           final profile = account.profile;
           final menu = AccountMenu(session: account);
           // A new screen per profile: nothing typed for one is kept for
-          // the other. Backup and reminders belong to the guest profile.
+          // the other.
           return profile == null
               ? TaskHome(
                   key: const ValueKey('guest'),
@@ -68,7 +68,10 @@ class DoUrStuffApp extends StatelessWidget {
               : TaskHome(
                   key: ValueKey(profile.session.generation),
                   repository: profile.tasks,
+                  backupWriter: backupWriter,
+                  reminders: account.reminders,
                   deviceZone: deviceZone,
+                  inAccount: true,
                   notice: account.accountNotice,
                   accountAction: menu,
                 );

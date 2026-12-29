@@ -10,17 +10,21 @@ import 'package:dourstuff/app/app.dart';
 import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/database.dart'
     show AppDatabase, prepareSqlite;
+import 'package:dourstuff/data/local/guest_copy.dart';
+import 'package:dourstuff/data/local/reminder_reconciler.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/data/sync/sync_build_config.dart';
 import 'package:dourstuff/domain/ports.dart' show Clock;
 import 'package:dourstuff/domain/sign_in.dart';
+import 'package:dourstuff/domain/task.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'account_sync_worker_test.dart' show FakeServer, epoch, id;
 import 'account_task_repository_test.dart' show until;
+import 'support/fake_notifier.dart';
 
 final _backend = Uri.parse('https://backend.invalid');
 
@@ -82,26 +86,19 @@ class _Provider implements SignInProvider {
 }
 
 void main() {
-  group('development flag', () {
+  group('build', () {
     final usable = SyncBuildConfig.read(
       url: 'https://project.invalid',
       key: 'sb_publishable_synthetic',
       epoch: epoch,
     );
 
-    test('only a debug build with the flag and a configuration signs in', () {
+    test('only a debug build with a configuration signs in', () {
       expect(
-        DevelopmentSignIn.select(debug: true, flag: true, sync: usable),
+        DevelopmentSignIn.select(debug: true, sync: usable),
         same(usable.config),
       );
-      expect(
-        DevelopmentSignIn.select(debug: true, flag: false, sync: usable),
-        isNull,
-      );
-      expect(
-        DevelopmentSignIn.select(debug: false, flag: true, sync: usable),
-        isNull,
-      );
+      expect(DevelopmentSignIn.select(debug: false, sync: usable), isNull);
       for (final sync in [
         SyncBuildConfig.read(url: '', key: '', epoch: ''),
         SyncBuildConfig.read(
@@ -110,19 +107,8 @@ void main() {
           epoch: '',
         ),
       ]) {
-        expect(
-          DevelopmentSignIn.select(debug: true, flag: true, sync: sync),
-          isNull,
-        );
+        expect(DevelopmentSignIn.select(debug: true, sync: sync), isNull);
       }
-    });
-
-    test('a test run is not started with the flag', () {
-      expect(
-        DevelopmentSignIn.fromEnvironment(usable),
-        isNull,
-        reason: 'flutter test passes no DOURSTUFF_DEVELOPMENT_SIGN_IN',
-      );
     });
   });
 
@@ -140,6 +126,8 @@ void main() {
     AccountSession start({
       Future<void> Function()? afterSwap,
       Duration? expiryCheck,
+      Future<GuestSource> Function()? guest,
+      ReminderReconciler? guestReminders,
     }) => AccountSession(
       profiles = AccountProfiles(
         directory,
@@ -160,6 +148,8 @@ void main() {
       backend: _backend.host,
       afterSwap: afterSwap ?? () async {},
       expiryCheck: expiryCheck,
+      guest: guest,
+      guestReminders: guestReminders,
     );
 
     /// Waits for the first pass: tasks can be saved once the account's
@@ -206,7 +196,7 @@ void main() {
       await session.handleLink('${launched.single}&code=synthetic');
       final profile = session.profile!;
       expect(session.guestNotice.value, isEmpty);
-      expect(session.accountNotice.value, contains('Signed in (development)'));
+      expect(session.accountNotice.value, contains('Signed in, syncing'));
       await synced();
       await profile.tasks.createTask('In the account');
       await until(() => server.receipts.length == 1, 'uploaded');
@@ -414,6 +404,233 @@ void main() {
       await until(() => server.receipts.length == 1, 'uploaded when shown');
     });
 
+    group('with guest tasks', () {
+      late AppDatabase guest;
+      late LocalTaskRepository guestTasks;
+      late FakeNotifier notifier;
+      late ReminderReconciler reminders;
+      final soon = DateTime.now().toUtc().add(const Duration(days: 2));
+
+      TaskDraft reminded(String title) => TaskDraft(
+        title: title,
+        due: Due.date(CivilDate.of(soon)),
+        reminders: const [
+          ReminderRule(unit: ReminderUnit.minutes, value: 0, zone: 'UTC'),
+        ],
+      );
+
+      setUp(() async {
+        guest = AppDatabase(
+          NativeDatabase.memory(setup: (db) => prepareSqlite(db, null)),
+        );
+        await guest.initializeProfile('guest');
+        guestTasks = LocalTaskRepository(guest);
+        await guestTasks.saveTask(reminded('On this device'));
+        notifier = FakeNotifier();
+        reminders = ReminderReconciler(
+          database: guest,
+          readTasks: () async => (await guestTasks.readWorkspace()).tasks,
+          notifier: notifier,
+        );
+        await session.close();
+        session = start(
+          guest: () => GuestSource.read(guest, guestTasks.readWorkspace),
+          guestReminders: reminders,
+        );
+      });
+      tearDown(() async {
+        await session.close();
+        await guest.close();
+      });
+
+      List<String> scheduled() =>
+          [for (final n in notifier.registered.values) n.title]..sort();
+
+      test(
+        'the copy is offered until it is done, for this account only',
+        () async {
+          await signIn();
+          await until(() => session.offersCopy, 'copy offered');
+          expect(session.accountNotice.value, contains('not in the account'));
+          expect(server.receipts, isEmpty, reason: 'nothing is sent unasked');
+          final (source, plan) = (await session.previewCopy())!;
+          expect(plan.tasks, 1);
+          expect(server.receipts, isEmpty);
+
+          final report = await session.copyGuest(source);
+          expect(report!.tasks, 1);
+          expect(session.offersCopy, isFalse);
+          expect(session.accountNotice.value, isNot(contains('not in the')));
+          await until(() => server.receipts.isNotEmpty, 'uploaded');
+          expect(
+            (await session.profile!.tasks.readWorkspace()).tasks.single.title,
+            'On this device',
+          );
+          expect((await guestTasks.readWorkspace()).tasks, hasLength(1));
+
+          await session.signOut();
+          await signIn();
+          await pumpEventQueue();
+          expect(session.offersCopy, isFalse);
+        },
+      );
+
+      test(
+        'only the shown profile keeps notifications on the device',
+        () async {
+          await reminders.setEnabled(true);
+          expect(scheduled(), ['On this device']);
+          await signIn();
+          final own = session.reminders!;
+          expect(await own.enabled, isTrue, reason: 'one choice per device');
+          await session.profile!.tasks.saveTask(reminded('In the account'));
+          await own.reconcile();
+          expect(scheduled(), ['In the account']);
+          // The guest's reconciler does nothing meanwhile.
+          await reminders.reconcile();
+          expect(scheduled(), ['In the account']);
+
+          await session.signOut();
+          await reminders.reconcile();
+          expect(session.reminders, isNull);
+          expect(scheduled(), ['On this device']);
+
+          // Closing the app keeps what is registered.
+          await signIn();
+          await session.reminders!.reconcile();
+          expect(scheduled(), ['In the account']);
+          await session.close();
+          expect(scheduled(), ['In the account']);
+        },
+      );
+
+      test('sign-out keeps the file and its unsent changes unless its '
+          'removal is asked for', () async {
+        await signIn();
+        final folder = Directory('${directory.path}/profiles')
+            .listSync()
+            .whereType<Directory>()
+            .single;
+        final file = File('${folder.path}/tasks.sqlite');
+        session.shown(false); // Not uploaded.
+        await session.profile!.worker!.settled();
+        await session.profile!.tasks.createTask('Unsent');
+        expect(await session.undelivered(), 1);
+        await session.signOut();
+        expect(file.existsSync(), isTrue);
+
+        session.shown(true);
+        await signIn();
+        await until(() => server.receipts.length == 1, 'sent after all');
+        await session.signOut(removeLocal: true);
+        expect(session.guestNotice.value, contains('removed'));
+        expect(folder.existsSync(), isFalse);
+        expect(server.receipts, hasLength(1), reason: 'the server keeps it');
+
+        // The next sign-in downloads the account again.
+        await signIn();
+        expect(
+          (await session.profile!.tasks.readWorkspace()).tasks.single.title,
+          'Unsent',
+        );
+      });
+
+      test('a file another process uses is left whole', () async {
+        await signIn();
+        await session.profile!.tasks.createTask('Kept');
+        final folder = Directory('${directory.path}/profiles')
+            .listSync()
+            .whereType<Directory>()
+            .single;
+        final other = await File('${folder.path}/tasks.sqlite').open();
+        await session.signOut(removeLocal: true);
+        expect(session.profile, isNull);
+        expect(session.guestNotice.value, contains('could not be removed'));
+        await other.close();
+        expect(File('${folder.path}/tasks.sqlite').existsSync(), isTrue);
+        await signIn();
+        expect(
+          (await session.profile!.tasks.readWorkspace()).tasks.single.title,
+          'Kept',
+        );
+      }, skip: !Platform.isWindows);
+
+      testWidgets('the account menu shows status, copies and asks before '
+          'removing', (tester) async {
+        Future<void> pass([int times = 1]) async {
+          for (var i = 0; i < times; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        /// Real work whose parts may also wait for the test's frames.
+        Future<void> real(Future<void> Function() action) async {
+          var done = false;
+          await tester.runAsync(() async {
+            action().whenComplete(() => done = true).ignore();
+          });
+          for (var i = 0; i < 300 && !done; i++) {
+            await pass();
+          }
+          expect(done, isTrue);
+        }
+
+        Future<void> show(Finder what) async {
+          for (var i = 0; i < 200 && what.evaluate().isEmpty; i++) {
+            await pass();
+          }
+          expect(what, findsOneWidget);
+        }
+
+        Future<void> choose(String item) async {
+          await tester.tap(find.byKey(const ValueKey('account-menu')));
+          await pass(6);
+          await tester.tap(find.text(item));
+          await pass(6);
+        }
+
+        await tester.pumpWidget(
+          DoUrStuffApp(repository: guestTasks, account: session),
+        );
+        await show(find.text('On this device'));
+        await real(signIn);
+        await show(find.textContaining('not in the account'));
+        // A pass started by the test's taps would wait for its frames.
+        session.shown(false);
+
+        await choose('Copy tasks from this device');
+        await show(find.textContaining('Will be copied: 1 task, 0 tags'));
+        await tester.tap(find.text('Copy to account'));
+        await show(find.textContaining('Copied: 1 task, 0 tags'));
+        await tester.tap(find.text('Close'));
+        await show(find.text('On this device'));
+
+        await choose('Account status');
+        await show(find.textContaining('2 changes not confirmed'));
+        expect(find.textContaining('Last completed sync:'), findsOneWidget);
+        expect(find.textContaining(_backend.host), findsWidgets);
+        await tester.tap(find.text('Close'));
+        await pass(6);
+
+        await choose('Sign out');
+        await show(find.text('Sign out?'));
+        expect(find.textContaining('2 changes not sent yet'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('remove-local')));
+        await pass(3);
+        expect(find.text('Changes not sent yet will be lost.'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await pass(6);
+        expect(session.profile, isNotNull);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+        await real(session.close);
+      });
+    });
+
     testWidgets('the task screen swaps between the guest and the account '
         'profile', (tester) async {
       final guest = AppDatabase(
@@ -456,7 +673,7 @@ void main() {
       // The menu offers the step; the step itself does real file work, so
       // it runs outside the test's fake time.
       await openMenu();
-      expect(find.text('Sign in with GitHub (development)'), findsOneWidget);
+      expect(find.text('Sign in with GitHub'), findsOneWidget);
       expect(find.text('Sign out'), findsNothing);
       await dismissMenu();
       // The account's tasks arrive through real file work: let real time
@@ -472,10 +689,10 @@ void main() {
       }
 
       await tester.runAsync(signIn);
-      await show(find.textContaining('Signed in (development)'));
+      await show(find.textContaining('Signed in, syncing'));
       await show(find.text('Add task'));
       expect(find.text('Only on this device'), findsNothing);
-      expect(find.textContaining('Signed in (development)'), findsOneWidget);
+      expect(find.textContaining('Signed in, syncing'), findsOneWidget);
       expect(find.byTooltip('Account (signed in)'), findsOneWidget);
 
       await openMenu();
@@ -488,7 +705,7 @@ void main() {
         await until(() => session.profile == null, 'guest asked for');
       });
       await tester.pump();
-      expect(find.textContaining('Signed in (development)'), findsNothing);
+      expect(find.textContaining('Signed in, syncing'), findsNothing);
       swapped.complete();
       var done = false;
       signingOut.whenComplete(() => done = true).ignore();

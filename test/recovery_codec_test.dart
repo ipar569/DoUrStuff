@@ -5,6 +5,8 @@ import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 Map<String, dynamic> copy(Object? value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 
@@ -17,8 +19,11 @@ void main() {
     final reply = resolveRecoveryCodec.decodeReply(
       golden['reply'],
     ) as SyncSuccess<ResolveRecoveryResult>;
-    expect(resolveRecoveryCodec.encodeRequest(request), golden['request']);
-    expect(resolveRecoveryCodec.encodeReply(reply), golden['reply']);
+    expect(
+      resolveRecoveryCodec.encodeRequest(request),
+      restated(golden['request']),
+    );
+    expect(resolveRecoveryCodec.encodeReply(reply), restated(golden['reply']));
     validateRecoveryResolutionReply(request, reply.value);
     final retry = copy(golden['request']);
     retry['cursor']['revision'] = 30;
@@ -80,7 +85,10 @@ void main() {
       golden['pull_reply'],
     ) as SyncSuccess<RecoveryPullResult>;
     validateRecoveryPullReply(request, result.value);
-    expect(recoveryPullCodec.encodeReply(result), golden['pull_reply']);
+    expect(
+      recoveryPullCodec.encodeReply(result),
+      restated(golden['pull_reply']),
+    );
     final missing = copy(golden['pull_reply']);
     missing['result']['groups'][0].remove('resolutions');
     expect(() => recoveryPullCodec.decodeReply(missing), throwsFormatException);

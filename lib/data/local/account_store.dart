@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
@@ -287,7 +288,7 @@ final class AccountStore {
               in await db
                   .customSelect(
                     'SELECT h.entity_key, MAX(h.occurred_at) AS last, '
-                    "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command')='task.create' "
+                    "MIN(CASE WHEN json_extract(o.envelope_json,'\$.command') IN ('task.create','task.generate') "
                     'THEN h.occurred_at END) AS created '
                     'FROM account_command_history h JOIN account_operations o '
                     'ON o.operation_id=h.operation_id '
@@ -422,6 +423,30 @@ final class AccountStore {
                   .get())
               .isNotEmpty,
     );
+  });
+
+  /// How many changes of this device the server has not confirmed or still
+  /// wait for a choice: what is lost if this file is removed.
+  Future<int> undelivered() => db.transaction(() async {
+    await _guard();
+    final device =
+        (await db
+                .customSelect('SELECT device_epoch FROM profile_metadata')
+                .getSingle())
+            .read<String>('device_epoch');
+    return (await db
+            .customSelect(
+              'SELECT (SELECT COUNT(*) FROM account_operations o '
+              "WHERE o.transport_state IN ('pending','reconcile') "
+              'AND NOT EXISTS (SELECT 1 FROM account_dismissed d '
+              'WHERE d.operation_id=o.operation_id)) + '
+              '(SELECT COUNT(*) FROM account_resolutions '
+              "WHERE state IN ('queued','sending')) + "
+              '(SELECT COUNT(*) FROM ($_candidatesSql)) AS n',
+              variables: [Variable(device)],
+            )
+            .getSingle())
+        .read<int>('n');
   });
 
   /// The oldest operations still waiting for a receipt, in sequence order and
@@ -1129,7 +1154,8 @@ final class AccountStore {
     if (entity.kind == SyncEntityKind.membership) {
       dirty.add(SyncEntity(SyncEntityKind.task, [entity.key[0]]).identity);
     }
-    if (entity.kind == SyncEntityKind.milestone) {
+    if (entity.kind == SyncEntityKind.milestone ||
+        entity.kind == SyncEntityKind.reminder) {
       final parents = before.proposals
           .map((p) => p.operation.patches['parent']?.value)
           .whereType<String>();
@@ -1282,54 +1308,58 @@ final class AccountStore {
         }
       });
 
-  Future<void> beginSnapshot(SnapshotManifest manifest, DateTime nowUtc) =>
-      db.transaction(() async {
-        final state = await _guard();
-        validateBeginSnapshotReply(
-          BeginSnapshotRequest(manifest.at.serverEpoch),
-          manifest,
-          nowUtc,
-        );
-        if (manifest.pageCount > 10000 ||
-            manifest.recordCount > 1000000 ||
-            (state.readNullable<String>('server_epoch') ==
-                    manifest.at.serverEpoch &&
-                manifest.at.revision < state.read<int>('cursor'))) {
-          throw StateError(
-            'Snapshot outside local bounds or older than accepted state.',
-          );
+  Future<void> beginSnapshot(
+    SnapshotManifest manifest,
+    DateTime nowUtc,
+  ) => db.transaction(() async {
+    final state = await _guard();
+    validateBeginSnapshotReply(
+      BeginSnapshotRequest(manifest.at.serverEpoch),
+      manifest,
+      nowUtc,
+    );
+    if (manifest.pageCount > 10000 ||
+        manifest.recordCount > 1000000 ||
+        (state.readNullable<String>('server_epoch') ==
+                manifest.at.serverEpoch &&
+            manifest.at.revision < state.read<int>('cursor'))) {
+      throw StateError(
+        'Snapshot outside local bounds or older than accepted state.',
+      );
+    }
+    final encoded = _json(
+      recoveryBeginSnapshotCodec.encodeReply(SyncSuccess(manifest)),
+    );
+    if (state.readNullable<String>('server_epoch') == manifest.at.serverEpoch) {
+      final waters =
+          jsonDecode(state.read<String>('device_high_waters_json')) as Map;
+      if (waters.entries.any(
+        (e) => (manifest.deviceHighWaters[e.key] ?? -1) < (e.value as int),
+      )) {
+        throw StateError('Snapshot device watermark moved backwards.');
+      }
+    }
+    final previous = await db
+        .customSelect('SELECT manifest_json FROM account_snapshot')
+        .get();
+    if (previous.isNotEmpty) {
+      final old = _manifest(previous.single.read<String>('manifest_json'));
+      if (old.token == manifest.token) {
+        // Compared by content: a manifest stored before protocol version 3
+        // states version 2 around the same capture.
+        if (_json(recoveryBeginSnapshotCodec.encodeReply(SyncSuccess(old))) !=
+            encoded) {
+          throw StateError('Snapshot manifest identity mismatch.');
         }
-        final encoded = _json(
-          recoveryBeginSnapshotCodec.encodeReply(SyncSuccess(manifest)),
-        );
-        if (state.readNullable<String>('server_epoch') ==
-            manifest.at.serverEpoch) {
-          final waters =
-              jsonDecode(state.read<String>('device_high_waters_json')) as Map;
-          if (waters.entries.any(
-            (e) => (manifest.deviceHighWaters[e.key] ?? -1) < (e.value as int),
-          )) {
-            throw StateError('Snapshot device watermark moved backwards.');
-          }
-        }
-        final previous = await db
-            .customSelect('SELECT manifest_json FROM account_snapshot')
-            .get();
-        if (previous.isNotEmpty) {
-          final old = _manifest(previous.single.read<String>('manifest_json'));
-          if (old.token == manifest.token) {
-            if (previous.single.read<String>('manifest_json') != encoded) {
-              throw StateError('Snapshot manifest identity mismatch.');
-            }
-            return;
-          }
-        }
-        await _clearStaging();
-        await db.customStatement(
-          'INSERT INTO account_snapshot(singleton,manifest_json) VALUES(1,?)',
-          [encoded],
-        );
-      });
+        return;
+      }
+    }
+    await _clearStaging();
+    await db.customStatement(
+      'INSERT INTO account_snapshot(singleton,manifest_json) VALUES(1,?)',
+      [encoded],
+    );
+  });
 
   /// Applies one bounded, negotiated history/resolution page atomically. The
   /// caller fetches outside SQLite and must refetch from checkpoint after a
@@ -1515,7 +1545,12 @@ final class AccountStore {
   Future<bool> _canCompact(Map shadow, Map<String, Map> shadows) async {
     final fields = shadow['fields'] as Map;
     if ((fields['existence'] as Map?)?['value'] == false) return true;
-    if ((shadow['entity'] as Map)['kind'] != 'milestone') return false;
+    if (!const [
+      'milestone',
+      'reminder',
+    ].contains((shadow['entity'] as Map)['kind'])) {
+      return false;
+    }
     final parentId = (fields['parent'] as Map?)?['value'];
     if (parentId is! String) return false;
     final key = SyncEntity(SyncEntityKind.task, [parentId]).identity;
@@ -2010,6 +2045,8 @@ final class AccountStore {
         entry.key: 'accepted:${entry.value.revision}',
     };
     final operationVersions = <String, Map<String, String>>{};
+    // What a generated group accepted when it differs from its own proposal.
+    final adopted = <(String, String), Object?>{};
     final seen = <String, AccountProposal>{};
     // A view deletion conditionally writes the default in the same server
     // revision. Replay that side effect at its place in the local sequence,
@@ -2035,17 +2072,21 @@ final class AccountStore {
       if (entity.kind == SyncEntityKind.preference) {
         await clearDeletedDefault(operation.sequence);
       }
+      // Generating an occurrence another device generated first adopts what
+      // exists; generating a new one is an ordinary complete create.
+      final adopting =
+          isGenerateCommand(operation.command) && values.isNotEmpty;
       final completeCreate =
-          operation.command == 'task.create' ||
-          operation.command == 'milestone.create' ||
-          operation.command == 'tag.create' ||
-          operation.command == 'view.create';
-      final wholeDecision = await _commandDecision(
-        operation,
-        shadow,
-        values,
-        cache,
-      );
+          operation.command.endsWith('.create') ||
+          (!adopting &&
+              isGenerateCommand(operation.command) &&
+              entity.kind != SyncEntityKind.membership);
+      final createdAt = adopting && shadow != null
+          ? shadow.fields.values.map((f) => f.revision).reduce(min)
+          : null;
+      final wholeDecision = adopting
+          ? null
+          : await _commandDecision(operation, shadow, values, cache);
       final decisions = <String, FieldDisposition>{};
       final tagCollision =
           operation.entity.kind == SyncEntityKind.tag &&
@@ -2093,6 +2134,28 @@ final class AccountStore {
               'accepted:${accepted.revision}';
           seen[operation.operationId] = proposal;
           continue;
+        } else if (adopting) {
+          // The server's rule: an equal value, or one changed since the entity
+          // was created, stands and keeps its revision.
+          final field = comparisonFields[group];
+          final deleted = values['existence'] == false;
+          if (!values.containsKey(group)) {
+            decision = deleted
+                ? FieldDisposition.recovery
+                : FieldDisposition.conflict;
+          } else if (deleted ||
+              entity.kind == SyncEntityKind.membership ||
+              pending.contains(group) ||
+              _json(values[group]) == _json(patch.value) ||
+              (field != null && field.revision > (createdAt ?? 0))) {
+            proposal._projectedOutcomes[group] = FieldDisposition.equivalent;
+            adopted[(operation.operationId, group)] = values[group];
+            (operationVersions[operation.operationId] ??= {})[group] =
+                fieldVersions[group]!;
+            continue;
+          } else {
+            decision = FieldDisposition.conflict;
+          }
         } else if (wholeDecision != null) {
           decision = wholeDecision;
         } else if (entity.kind == SyncEntityKind.view &&
@@ -2120,8 +2183,6 @@ final class AccountStore {
                   ].every(comparisonFields.containsKey)
               ? FieldDisposition.applied
               : FieldDisposition.recovery;
-        } else if (!completeCreate && operation.command.endsWith('.create')) {
-          decision = FieldDisposition.held;
         } else if (values['existence'] == false &&
             operation.command != 'milestone.delete') {
           decision = FieldDisposition.recovery;
@@ -2139,7 +2200,9 @@ final class AccountStore {
                 operation.entity.kind == SyncEntityKind.tag ||
                     operation.entity.kind == SyncEntityKind.membership ||
                     operation.entity.kind == SyncEntityKind.view ||
-                    operation.entity.kind == SyncEntityKind.preference
+                    operation.entity.kind == SyncEntityKind.preference ||
+                    operation.entity.kind == SyncEntityKind.series ||
+                    operation.entity.kind == SyncEntityKind.reminder
                 ? FieldDisposition.recovery
                 : FieldDisposition.held;
           } else if (!predecessor.needsReconciliation &&
@@ -2155,6 +2218,8 @@ final class AccountStore {
               case final String version) {
             final predecessorValue = predecessor.acceptedFields[group] != null
                 ? predecessor.acceptedFields[group]!.value
+                : adopted.containsKey((base.operationId, group))
+                ? adopted[(base.operationId, group)]
                 : predecessor.operation.patches[group]!.value;
             if (_json(base.value) != _json(predecessorValue)) {
               decision = FieldDisposition.recovery;
@@ -2202,6 +2267,8 @@ final class AccountStore {
         // manufacture a child that its complete create has not projected.
         if ((operation.entity.kind == SyncEntityKind.milestone ||
                 operation.entity.kind == SyncEntityKind.tag ||
+                operation.entity.kind == SyncEntityKind.series ||
+                operation.entity.kind == SyncEntityKind.reminder ||
                 operation.entity.kind == SyncEntityKind.view) &&
             !completeCreate &&
             shadow == null &&
@@ -2261,7 +2328,9 @@ final class AccountStore {
             beforeSequence: beforeSequence,
             cache: cache,
           )).visible;
-    } else if (entity.kind == SyncEntityKind.milestone && parentVisibility) {
+    } else if ((entity.kind == SyncEntityKind.milestone ||
+            entity.kind == SyncEntityKind.reminder) &&
+        parentVisibility) {
       final parent = values['parent'];
       visible =
           visible &&
@@ -2306,7 +2375,10 @@ final class AccountStore {
     if (!supported) {
       return operation.dependencies.isEmpty ? null : FieldDisposition.held;
     }
-    if (operation.command == 'task.tag') {
+    final creates =
+        operation.command.endsWith('.create') ||
+        isGenerateCommand(operation.command);
+    if (operation.entity.kind == SyncEntityKind.membership) {
       return _membershipDecision(operation, cache);
     }
     if (operation.command == 'preference.set') {
@@ -2329,15 +2401,15 @@ final class AccountStore {
           ? FieldDisposition.recovery
           : FieldDisposition.conflict;
     }
-    if (!operation.command.endsWith('.create') &&
-        shadow == null &&
-        values.isEmpty) {
+    if (!creates && shadow == null && values.isEmpty) {
       if (operation.entity.kind == SyncEntityKind.tag &&
           operation.patches.values.every((p) => p.base is! PredecessorBase)) {
         return FieldDisposition.recovery;
       }
       return operation.entity.kind == SyncEntityKind.milestone ||
               operation.entity.kind == SyncEntityKind.tag ||
+              operation.entity.kind == SyncEntityKind.series ||
+              operation.entity.kind == SyncEntityKind.reminder ||
               operation.entity.kind == SyncEntityKind.view
           ? null
           : FieldDisposition.recovery;
@@ -2346,9 +2418,12 @@ final class AccountStore {
       if (values['existence'] == false) return FieldDisposition.recovery;
       return _orderDecision(operation, cache);
     }
-    if (operation.entity.kind != SyncEntityKind.milestone) return null;
+    if (operation.entity.kind != SyncEntityKind.milestone &&
+        operation.entity.kind != SyncEntityKind.reminder) {
+      return null;
+    }
     // Independent child deletion survives a hidden/deleted parent.
-    if (operation.command == 'milestone.delete') return null;
+    if (operation.command.endsWith('.delete')) return null;
     final parentId = operation.patches['parent']?.value ?? values['parent'];
     if (parentId is! String) return FieldDisposition.recovery;
     final parent = await _projection(
@@ -2368,8 +2443,7 @@ final class AccountStore {
                 .firstOrNull
                 ?.acceptedFields['existence'];
       return acceptedExistence?.value == true ||
-              (operation.command != 'milestone.create' &&
-                  values['existence'] == true)
+              (!creates && values['existence'] == true)
           ? null
           : FieldDisposition.recovery;
     }
@@ -2551,7 +2625,10 @@ final class AccountStore {
           source.operation.entity.identity != dep.entity.identity ||
           source.operation.patches['existence']?.value != true ||
           (dep.entity.kind == SyncEntityKind.milestone &&
-              (source.operation.command != 'milestone.create' ||
+              (!const {
+                    'milestone.create',
+                    'milestone.generate',
+                  }.contains(source.operation.command) ||
                   source.operation.patches['parent']?.value != taskId))) {
         missing = true;
         continue;
@@ -2674,6 +2751,7 @@ final class AccountStore {
           'task.create',
           'task.status',
           'task.edit',
+          'task.generate',
         ].contains(operation.command) ||
         !operation.patches.containsKey('status_group') ||
         _json(operation.patches['status_group']!.value) !=

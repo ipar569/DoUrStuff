@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 
+import 'support/protocol_version.dart';
+
 Map<String, dynamic> copy(Object? value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 
@@ -24,11 +26,11 @@ void main() {
         final f = fixture[e.key];
         expect(
           e.value.encodeRequest(e.value.decodeRequest(f['request'])),
-          f['request'],
+          restated(f['request']),
         );
         expect(
           e.value.encodeReply(e.value.decodeReply(f['reply'])),
-          f['reply'],
+          restated(f['reply']),
         );
       }
       final result = (historyPullCodec.decodeReply(

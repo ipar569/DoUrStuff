@@ -6,6 +6,8 @@ import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/tag_normalization.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/protocol_version.dart';
+
 void main() {
   test(
     'tag wire fixture preserves original atomic names and kind-qualified UUIDs',
@@ -15,7 +17,7 @@ void main() {
             .readAsStringSync(),
       );
       final request = applyCodec.decodeRequest(fixture);
-      expect(applyCodec.encodeRequest(request), fixture);
+      expect(applyCodec.encodeRequest(request), restated(fixture));
       final task = request.operations[0];
       final tag = request.operations[1];
       final edit = request.operations[2];

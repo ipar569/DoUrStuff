@@ -100,127 +100,151 @@ final class FakeServer implements AccountSyncTransport {
   });
 
   @override
-  Future<SyncReply<ApplyResult>> apply(ApplyRequest request) =>
-      _serve('apply', () {
-        if (request.cursor.serverEpoch != serverEpoch) {
-          return const SyncFailure(SyncFailureCode.serverEpochChanged);
+  Future<SyncReply<ApplyResult>> apply(ApplyRequest request) => _serve(
+    'apply',
+    () {
+      if (request.cursor.serverEpoch != serverEpoch) {
+        return const SyncFailure(SyncFailureCode.serverEpochChanged);
+      }
+      final device = request.operations.first.deviceEpoch;
+      batches.add([for (final o in request.operations) o.sequence]);
+      final results = <OperationResult>[];
+      for (final operation in request.operations) {
+        final water = waters[device] ?? 0;
+        final old = receipts[operation.operationId];
+        if (old != null) {
+          results.add(
+            forgetReceipts
+                ? AlreadyProcessed(operation.operationId, operation.sequence)
+                : old,
+          );
+          continue;
         }
-        final device = request.operations.first.deviceEpoch;
-        batches.add([for (final o in request.operations) o.sequence]);
-        final results = <OperationResult>[];
-        for (final operation in request.operations) {
-          final water = waters[device] ?? 0;
-          final old = receipts[operation.operationId];
-          if (old != null) {
-            results.add(
-              forgetReceipts
-                  ? AlreadyProcessed(operation.operationId, operation.sequence)
-                  : old,
-            );
-            continue;
-          }
-          if (operation.sequence != water + 1) {
-            return SyncFailure(
-              SyncFailureCode.sequenceGap,
-              expectedSequence: water + 1,
-            );
-          }
-          revision++;
-          waters[device] = operation.sequence;
-          final before = shadows[operation.entity.identity];
-          final conflicts = <String, RecoveryRecord>{
-            if (detectConflicts)
-              for (final MapEntry(key: group, value: patch)
-                  in operation.patches.entries)
-                if ((patch.base, before?.fields[group])
-                    case (ObservedBase(revision: final seen), final current?)
-                    when seen != current.revision &&
-                        canonicalSyncJson(current.value) !=
-                            canonicalSyncJson(patch.value))
-                  group: RecoveryRecord(
-                    id: id(5000 + ++candidateCount),
-                    revision: revision,
-                    operation: operation,
-                    group: group,
-                    disposition: FieldDisposition.conflict,
-                    canonical: current,
-                  ),
-          };
-          candidates.addAll({for (final c in conflicts.values) c.id: c});
-          final record = ShadowRecord(
-            entity: operation.entity,
-            fields: {
-              ...?before?.fields,
-              for (final patch in operation.patches.entries)
-                if (!conflicts.containsKey(patch.key))
-                  patch.key: AcceptedField(revision, patch.value.value),
-            },
-            // As the server keeps it: the latest deletion, which a restore
-            // must name and which outlives the restore.
-            deleteOperationId: operation.patches['existence']?.value == false
-                ? operation.operationId
-                : before?.deleteOperationId,
+        if (operation.sequence != water + 1) {
+          return SyncFailure(
+            SyncFailureCode.sequenceGap,
+            expectedSequence: water + 1,
           );
-          shadows[operation.entity.identity] = record;
-          final status = operation.patches['status_group'];
-          if (status != null &&
-              canonicalSyncJson(before?.fields['status_group']?.value) !=
-                  canonicalSyncJson(status.value)) {
-            history[revision] = StatusHistoryEvent(
-              operationId: operation.operationId,
-              taskId: operation.entity.key.single,
-              revision: revision,
-              previousStatus: before?.fields['status_group'],
-              status: record.fields['status_group']!,
-              fields: record.fields,
-              provenance: operation.provenance,
-              recordedAtUtc: now,
-              operation: operation,
-            );
-          }
-          log.add(
-            RevisionGroup(
-              revision: revision,
-              records: [record],
-              recovery: conflicts.values.toList(),
-            ),
-          );
+        }
+        revision++;
+        waters[device] = operation.sequence;
+        final before = shadows[operation.entity.identity];
+        if (isGenerateCommand(operation.command) && before != null) {
+          // As the server: what exists stands. Tests here only generate
+          // the same occurrence, so no group differs without an edit.
           final receipt = OperationReceipt(
             operationId: operation.operationId,
             sequence: operation.sequence,
             revision: revision,
-            disposition: conflicts.isEmpty
-                ? ReceiptDisposition.applied
-                : conflicts.length == operation.patches.length
-                ? ReceiptDisposition.conflict
-                : ReceiptDisposition.partial,
+            disposition: ReceiptDisposition.applied,
             fields: [
-              for (final patch in operation.patches.entries)
-                if (conflicts[patch.key] case final conflict?)
-                  FieldOutcome(
-                    group: patch.key,
-                    disposition: FieldDisposition.conflict,
-                    recoveryId: conflict.id,
-                  )
-                else
-                  FieldOutcome(
-                    group: patch.key,
-                    disposition: FieldDisposition.applied,
-                    accepted: AcceptedField(revision, patch.value.value),
-                  ),
+              for (final group in operation.patches.keys)
+                FieldOutcome(
+                  group: group,
+                  disposition: FieldDisposition.equivalent,
+                  accepted: before.fields[group]!,
+                ),
             ],
           );
+          log.add(RevisionGroup(revision: revision, records: [], recovery: []));
           receipts[operation.operationId] = receipt;
           results.add(receipt);
+          continue;
         }
-        return SyncSuccess(
-          ApplyResult(
-            cursor: (serverEpoch: serverEpoch, revision: revision),
-            deviceHighWater: waters[device]!,
-            results: results,
+        final conflicts = <String, RecoveryRecord>{
+          if (detectConflicts)
+            for (final MapEntry(key: group, value: patch)
+                in operation.patches.entries)
+              if ((patch.base, before?.fields[group])
+                  case (ObservedBase(revision: final seen), final current?)
+                  when seen != current.revision &&
+                      canonicalSyncJson(current.value) !=
+                          canonicalSyncJson(patch.value))
+                group: RecoveryRecord(
+                  id: id(5000 + ++candidateCount),
+                  revision: revision,
+                  operation: operation,
+                  group: group,
+                  disposition: FieldDisposition.conflict,
+                  canonical: current,
+                ),
+        };
+        candidates.addAll({for (final c in conflicts.values) c.id: c});
+        final record = ShadowRecord(
+          entity: operation.entity,
+          fields: {
+            ...?before?.fields,
+            for (final patch in operation.patches.entries)
+              if (!conflicts.containsKey(patch.key))
+                patch.key: AcceptedField(revision, patch.value.value),
+          },
+          // As the server keeps it: the latest deletion, which a restore
+          // must name and which outlives the restore.
+          deleteOperationId: operation.patches['existence']?.value == false
+              ? operation.operationId
+              : before?.deleteOperationId,
+        );
+        shadows[operation.entity.identity] = record;
+        final status = operation.patches['status_group'];
+        if (status != null &&
+            canonicalSyncJson(before?.fields['status_group']?.value) !=
+                canonicalSyncJson(status.value)) {
+          history[revision] = StatusHistoryEvent(
+            operationId: operation.operationId,
+            taskId: operation.entity.key.single,
+            revision: revision,
+            previousStatus: before?.fields['status_group'],
+            status: record.fields['status_group']!,
+            fields: record.fields,
+            provenance: operation.provenance,
+            recordedAtUtc: now,
+            operation: operation,
+          );
+        }
+        log.add(
+          RevisionGroup(
+            revision: revision,
+            records: [record],
+            recovery: conflicts.values.toList(),
           ),
         );
-      });
+        final receipt = OperationReceipt(
+          operationId: operation.operationId,
+          sequence: operation.sequence,
+          revision: revision,
+          disposition: conflicts.isEmpty
+              ? ReceiptDisposition.applied
+              : conflicts.length == operation.patches.length
+              ? ReceiptDisposition.conflict
+              : ReceiptDisposition.partial,
+          fields: [
+            for (final patch in operation.patches.entries)
+              if (conflicts[patch.key] case final conflict?)
+                FieldOutcome(
+                  group: patch.key,
+                  disposition: FieldDisposition.conflict,
+                  recoveryId: conflict.id,
+                )
+              else
+                FieldOutcome(
+                  group: patch.key,
+                  disposition: FieldDisposition.applied,
+                  accepted: AcceptedField(revision, patch.value.value),
+                ),
+          ],
+        );
+        receipts[operation.operationId] = receipt;
+        results.add(receipt);
+      }
+      return SyncSuccess(
+        ApplyResult(
+          cursor: (serverEpoch: serverEpoch, revision: revision),
+          deviceHighWater: waters[device]!,
+          results: results,
+        ),
+      );
+    },
+  );
 
   /// One explicit decision, checked as the server checks it: candidate,
   /// revision, the whole observed record and the next sequence. Held

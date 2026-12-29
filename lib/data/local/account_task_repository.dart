@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:uuid/uuid.dart';
 
+import '../../domain/account_recurrence_validation.dart';
 import '../../domain/account_sync.dart';
 import '../../domain/account_sync_rpc.dart';
 import '../../domain/account_sync_policy.dart';
@@ -12,17 +13,21 @@ import '../../domain/query.dart';
 import '../../domain/sync_conflict.dart';
 import '../../domain/tag_normalization.dart';
 import '../../domain/task.dart';
+import '../recurrence_plan.dart';
+import '../time_policy.dart';
 import 'account_bulk.dart';
+import 'account_recurrence.dart';
 import 'account_store.dart';
+import 'guest_copy.dart';
 
 /// The task screen's view of one account profile: accepted state with this
 /// device's own operations laid over it, as [AccountStore] projects it.
 ///
-/// It reads and writes tasks with their tags and milestones, tags, saved
-/// views and the default view, and deletes and restores tasks. Repeating
-/// tasks, reminders and snoozing are refused, never dropped silently. Every
-/// write is one or more local account commands in one transaction, whose
-/// bases are the values this projection showed; nothing is sent from here.
+/// It reads and writes tasks with their tags, milestones, reminders, snooze
+/// and repeating series, tags, saved views and the default view, and deletes
+/// and restores tasks. Every write is one or more local account commands in
+/// one transaction, whose bases are the values this projection showed; nothing
+/// is sent from here.
 final class AccountTaskRepository implements TaskRepository, ConflictReview {
   AccountTaskRepository(
     this._store, {
@@ -35,10 +40,6 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
 
   /// Called after each committed command, for a sync worker's `kick`.
   final void Function()? onCommitted;
-
-  static const unavailable =
-      'Repeating tasks, reminders and snoozing are not available for account '
-      'tasks yet.';
 
   /// A task this device has only downloaded carries no creation time: the
   /// protocol does not replicate one.
@@ -56,6 +57,8 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       SyncEntity(SyncEntityKind.milestone, [id]);
   static SyncEntity _membership(String task, String tag) =>
       SyncEntity(SyncEntityKind.membership, [task, tag]);
+  static SyncEntity _reminderEntity(String id) =>
+      SyncEntity(SyncEntityKind.reminder, [id]);
   static final _defaultView = SyncEntity(SyncEntityKind.preference, [
     'default_view',
   ]);
@@ -151,13 +154,19 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         SyncEntityKind.tag => 'tag.delete',
         SyncEntityKind.milestone => 'milestone.delete',
         SyncEntityKind.view => 'view.delete',
+        SyncEntityKind.series => 'series.delete',
+        SyncEntityKind.reminder => 'reminder.delete',
         _ => null,
       };
     }
     return switch ((entity.kind, group)) {
       (SyncEntityKind.task, 'status_group') => 'task.status',
       (SyncEntityKind.task, 'milestone_order') => 'task.milestone_order',
+      (SyncEntityKind.task, 'occurrence') => 'task.occurrence',
+      (SyncEntityKind.task, 'snooze') => 'task.snooze',
       (SyncEntityKind.task, _) => 'task.edit',
+      (SyncEntityKind.series, _) => 'series.edit',
+      (SyncEntityKind.reminder, 'rule') => 'reminder.edit',
       (SyncEntityKind.tag, 'name') => 'tag.edit',
       (SyncEntityKind.milestone, 'title' || 'completion') => 'milestone.edit',
       (SyncEntityKind.view, 'name' || 'query') => 'view.edit',
@@ -172,14 +181,17 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
   Future<void> _reissue(AccountOperation operation, DateTime now) async {
     final entity = operation.entity;
     final current = await _store.projection(entity);
-    final create = operation.command.endsWith('.create');
+    final generated = isGenerateCommand(operation.command);
+    // An occurrence that exists already needs no second generation.
+    if (generated && current.values.isNotEmpty) return;
+    final create = generated || operation.command.endsWith('.create');
     final dependencies = <OperationDependency>[];
     for (final dependency in operation.dependencies) {
       final view = await _store.projection(dependency.entity);
       if (!view.visible) {
         throw StateError('It depends on something that is gone.');
       }
-      dependencies.addAll(_pendingExistence(dependency.entity, view));
+      dependencies.addAll(pendingExistence(dependency.entity, view));
     }
     if (operation.command == 'task.restore' || (create && !current.visible)) {
       if (current.visible) return;
@@ -206,7 +218,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     };
     if (changed.isEmpty) return;
     // A create of something that exists now becomes edits of it.
-    final commands = <String, Map<String, Object?>>{};
+    final commands = <(String, String), Map<String, Object?>>{};
     for (final MapEntry(key: group, value: value) in changed.entries) {
       final command = create
           ? await _keepMineCommand(
@@ -222,9 +234,11 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       if (command == null) {
         throw StateError('This change cannot be kept any more.');
       }
-      (commands[command] ??= {})[group] = value;
+      // A series' groups are large: one per operation, as when written.
+      final part = entity.kind == SyncEntityKind.series ? group : '';
+      (commands[(command, part)] ??= {})[group] = value;
     }
-    for (final MapEntry(key: command, value: values) in commands.entries) {
+    for (final MapEntry(key: (command, _), value: values) in commands.entries) {
       await _store.commitCommand(
         operationId: const Uuid().v4(),
         entity: entity,
@@ -286,7 +300,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       final value =
           (await _store.projection(of)).values[group] ??
           (of == entity ? operation.patches[group]?.value : null);
-      final text = value is Map ? value['name'] : value;
+      final text = value is Map ? value['name'] ?? value['title'] : value;
       return text is String && text.isNotEmpty ? '"$text"' : 'untitled';
     }
 
@@ -299,6 +313,13 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         'Tag ${await name(_tagEntity(entity.key[1]), 'name')} on task '
             '${await name(_entity(entity.key[0]), 'title')}',
       SyncEntityKind.preference => 'Default view',
+      SyncEntityKind.series =>
+        'Repeating task ${await name(entity, 'template')}',
+      SyncEntityKind.reminder =>
+        'Reminder on task ${switch ((await _store.projection(entity)).values['parent'] ?? operation.patches['parent']?.value) {
+          final String task => await name(_entity(task), 'title'),
+          _ => 'untitled',
+        }}',
     };
   }
 
@@ -308,7 +329,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     'priority' => 'Priority',
     'status_group' => 'Status',
     'due' => 'Due',
-    'estimate' => 'Estimate',
+    'estimate_minutes' => 'Estimate',
     'existence' => 'Deleted or not',
     'milestone_order' => 'Step order',
     'membership' => 'Tagged or not',
@@ -317,6 +338,11 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     'completion' => 'Done or not',
     'parent' => 'Task',
     'value' => 'Default view',
+    'occurrence' => 'Place in its series',
+    'snooze' => 'Snooze',
+    'template' => 'Future occurrences',
+    'schedule' => 'Repeats',
+    'rule' => 'Reminder',
     _ => group,
   };
 
@@ -348,6 +374,19 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         return '${ids.length} steps in an order';
       case ('query', _):
         return 'Changed filters';
+      case ('occurrence', {'slot': final String slot}):
+        return 'Occurrence of ${slot.replaceFirst('T', ' ')}';
+      case ('snooze', final int until):
+        final at = DateTime.fromMillisecondsSinceEpoch(until).toString();
+        return 'Until ${at.substring(0, 16)}';
+      case ('template', {'title': final String title}):
+        return title;
+      case ('schedule', {'schedule': final Object schedule}):
+        return accountSchedule(schedule)?.rule.label ?? 'Changed';
+      case ('rule', final Map rule) when validAccountReminderRule(rule):
+        return ReminderRule.fromJson(rule).label;
+      case ('estimate_minutes', final int minutes):
+        return '$minutes minutes';
       case ('value', final String view):
         final name = (await _store.projection(_viewEntity(view)))
             .values['name'];
@@ -368,6 +407,48 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
 
   Future<Workspace> readWorkspace() => _gate(_readWorkspace);
 
+  Workspace? _latest;
+
+  /// The tasks reminders are computed from: those last given to the task
+  /// screen, so one change does not read the whole workspace twice. The
+  /// screen asks again after every change it is given.
+  Future<List<Task>> tasksForReminders() async =>
+      (_latest ?? await readWorkspace()).tasks;
+
+  Future<void>? _copying;
+
+  /// Whether this guest profile was already copied to this account.
+  Future<bool> guestCopied(String lineage) =>
+      _gate(() => GuestCopy.done(_store, lineage));
+
+  /// What [copyGuest] would do. Nothing is written.
+  Future<GuestCopyReport> previewGuestCopy(GuestSource source) =>
+      _gate(() => GuestCopy(_store, source, clock.nowUtc()).preview());
+
+  /// Copies the guest profile into the account. The task list is read again
+  /// only at the end: reading it after every copied task would hold the copy
+  /// up. An interrupted copy continues when called again.
+  Future<GuestCopyReport> copyGuest(
+    GuestSource source, {
+    void Function(int done, int total)? progress,
+  }) => _gate(() async {
+    if (_copying != null) throw StateError('A copy is already running.');
+    final ended = Completer<void>();
+    _copying = ended.future;
+    try {
+      return await GuestCopy(
+        _store,
+        source,
+        clock.nowUtc(),
+        stopped: () => _closed,
+      ).run(progress: progress);
+    } finally {
+      _copying = null;
+      ended.complete();
+      onCommitted?.call();
+    }
+  });
+
   Future<Workspace> _readWorkspace() => _store.db.transaction(() async {
     final tags = <String, Tag>{};
     for (final (entity, projection) in await _store.entities(
@@ -387,24 +468,43 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         (tagsOf[entity.key[0]] ??= []).add(tag);
       }
     }
+    final known = <String, AccountProjection>{};
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.series,
+    )) {
+      known[entity.identity] = projection;
+    }
+    final remindersOf = <String, Map<String, ReminderRule>>{};
+    for (final (id, task, rule) in await _reminders()) {
+      (remindersOf[task] ??= {})[id] = rule;
+    }
     final milestonesOf = <String, Map<String, Milestone>>{};
     for (final (entity, projection) in await _store.entities(
       SyncEntityKind.milestone,
     )) {
+      known[entity.identity] = projection;
       final parent = projection.values['parent'];
       if (!projection.visible || parent is! String) continue;
       if (_milestone(entity.key.single, projection) case final step?) {
         (milestonesOf[parent] ??= {})[step.id!] = step;
       }
     }
+    final all = await _store.tasks();
+    for (final view in all) {
+      known[_entity(view.id).identity] = view.projection;
+    }
+    final recurrence = AccountRecurrence(_store, known: known);
     final tasks =
         [
-          for (final view in await _store.tasks())
-            if (view.projection.visible)
+          for (final view in all)
+            if (view.projection.visible &&
+                !await recurrence.isWithdrawn(view.projection))
               ?_task(
                 view,
                 tags: tagsOf[view.id],
                 milestones: milestonesOf[view.id],
+                reminders: remindersOf[view.id],
+                recurrence: await recurrence.of(view.projection),
               ),
         ]..sort((a, b) {
           final order = a.createdAt.compareTo(b.createdAt);
@@ -445,8 +545,55 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       List.unmodifiable(views),
       views.any((v) => v.id == selected) ? selected as String : null,
       invalidViews: Map.unmodifiable(invalidViews),
+      series: _series(tasks, known),
     );
   });
+
+  /// The running series behind the shown occurrences, as a backup stores
+  /// them: the running segment last, earlier ones cut after their newest
+  /// shown occurrence.
+  static List<RecurrenceSeries> _series(
+    List<Task> tasks,
+    Map<String, AccountProjection> known,
+  ) {
+    final earlier = <String, Map<String, (RecurrenceSchedule, int)>>{};
+    for (final task in tasks) {
+      final rec = task.recurrence;
+      if (rec == null) continue;
+      final segments = earlier[rec.seriesId] ??= {};
+      final end = rec.ordinal + 1;
+      final before = segments[rec.segmentId]?.$2 ?? 0;
+      segments[rec.segmentId] = (rec.schedule, end > before ? end : before);
+    }
+    return List.unmodifiable([
+      for (final id in earlier.keys.toList()..sort())
+        if (known[SyncEntity(SyncEntityKind.series, [id]).identity]
+            case final projection?)
+          if (AccountSegment.of(projection) case final running?)
+            RecurrenceSeries(
+              id: id,
+              template: AccountRecurrence.templateIn(projection),
+              segments: List.unmodifiable([
+                for (final MapEntry(key: segment, value: (schedule, end))
+                    in earlier[id]!.entries)
+                  if (segment != running.id)
+                    RecurrenceSegment(
+                      id: segment,
+                      schedule: schedule,
+                      engineVersion: recurrenceEngineVersion,
+                      tzdataVersion: TimePolicy.tzdataVersion,
+                      cutoffOrdinal: end,
+                    ),
+                RecurrenceSegment(
+                  id: running.id,
+                  schedule: running.schedule,
+                  engineVersion: running.engineVersion,
+                  tzdataVersion: TimePolicy.tzdataVersion,
+                ),
+              ]),
+            ),
+    ]);
+  }
 
   static Tag? _tag(String id, AccountProjection projection) {
     final name = projection.values['name'];
@@ -491,16 +638,22 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     AccountTaskView view, {
     List<Tag>? tags,
     Map<String, Milestone>? milestones,
+    Map<String, ReminderRule>? reminders,
+    TaskRecurrence? recurrence,
   }) {
     final values = view.projection.values;
     try {
       final group = values['status_group'] as Map;
       final completed = group['completed_at'] as int?;
+      final status = TaskStatus.values.firstWhere(
+        (s) => s.wire == group['status'],
+      );
+      final snooze = values['snooze'];
       return Task(
         id: view.id,
         title: values['title'] as String,
         description: values['description'] as String? ?? '',
-        status: TaskStatus.values.firstWhere((s) => s.wire == group['status']),
+        status: status,
         priority: TaskPriority.values.byName(values['priority'] as String),
         createdAt: view.createdHere ?? unknownTime,
         updatedAt: view.lastLocalCommand ?? unknownTime,
@@ -524,10 +677,46 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
                 ))
                   milestones[id]!,
               ]),
+        recurrence: recurrence,
+        reminders: shownReminders(reminders ?? const {}),
+        // A snooze belongs to an open task; a concurrent one is not shown.
+        snoozedUntil: snooze is int && status.isOpen
+            ? DateTime.fromMillisecondsSinceEpoch(snooze, isUtc: true)
+            : null,
       );
     } on Object {
       return null;
     }
+  }
+
+  /// The rules of every visible reminder, as (id, task, rule).
+  Future<List<(String, String, ReminderRule)>> _reminders() async => [
+    for (final (entity, projection) in await _store.entities(
+      SyncEntityKind.reminder,
+    ))
+      if (projection.visible &&
+          validAccountReminderRule(projection.values['rule']))
+        (
+          entity.key.single,
+          projection.values['parent'] as String,
+          ReminderRule.fromJson(
+            projection.values['rule'],
+            id: entity.key.single,
+          ),
+        ),
+  ];
+
+  /// Reminders added on two devices all replicate. One of each offset is
+  /// shown, and at most the five a task can have, on every device the same.
+  static List<ReminderRule> shownReminders(Map<String, ReminderRule> all) {
+    final shown = <String, ReminderRule>{};
+    for (final id in all.keys.toList()..sort()) {
+      if (shown.length == ReminderRule.maxPerTask) break;
+      shown.putIfAbsent(all[id]!.key, () => all[id]!);
+    }
+    return List.unmodifiable(
+      shown.values.toList()..sort(RecurrencePlan.byOffset),
+    );
   }
 
   static Due _due(Object? value) {
@@ -562,8 +751,11 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       reading = true;
       try {
         do {
+          await _copying;
           again = false;
+          if (cancelled) return;
           final workspace = await readWorkspace();
+          _latest = workspace;
           if (!cancelled) out.add(workspace);
         } while (again && !cancelled);
       } on Object catch (error, stack) {
@@ -618,14 +810,57 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       final problem = accountDescriptionProblem(draft.description);
       if (problem != null) throw ArgumentError(problem);
     }
-    if (draft.repeat != null || draft.reminders.isNotEmpty) {
-      throw ArgumentError(unavailable);
+    TimePolicy.validate(draft.due);
+    for (final rule in draft.reminders) {
+      // Rejects a zone the bundled rules do not know.
+      TimePolicy.resolve('2000-01-01', rule.time, rule.zone);
     }
     final now = clock.nowUtc();
     final title = draft.title.trim();
     final id = base?.id ?? const Uuid().v4();
     final entity = _entity(id);
     final saved = await _store.db.transaction(() async {
+      final recurrence = AccountRecurrence(_store);
+      final rec = base == null
+          ? null
+          : await recurrence.of(await _store.projection(entity));
+      if (canonicalSyncJson(base?.recurrence?.toJson()) !=
+          canonicalSyncJson(rec?.toJson())) {
+        throw StateError('Task changed since it was opened.');
+      }
+      final rule = draft.repeat;
+      final future = scope == RecurrenceScope.thisAndFuture;
+      if (future && !(rec?.isHead ?? false)) {
+        throw ArgumentError(
+          'Only the newest occurrence can change future occurrences.',
+        );
+      }
+      final ruleChanged =
+          rec != null &&
+          canonicalSyncJson(rule?.toJson()) !=
+              canonicalSyncJson(rec.rule.toJson());
+      if (ruleChanged && !future) {
+        throw ArgumentError(
+          'A repeat rule change applies to this and future occurrences.',
+        );
+      }
+      final dueChanged =
+          base != null &&
+          canonicalSyncJson(draft.due.toJson()) !=
+              canonicalSyncJson(base.due.toJson());
+      final rescheduling =
+          future && rule != null && (ruleChanged || dueChanged);
+      final starting = rec == null && rule != null;
+      RecurrenceSchedule? schedule;
+      var due = draft.due;
+      if (starting || rescheduling) {
+        (schedule, due) = RecurrencePlan.segment(
+          rule: rule,
+          due: due,
+          from: rescheduling ? rec : null,
+          dueChanged: dueChanged,
+        );
+      }
       if (base == null) {
         await _store.commitCommand(
           operationId: const Uuid().v4(),
@@ -641,7 +876,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
                 'description': draft.description,
               if (draft.estimateMinutes != null)
                 'estimate_minutes': draft.estimateMinutes,
-              if (draft.due.kind != 'none') 'due': draft.due.toJson(),
+              if (due.kind != 'none') 'due': due.toJson(),
             }.entries)
               entry.key: FieldPatch(const AbsentBase(), entry.value),
           },
@@ -678,11 +913,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
                 shown.estimateMinutes,
                 draft.estimateMinutes,
               ),
-              'due': (
-                base.due.toJson(),
-                shown.due.toJson(),
-                draft.due.toJson(),
-              ),
+              'due': (base.due.toJson(), shown.due.toJson(), due.toJson()),
               'status_group': (
                 base.status.wire,
                 shown.status.wire,
@@ -723,9 +954,33 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         draft.milestones,
         now,
       );
-      final task = await _readTask(id);
-      if (task == null) throw StateError('Task is no longer available.');
-      return task;
+      await _setReminders(
+        id,
+        base?.reminders ?? const [],
+        draft.reminders,
+        now,
+      );
+      Future<Task> read() async =>
+          await _readTask(id) ??
+          (throw StateError('Task is no longer available.'));
+      final task = await read();
+      final wasOpen = base?.status.isOpen ?? true;
+      if (wasOpen != task.status.isOpen) await _clearSnooze(id, now);
+      if (rec == null && !starting) return read();
+      var advances = wasOpen && !task.status.isOpen;
+      if (starting) {
+        await recurrence.start(task, schedule!, now);
+        advances = !task.status.isOpen;
+      } else if (future && rule == null) {
+        await recurrence.end(rec!, now);
+        advances = false;
+      } else if (future &&
+          await recurrence.changeFuture(task, rec!, schedule, now)) {
+        // A closed task that starts a segment still needs its successor.
+        advances = !task.status.isOpen;
+      }
+      if (advances) await recurrence.advance(id, task.reminders, now);
+      return read();
     });
     onCommitted?.call();
     return saved;
@@ -756,24 +1011,115 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         milestones[step.id!] = step;
       }
     }
-    return _task(view, tags: tags, milestones: milestones);
+    final recurrence = AccountRecurrence(_store);
+    return _task(
+      view,
+      tags: tags,
+      milestones: milestones,
+      reminders: await _remindersOf(id),
+      recurrence: await recurrence.of(view.projection),
+    );
   }
 
-  /// What a child command needs when [entity] exists only as this device's
-  /// work the server has not accepted: the operation that created it.
-  static List<OperationDependency> _pendingExistence(
-    SyncEntity entity,
-    AccountProjection projection,
-  ) => switch (projection.baseOf('existence')) {
-    PredecessorBase(:final operationId, :final sequence) => [
-      OperationDependency(
-        entity: entity,
-        operationId: operationId,
-        sequence: sequence,
-      ),
-    ],
-    _ => const [],
+  Future<Map<String, ReminderRule>> _remindersOf(String task) async => {
+    for (final (id, parent, rule) in await _reminders())
+      if (parent == task) id: rule,
   };
+
+  /// Adds, changes and removes the reminders the editor left. Removing one
+  /// also removes copies of it that other devices added, or a hidden one
+  /// would take its place.
+  Future<void> _setReminders(
+    String task,
+    List<ReminderRule> opened,
+    List<ReminderRule> wanted,
+    DateTime now,
+  ) async {
+    if (opened.isEmpty && wanted.isEmpty) return;
+    final current = await _remindersOf(task);
+    final kept = {for (final rule in wanted) ?rule.id};
+    for (final rule in opened) {
+      if (kept.contains(rule.id)) continue;
+      for (final MapEntry(key: id, value: copy) in current.entries) {
+        if (copy.key != rule.key || kept.contains(id)) continue;
+        final entity = _reminderEntity(id);
+        await _store.commitCommand(
+          operationId: const Uuid().v4(),
+          entity: entity,
+          command: 'reminder.delete',
+          patches: {
+            'existence': FieldPatch(
+              (await _store.projection(entity)).baseOf('existence'),
+              false,
+            ),
+          },
+          occurredAtUtc: now,
+        );
+      }
+    }
+    final parent = await _store.projection(_entity(task));
+    for (final rule in wanted) {
+      final before = opened.where((r) => r.id == rule.id).firstOrNull;
+      if (rule.id == null || before == null) {
+        await _store.commitCommand(
+          operationId: const Uuid().v4(),
+          entity: _reminderEntity(const Uuid().v4()),
+          command: 'reminder.create',
+          patches: {
+            for (final entry in {
+              'existence': true,
+              'rule': rule.toJson(),
+              'parent': task,
+            }.entries)
+              entry.key: FieldPatch(const AbsentBase(), entry.value),
+          },
+          dependencies: pendingExistence(_entity(task), parent),
+          occurredAtUtc: now,
+        );
+        continue;
+      }
+      if (canonicalSyncJson(before.toJson()) ==
+          canonicalSyncJson(rule.toJson())) {
+        continue;
+      }
+      if (canonicalSyncJson(current[rule.id]?.toJson()) !=
+          canonicalSyncJson(before.toJson())) {
+        throw StateError('Task changed since it was opened.');
+      }
+      final entity = _reminderEntity(rule.id!);
+      await _store.commitCommand(
+        operationId: const Uuid().v4(),
+        entity: entity,
+        command: 'reminder.edit',
+        patches: {
+          'rule': FieldPatch(
+            (await _store.projection(entity)).baseOf('rule'),
+            rule.toJson(),
+          ),
+        },
+        occurredAtUtc: now,
+      );
+    }
+  }
+
+  /// A snooze belongs to one open spell of the task: closing ends it, and
+  /// reopening must not bring an old one back.
+  Future<bool> _clearSnooze(String id, DateTime now) =>
+      _putSnooze(id, null, now);
+
+  Future<bool> _putSnooze(String id, int? until, DateTime now) async {
+    final entity = _entity(id);
+    final current = await _store.projection(entity);
+    if (current.values['snooze'] == until) return false;
+    await _store.commitCommand(
+      operationId: const Uuid().v4(),
+      entity: entity,
+      command: 'task.snooze',
+      patches: {'snooze': FieldPatch(current.baseOf('snooze'), until)},
+      occurredAtUtc: now,
+    );
+    return true;
+  }
 
   /// Adds and removes the tags the editor changed. A pair that already has
   /// the wanted state is left alone.
@@ -802,8 +1148,8 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         command: 'task.tag',
         patches: {'membership': FieldPatch(current.baseOf('membership'), add)},
         dependencies: [
-          ..._pendingExistence(taskEntity, await _store.projection(taskEntity)),
-          ..._pendingExistence(tagEntity, tagView),
+          ...pendingExistence(taskEntity, await _store.projection(taskEntity)),
+          ...pendingExistence(tagEntity, tagView),
         ],
         occurredAtUtc: now,
       );
@@ -865,7 +1211,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
             }.entries)
               entry.key: FieldPatch(const AbsentBase(), entry.value),
           },
-          dependencies: _pendingExistence(
+          dependencies: pendingExistence(
             taskEntity,
             await _store.projection(taskEntity),
           ),
@@ -914,23 +1260,30 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
           'ordered_ids': ids,
         }),
       },
+      // An operation names at most 32. The rest are sent earlier in the same
+      // sequence, and the server checks every listed step's task itself.
       dependencies: [
-        ..._pendingExistence(taskEntity, taskView),
+        ...pendingExistence(taskEntity, taskView),
         for (final id in ids)
-          ..._pendingExistence(
+          ...pendingExistence(
             _milestoneEntity(id),
             await _store.projection(_milestoneEntity(id)),
           ),
-      ],
+      ].take(32).toList(),
       occurredAtUtc: now,
     );
   }
 
   @override
-  Future<void> setCompleted(String id, {required bool completed}) =>
-      _gate(() => _setCompleted(id, completed: completed));
+  Future<void> setCompleted(String id, {required bool completed}) => _gate(
+    () => _setStatus(id, completed ? TaskStatus.completed : TaskStatus.todo),
+  );
 
-  Future<void> _setCompleted(String id, {required bool completed}) async {
+  Future<void> _setStatus(
+    String id,
+    TaskStatus next, {
+    bool skip = false,
+  }) async {
     final now = clock.nowUtc();
     final entity = _entity(id);
     final changed = await _store.db.transaction(() async {
@@ -939,7 +1292,12 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
           ? _task(AccountTaskView(id, current, null, null))
           : null;
       if (shown == null) throw StateError('Task is no longer available.');
-      final next = completed ? TaskStatus.completed : TaskStatus.todo;
+      if (skip) {
+        final rec = await AccountRecurrence(_store).of(current);
+        if (rec == null || !shown.status.isOpen) {
+          throw StateError('Only an open repeating task can be skipped.');
+        }
+      }
       if (shown.status == next) return false;
       await _store.commitCommand(
         operationId: const Uuid().v4(),
@@ -953,17 +1311,44 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         },
         occurredAtUtc: now,
       );
+      if (shown.status.isOpen != next.isOpen) {
+        await _clearSnooze(id, now);
+        if (!next.isOpen && AccountOccurrence.of(current) != null) {
+          await AccountRecurrence(_store)
+              .advance(id, shownReminders(await _remindersOf(id)), now);
+        }
+      }
       return true;
     });
     if (changed) onCommitted?.call();
   }
 
   @override
-  Future<void> skipOccurrence(String id) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> skipOccurrence(String id) =>
+      _gate(() => _setStatus(id, TaskStatus.cancelled, skip: true));
+
   @override
-  Future<void> snoozeTask(String id, DateTime? until) async =>
-      throw UnsupportedError(unavailable);
+  Future<void> snoozeTask(String id, DateTime? until) =>
+      _gate(() => _snoozeTask(id, until));
+
+  Future<void> _snoozeTask(String id, DateTime? until) async {
+    final now = clock.nowUtc();
+    final changed = await _store.db.transaction(() async {
+      final current = await _store.projection(_entity(id));
+      if (!current.visible) throw StateError('Task is no longer available.');
+      if (until != null) {
+        if (!AccountRecurrence.isOpen(current)) {
+          throw StateError('Only an open task can be snoozed.');
+        }
+        if (!until.isAfter(now)) {
+          throw ArgumentError('Choose a time in the future.');
+        }
+      }
+      return _putSnooze(id, until?.toUtc().millisecondsSinceEpoch, now);
+    });
+    if (changed) onCommitted?.call();
+  }
+
   @override
   Future<DeleteReceipt> deleteTasks(Iterable<String> ids) =>
       _gate(() => _deleteTasks(ids));
@@ -1183,7 +1568,7 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
       if (id != null) {
         final view = await _store.projection(_viewEntity(id));
         if (!view.visible) throw StateError('Item is no longer available.');
-        dependencies.addAll(_pendingExistence(_viewEntity(id), view));
+        dependencies.addAll(pendingExistence(_viewEntity(id), view));
       }
       final current = await _store.projection(_defaultView);
       if (current.values['value'] == id) return false;

@@ -1,13 +1,15 @@
-// Drives two running debug builds of the account preview through their VM
-// services, for the B2 device run. Development only: each app must be the
-// preview pointed at the local test backend with a synthetic account. It
+// Drives two running debug builds with one synthetic account through their VM
+// services, for a batch's device run. Development only: each app must be the
+// account preview, or signed in, on the local test backend. It
 // finds each app's live AccountTaskRepository and AccountSyncWorker and calls
 // their methods by expression evaluation, so the app needs no hook.
 //
 // dart run tool/drive_preview_devices.dart <a-ws-uri> <b-ws-uri> <step>
 //
-// Steps: state | commands | conflict | settle | cap. It prints task titles
-// and states of the synthetic account, never tokens.
+// Steps: state | commands | conflict | settle | cap | guest | copied | repeat.
+// guest runs before sign-in and uses only the first app, whose guest profile
+// it gives synthetic tasks; the second URI is then ignored. It prints task
+// titles and states of the synthetic account, never tokens.
 import 'dart:async';
 import 'dart:io';
 
@@ -18,6 +20,7 @@ Future<void> main(List<String> args) async {
   if (args.length != 3) {
     throw ArgumentError('Expected: <a-ws-uri> <b-ws-uri> <step>');
   }
+  if (args[2] == 'guest') return guest(args[0]);
   final a = await Device.connect('A', args[0]);
   final b = await Device.connect('B', args[1]);
   try {
@@ -35,6 +38,10 @@ Future<void> main(List<String> args) async {
         await settle(a, b);
       case 'cap':
         await cap(a);
+      case 'copied':
+        await copied(a, b);
+      case 'repeat':
+        await repeat(a, b);
       default:
         throw ArgumentError('Unknown step ${args[2]}');
     }
@@ -234,6 +241,139 @@ Future<void> cap(Device a) async {
   check(result.startsWith('refused'), '8,000 units save and 8,001 are refused');
 }
 
+/// Gives A's guest profile a tagged task, one with a description over the
+/// account cap and a daily task with a step and a reminder.
+Future<void> guest(String uri) async {
+  final a = await Device.connect('A', uri, guest: true);
+  try {
+    final result = await a.run('''(() async {
+      final tag = await saveTag('Run home');
+      await saveTask(domain.TaskDraft(title: 'Run shopping', tagIds: [tag]));
+      await saveTask(domain.TaskDraft(title: 'Run notes',
+          description: 'n' * 8050));
+      await saveTask(domain.TaskDraft(title: 'Run plants',
+          due: domain.Due.date(CivilDate(2027, 1, 30)),
+          tagIds: [tag],
+          milestones: [domain.Milestone(title: 'Fill')],
+          repeat: domain.RecurrenceRule(
+              frequency: domain.RecurrenceFrequency.daily),
+          reminders: [domain.ReminderRule(
+              unit: domain.ReminderUnit.days, value: 1, zone: 'UTC')]));
+      return 'ok';
+    })()''');
+    check(result == 'ok', 'the guest profile has the three tasks');
+  } finally {
+    await a.close();
+  }
+}
+
+/// One line for the open "Run plants" occurrence: id, due date, rule, steps,
+/// reminders and whether it is snoozed.
+const _plants = '''readWorkspace().then((w) => [
+  for (final t in w.tasks)
+    if (t.title == 'Run plants' && t.status.isOpen)
+      [t.id, t.due.date, t.recurrence?.rule.label, t.milestones.length,
+       t.reminders.length, t.snoozedUntil != null].join('|'),
+].join('+'))''';
+
+Future<void> _agree(
+  Device a,
+  Device b,
+  bool Function(String) wanted,
+  String what,
+) async {
+  final watch = Stopwatch()..start();
+  while (true) {
+    final x = await a.run(_plants), y = await b.run(_plants);
+    if (x == y && wanted(x)) {
+      return check(true, '$what after ${watch.elapsed.inSeconds} s');
+    }
+    if (watch.elapsed > const Duration(seconds: 90)) {
+      throw StateError('FAIL: $what (A $x, B $y)');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+/// After "Copy tasks" was chosen on A: B has the guest's tasks.
+Future<void> copied(Device a, Device b) async {
+  await until(
+    b,
+    (l) =>
+        l.any((x) => x.startsWith('Run shopping|todo|none|Run home|')) &&
+        l.any((x) => x.startsWith('Run plants|todo|none|Run home|Fill')),
+    'the copied tasks',
+  );
+  await _agree(
+    a,
+    b,
+    (p) => p.contains('2027-01-30') && p.endsWith('|1|1|false'),
+    'both show the copied daily task with its step and reminder',
+  );
+  final length = await b.run(
+    "readWorkspace().then((w) => w.tasks.firstWhere("
+    "(t) => t.title == 'Run notes').description.length.toString())",
+  );
+  check(int.parse(length) <= 8000, 'the long description was cut to $length');
+}
+
+/// A snooze, both devices completing one occurrence, then a skip.
+Future<void> repeat(Device a, Device b) async {
+  final id = (await a.run(_plants)).split('|').first;
+  await b.run(
+    "snoozeTask('$id', "
+    "DateTime.now().toUtc().add(Duration(days: 1))).then((_) => 'ok')",
+  );
+  await _agree(a, b, (p) => p.endsWith('|true'), 'the snooze is on both');
+
+  await a.worker('suspend()');
+  await b.worker('suspend()');
+  for (final d in [a, b]) {
+    await d.run("setCompleted('$id', completed: true).then((_) => 'ok')");
+  }
+  await a.worker('resume()');
+  await Future<void>.delayed(const Duration(seconds: 3));
+  await b.worker('resume()');
+  await _agree(
+    a,
+    b,
+    (p) => p.contains('2027-01-31') && p.endsWith('|1|1|false'),
+    'completing it on both made one next task',
+  );
+  // Only the completion time can differ: keep the one sent first.
+  final watch = Stopwatch()..start();
+  var waiting = '';
+  while (waiting.isEmpty && watch.elapsed < const Duration(seconds: 20)) {
+    waiting = await b.text(
+      "conflicts().then((l) => l.map((c) => c.field).join(','))",
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  check(waiting == 'Status', 'B asks about the completion time only');
+  await b.run(
+    "conflicts().then((l) => keepTheirs(l.single.id))"
+    ".then((_) => 'ok')",
+  );
+
+  final next = (await a.run(_plants)).split('|').first;
+  await a.run("skipOccurrence('$next').then((_) => 'ok')");
+  await _agree(
+    a,
+    b,
+    (p) => p.contains('2027-02-01'),
+    'a skip on A moved both to the following day',
+  );
+  while ((await b.text('conflicts().then((l) => l.length.toString())')) !=
+      '0') {
+    if (watch.elapsed > const Duration(seconds: 90)) {
+      throw StateError('FAIL: the choice on B never settled');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  final sa = await a.summary(), sb = await b.summary();
+  check(sa.join('\n') == sb.join('\n'), 'both devices show the same workspace');
+}
+
 final class Device {
   Device._(this.name, this._vm, this._isolate, this._repository, this._worker);
 
@@ -243,7 +383,11 @@ final class Device {
   final String _repository;
   final String _worker;
 
-  static Future<Device> connect(String name, String uri) async {
+  static Future<Device> connect(
+    String name,
+    String uri, {
+    bool guest = false,
+  }) async {
     final vm = await vmServiceConnectUri(uri);
     final isolates = (await vm.getVM()).isolates!;
     for (final ref in isolates) {
@@ -251,7 +395,11 @@ final class Device {
       final libraries = isolate.libraries!;
       LibraryRef? library(String suffix) =>
           libraries.where((l) => l.uri!.endsWith(suffix)).firstOrNull;
-      final repositoryLibrary = library('local/account_task_repository.dart');
+      final repositoryLibrary = library(
+        guest
+            ? 'local/task_repository.dart'
+            : 'local/account_task_repository.dart',
+      );
       final workerLibrary = library('sync/account_sync_worker.dart');
       if (repositoryLibrary == null || workerLibrary == null) continue;
       // Collect first, so only live objects are found.
@@ -269,12 +417,16 @@ final class Device {
         return found.instances!.single.id!;
       }
 
+      final repository = await only(
+        repositoryLibrary,
+        guest ? 'LocalTaskRepository' : 'AccountTaskRepository',
+      );
       return Device._(
         name,
         vm,
         ref.id!,
-        await only(repositoryLibrary, 'AccountTaskRepository'),
-        await only(workerLibrary, 'AccountSyncWorker'),
+        repository,
+        guest ? '' : await only(workerLibrary, 'AccountSyncWorker'),
       );
     }
     throw StateError('$name: no isolate with the account preview');

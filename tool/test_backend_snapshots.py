@@ -205,7 +205,7 @@ def main():
         require(snapshot_rpc(f,'snapshot_page',dict(page_request(f,capture),token=uid()))['code']=='snapshotExpired','Unknown token')
         for name, request in (('snapshot_begin',begin_request(f)),('snapshot_page',page_request(f,capture))):
             require(backend.rpc(name,f.token,dict(request,server_epoch=uid()))['code']=='serverEpochChanged','Wrong epoch')
-            require(backend.rpc(name,f.token,dict(request,protocol_version=3))['code']=='unsupportedProtocol','Wrong protocol')
+            require(backend.rpc(name,f.token,dict(request,protocol_version=4))['code']=='unsupportedProtocol','Wrong protocol')
             for malformed in (dict(request,owner_id=f.owner),dict(request,server_epoch='bad'),{}):
                 code,_=backend.request('POST','/rest/v1/rpc/sync_'+name,f.token,{'request':malformed})
                 require(code==400,'Malformed request denied')

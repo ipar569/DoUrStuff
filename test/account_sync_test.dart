@@ -6,6 +6,7 @@ import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/account_protocol_fixture.dart';
+import 'support/protocol_version.dart';
 
 String id(int n) => '00000000-0000-0000-0000-${n.toString().padLeft(12, '0')}';
 
@@ -56,7 +57,7 @@ void main() {
         cursor: (serverEpoch: id(99), revision: 2),
         operations: chain,
       );
-      expect(request.toJson(), fixture);
+      expect(request.toJson(), restated(fixture));
       expect(jsonDecode(chain[1].payloadIdentity), fixture['operations'][1]);
       expect(
         chain[1].provenance['occurred_at'],

@@ -171,8 +171,7 @@ final class AccountPreview {
   );
 
   static const _scope =
-      'Development preview of an account profile on the local test backend. '
-      'Repeating tasks, reminders and snoozing are not available here.';
+      'Development preview of an account profile on the local test backend.';
 
   static String describe(SyncStatus status, {bool started = true}) {
     final state = !started

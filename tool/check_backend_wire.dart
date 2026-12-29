@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dourstuff/data/time_policy.dart';
+import 'package:dourstuff/domain/account_recurrence_validation.dart';
 import 'package:dourstuff/domain/account_sync_codec.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:dourstuff/domain/account_task_validation.dart';
@@ -124,6 +125,17 @@ void main(List<String> args) {
               (priority) => priority.name == patches['priority']!.value,
             );
           }
+          for (final (group, code, valid) in const [
+            ('occurrence', 'invalid_occurrence', validAccountOccurrence),
+            ('snooze', 'invalid_snooze', validAccountSnooze),
+            ('template', 'invalid_series_template', validAccountSeriesTemplate),
+            ('schedule', 'invalid_series_schedule', validAccountSeriesSchedule),
+            ('rule', 'invalid_reminder', validAccountReminderRule),
+          ]) {
+            if (patches.containsKey(group)) {
+              validity[code] = valid(patches[group]!.value);
+            }
+          }
           // A command can contain several invalid groups. Any of them may
           // explain its terminal rejection; none may be accepted canonically.
           if ((validity.containsValue(false) &&
@@ -141,6 +153,11 @@ void main(List<String> args) {
                     'invalid_membership',
                     'invalid_view_name',
                     'invalid_view_query',
+                    'invalid_occurrence',
+                    'invalid_snooze',
+                    'invalid_series_template',
+                    'invalid_series_schedule',
+                    'invalid_reminder',
                   }.contains(receipt.rejectionCode) &&
                   validity[receipt.rejectionCode] != false)) {
             throw const FormatException('Server and Dart task rules differ.');
