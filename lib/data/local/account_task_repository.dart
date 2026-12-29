@@ -182,8 +182,10 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
     final entity = operation.entity;
     final current = await _store.projection(entity);
     final generated = isGenerateCommand(operation.command);
-    // An occurrence that exists already needs no second generation.
-    if (generated && current.values.isNotEmpty) return;
+    // What was generated exists already; [_setAsideConflict] says so.
+    if (generated && current.values.isNotEmpty) {
+      throw StateError('This change cannot be kept any more.');
+    }
     final create = generated || operation.command.endsWith('.create');
     final dependencies = <OperationDependency>[];
     for (final dependency in operation.dependencies) {
@@ -291,7 +293,9 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
               for (final group in groups)
                 await _describe(group, current.values[group]),
             ].join('; '),
-      canKeepMine: true,
+      // Another device generated the same occurrence: it is not made twice.
+      canKeepMine:
+          !isGenerateCommand(operation.command) || current.values.isEmpty,
     );
   }
 

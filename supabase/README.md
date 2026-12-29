@@ -1,5 +1,52 @@
 # Local backend — Phase 3.1 foundation
 
+## Protocol v3 (migration 028)
+
+`20261229000100_recurrence_reminder_protocol.sql` adds repeating series,
+reminders and snooze ([contract](../docs/architecture/account-protocol-v3.md)).
+Its suite, with the two-client check and the wire check:
+
+```powershell
+python tool/test_backend_recurrence.py --supabase .tools/supabase/supabase.exe --dart .tools/flutter/bin/dart.bat --wire-output .tools/backend-recurrence-wire.json
+.tools/flutter/bin/dart.bat run tool/check_backend_wire.dart .tools/backend-recurrence-wire.json
+```
+
+Run the backend suites one at a time: some add database-wide test triggers,
+and on Windows two `dart run` calls can collide over `.dart_tool/lib/sqlite3.dll`.
+
+## Deleting an account by hand
+
+The app removes an account's tasks from a device; it cannot delete them from
+the server. The backend operator does that on the user's request. It cannot
+be undone. Production use needs the project owner's authorization each time.
+
+1. Let the user export a backup first (**Backup** in the account).
+2. Find the user's UUID in the Auth user list by the identity the user
+   gives. Never guess from the content of an account.
+3. Record what is there, as the database owner:
+
+   ```sql
+   select a.owner_id, a.revision, (select count(*) from sync_private.task_shadow t
+     where t.owner_id = a.owner_id) as tasks
+   from sync_private.account_state a where a.owner_id = '<owner-uuid>'::uuid;
+   ```
+
+4. Delete the **Auth user** first (Auth, Users, Delete user, or the admin
+   API). From then on every sync call is refused, also with an access token
+   that has not expired yet, so no device can write the account again.
+5. Delete the data. Every account table references this row and is deleted
+   with it:
+
+   ```sql
+   delete from sync_private.account_state where owner_id = '<owner-uuid>'::uuid;
+   ```
+
+6. Repeat step 3: it returns no row. Backups of the database keep the data
+   until they expire; tell the user when that is.
+
+On each device the account then asks for sign-in and keeps its local tasks
+until the user signs out and removes them there.
+
 ## Deleted-content cleanup (migration 022)
 
 Preserve all 22 applied migrations and existing containers/volumes. Start only

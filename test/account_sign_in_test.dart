@@ -504,6 +504,41 @@ void main() {
         },
       );
 
+      test(
+        'opening the account removes the guest notifications even when the OS '
+        'cannot list them, and a start leaves the account ones alone',
+        () async {
+          await reminders.setEnabled(true);
+          notifier.canList = false;
+          await signIn();
+          await session.reminders!.reconcile();
+          expect(scheduled(), isEmpty);
+          await session.profile!.tasks.saveTask(reminded('In the account'));
+          await session.reminders!.reconcile();
+          await session.close();
+
+          // The next start: the guest screen asks before the account opens.
+          notifier.log.clear();
+          reminders = ReminderReconciler(
+            database: guest,
+            readTasks: () async => (await guestTasks.readWorkspace()).tasks,
+            notifier: notifier,
+          );
+          session = start(
+            guest: () => GuestSource.read(guest, guestTasks.readWorkspace),
+            guestReminders: reminders,
+          );
+          await reminders.reconcile();
+          expect(notifier.log, isEmpty);
+          expect(scheduled(), ['In the account']);
+          await session.restore();
+          expect(session.profile, isNotNull);
+          await session.reminders!.reconcile();
+          expect(scheduled(), ['In the account']);
+          expect(notifier.log, isNot(contains('cancelAll')));
+        },
+      );
+
       test('sign-out keeps the file and its unsent changes unless its '
           'removal is asked for', () async {
         await signIn();
@@ -522,6 +557,8 @@ void main() {
         session.shown(true);
         await signIn();
         await until(() => server.receipts.length == 1, 'sent after all');
+        // What a schema upgrade leaves next to the file.
+        File('${file.path}.backup-1').writeAsStringSync('a copy');
         await session.signOut(removeLocal: true);
         expect(session.guestNotice.value, contains('removed'));
         expect(folder.existsSync(), isFalse);

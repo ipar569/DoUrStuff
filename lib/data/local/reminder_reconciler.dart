@@ -80,6 +80,7 @@ final class ReminderReconciler {
   bool _verified = false;
 
   bool _suspended = false;
+  bool get suspended => _suspended;
 
   /// Stops this profile's reminders while another profile is shown: only
   /// one reconciler at a time may use the notifier, whose IDs both choose

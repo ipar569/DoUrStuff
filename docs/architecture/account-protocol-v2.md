@@ -1,5 +1,8 @@
 # Account protocol v2 — milestone 3.0
 
+[Protocol v3](account-protocol-v3.md) adds repeating series, reminders and
+snooze on top of everything here (29 December 2026).
+
 4 November 2026: the first bounded SQLite v2 storage/staging increment is described
 in [account local storage](account-local-storage-v2.md). It supersedes historical
 schema-v1 status below, retaining every guest table and adding account identity,

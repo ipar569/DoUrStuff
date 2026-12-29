@@ -246,13 +246,19 @@ Future<void> cap(Device a) async {
 Future<void> guest(String uri) async {
   final a = await Device.connect('A', uri, guest: true);
   try {
+    // Repeatable: a step that is there already is not made twice.
     final result = await a.run('''(() async {
-      final tag = await saveTag('Run home');
-      await saveTask(domain.TaskDraft(title: 'Run shopping', tagIds: [tag]));
-      await saveTask(domain.TaskDraft(title: 'Run notes',
-          description: 'n' * 8050));
-      await saveTask(domain.TaskDraft(title: 'Run plants',
-          due: domain.Due.date(CivilDate(2027, 1, 30)),
+      final w = await readWorkspace();
+      bool missing(String title) => !w.tasks.any((t) => t.title == title);
+      final tag = w.tags.where((t) => t.name == 'Run home').firstOrNull?.id
+          ?? await saveTag('Run home');
+      if (missing('Run shopping')) await saveTask(
+          domain.TaskDraft(title: 'Run shopping', tagIds: [tag]));
+      if (missing('Run notes')) await saveTask(
+          domain.TaskDraft(title: 'Run notes', description: 'n' * 8050));
+      if (missing('Run plants')) await saveTask(domain.TaskDraft(
+          title: 'Run plants',
+          due: domain.Due.date(domain.CivilDate(2027, 1, 30)),
           tagIds: [tag],
           milestones: [domain.Milestone(title: 'Fill')],
           repeat: domain.RecurrenceRule(

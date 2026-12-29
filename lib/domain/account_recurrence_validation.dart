@@ -2,6 +2,7 @@ import 'account_sync.dart';
 import 'account_task_validation.dart';
 import 'recurrence.dart';
 import 'reminder.dart';
+import 'task.dart' show CivilDate;
 
 /// Value rules of the version 3 groups. The server enforces the same rules in
 /// `sync_private.valid_series_*`, `valid_occurrence` and `valid_reminder_rule`.
@@ -83,7 +84,17 @@ bool validAccountOccurrence(Object? value) {
       _int(json['ordinal'], 0, 10000000) &&
       schedule != null &&
       slot is String &&
-      (schedule.time == null ? _dateSlot : _timedSlot).hasMatch(slot);
+      (schedule.time == null ? _dateSlot : _timedSlot).hasMatch(slot) &&
+      _date(slot.substring(0, 10));
+}
+
+bool _date(String value) {
+  try {
+    CivilDate.parse(value);
+    return true;
+  } on Object {
+    return false;
+  }
 }
 
 bool validAccountSnooze(Object? value) =>

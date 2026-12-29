@@ -1,11 +1,12 @@
-# Reminders v1 (local)
+# Reminders v1
 
 Implemented by `lib/domain/reminder.dart` (rules), `lib/data/reminder_planner.dart`
 (pure planning), `lib/data/local/task_repository.dart` (SQLite commands),
 `lib/data/local/reminder_reconciler.dart` (device registrations) and
 `lib/data/os_reminder_notifier.dart` (Android and Windows through
-`flutter_local_notifications`). Guest profile only; reminder and snooze state
-join sync as protocol v3 in track S4. This narrows section 10 of the
+`flutter_local_notifications`). Account profiles store the same rules and
+snooze through [protocol v3](account-protocol-v3.md); only the profile on
+screen has its reminders registered. This narrows section 10 of the
 [accepted architecture](../proposals/2026-10-03-offline-first-architecture.md)
 and follows [ADR 006](../adr/006-notifications.md). No schema change: it uses
 the `reminder_rules`, `snoozes`, `notification_dirty`, `device_notifications`
@@ -118,7 +119,6 @@ and device registrations are not exported.
 
 ## Not in v1
 
-- Sync of reminders and snoozes (S4, protocol v3).
 - Notification action buttons (complete, snooze) and opening the task from a
   tap; a tap opens the app.
 - A setting for the date-only reminder time (fixed at 09:00 when added) and

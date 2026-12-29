@@ -6,7 +6,103 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B2 full replication (S3), 29 December 2026
+## Current handoff — B3 account features and protocol v3 (S4), 29 December 2026
+
+Branch `claude/b3-account-features` from `origin/main` at `5f4e7ec`. Batch
+B3 of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):
+automated two-client checks against local PostgreSQL and one scripted
+device run. Behaviour is in
+[account features](../architecture/phase-3-sync.md#account-features-b3), the
+wire and server rules in [protocol v3](../architecture/account-protocol-v3.md).
+
+Delivered:
+
+- **Protocol v3**: repeating series, occurrences, reminders and snooze, with
+  the forward migration `20261229000100_recurrence_reminder_protocol.sql`
+  (applied to the local database only). Two devices that make the same next
+  occurrence make it once.
+- **One-time guest copy**, asked for and previewed; resumable, one
+  transaction per task. Descriptions over 8,000 units are shortened in the
+  account and stay whole on the device.
+- **Sign-in entry** in debug builds that name a backend (the development flag
+  is gone), **account status**, **sign-out** with the number of unsent
+  changes and optional removal from the device, reminders that follow the
+  profile on screen, and backup export from an account.
+- **Manual server deletion** documented in the
+  [backend README](../../supabase/README.md#deleting-an-account-by-hand).
+
+SQLite schema stays v4.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 593 passed, 1 skipped (the scale test) |
+| `python tool/test_backend_recurrence.py … --dart …` (new) | 9 groups passed, including the two-client check `tool/check_backend_recurrence.dart`: a repeating task, a lost answer, a snooze, both devices completing one occurrence, a new rule, an interrupted, continued and repeated guest copy, and a fresh client |
+| The earlier backend suites on the applied migration, one at a time | All passed: apply, task create/fields/due/delete/restore, milestone create/commands/order, tag commands, tag normalization, memberships, saved views, snapshots, history, retention, deleted content, resolved content, resolution, compound recovery, foundation, HTTP, transport, read model, local pull, worker, sign-in |
+| `python tool/test_backend_local_commands.py`, all 27 scenarios | Passed. Ten first failed only because three ran at once and their `dart run` calls collided over `sqlite3.dll`; each passed when run alone |
+| `dart run tool/check_backend_wire.dart` on 21 captured suites | Passed. It now also compares the server's verdicts on v3 values with the Dart rules |
+
+**Device run, 29 December 2026.** Debug builds on one synthetic account and
+the local stack: A signed in through the app on the Android 11 emulator
+(`tool/run_development_sign_in.py start`, `complete --second-device`), B the
+account preview on Windows. A's screens were driven by tapping what
+`uiautomator` found, both apps by `tool/drive_preview_devices.dart`.
+
+| Step | Result |
+| --- | --- |
+| `guest` | PASS. The guest profile got a tagged task, one with an 8,050-unit description and a daily task with a step and a reminder, next to its two earlier tasks |
+| Sign in from the account menu | Signed in, "Last sync completed", and the notice that the device's tasks are not in the account. Nothing had been sent (server revision 0) |
+| **Copy tasks from this device** | The preview said 5 tasks, 2 tags, 1 saved view, one keeps repeating, "Run notes" is shortened. The result said the same |
+| `copied` | PASS. B showed the tasks, the daily task with its step and reminder, and the description at 8,000 |
+| `repeat` | PASS. B's snooze reached A after 31 s (A polls every 30 s). Both completed one occurrence without syncing: one next task, and B was asked about **Status** only. A skip on A moved both to the following day after 10 s. Both ended with the same workspace |
+| **Account status** | "Everything on this device has been sent.", time of the last sync, **Sync now** |
+| **Sign out** | The guest tasks came back; the account's file stayed. The guest file was unchanged: the description still 8,050 units, the daily task still open on 30 January |
+| **Sign out and remove** | On another account (below): only that account's folder was deleted |
+
+One thing went differently. The emulator's Chrome still held a real GitHub
+session from the December checks, so the first sign-in used that GitHub
+account by itself. It was noticed before any task was copied: nothing had
+been written to it. It was signed out with removal, and its user row in the
+local Auth server was deleted. The run was repeated with the emulator off
+the internet; `run_development_sign_in.py` now says to do that.
+
+Cleanup: both apps stopped, synthetic account, session folder and Windows
+preview folder deleted, server epoch unchanged (`23319a55-…`), emulator shut
+down. By the user's decision the emulator `DoUrStuff_API_30_x64` now keeps a
+permanent test PIN, `1234`, so later runs need not set one. Its guest profile
+keeps the three "Run …" tasks; the `guest` step reuses them.
+
+Independent review of `7e3b8f0` found nothing blocking. Fixed from it before
+the device run, the first three with tests:
+
+- Removing an account from the device left copies that a schema upgrade had
+  made (`tasks.sqlite.backup-*`).
+- An occurrence whose tags were changed counted as untouched, so reopening
+  the one before could hide and later delete it.
+- Guest notifications could stay registered after an account opened if the
+  OS could not list them, and could briefly replace the account's at a start.
+- Keep mine is no longer offered where it would have done nothing; a template
+  with too many steps is refused when saved, not when completed; the client
+  also checks an occurrence's date.
+
+Known limits: those in [protocol v3](../architecture/account-protocol-v3.md#limits);
+completing the same occurrence on two devices asks about the completion time;
+the change log keeps deleted text until its 180-day retention, as before;
+B2's open follow-ups (incremental read model, edits queued behind a choice,
+keep mine for creations and deleted items) remain.
+
+Not verified: a physical device, a release build, the real GitHub page in
+this run, a notification actually shown for an account's reminder, Windows
+sign-in after these changes, and the manual deletion on a hosted project.
+
+### Next
+
+1. B4: L5, D2, D3 and the open local items of L1 to L4.
+2. B5: S5 and R1 with all installed-device checks, including a sign-in
+   redirect for release builds.
+
+## Handoff — B2 full replication (S3), 29 December 2026
 
 Branch `claude/b2-full-replication` from `origin/main` at `3912588`, PR 62.
 Batch B2 of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):

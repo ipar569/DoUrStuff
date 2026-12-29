@@ -130,6 +130,29 @@ final class AccountRecurrence {
       }.length ==
       1;
 
+  /// Whether an occurrence still has exactly the tags it was generated with.
+  /// The template is what it was then: changing it starts a new segment once
+  /// a next occurrence exists.
+  Future<bool> _hasTemplateTags(AccountOccurrence own) async {
+    final template = (await _read(_series(own.seriesId))).values['template'];
+    if (template is! Map) return false;
+    final wanted = {for (final id in template['tag_ids'] as List) id as String};
+    final has = <String>{
+      for (final (pair, membership) in await _store.entities(
+        SyncEntityKind.membership,
+        ofTask: occurrenceId(own.seriesId, own.segmentId, own.ordinal),
+      ))
+        if (membership.visible) pair.key[1],
+    };
+    for (final id in {...wanted, ...has}) {
+      if (wanted.contains(id) == has.contains(id)) continue;
+      // A deleted tag is on neither, whatever its pairs say.
+      final tag = await _store.projection(SyncEntity(SyncEntityKind.tag, [id]));
+      if (tag.visible) return false;
+    }
+    return true;
+  }
+
   /// A generated occurrence nobody touched whose predecessor is open again.
   Future<bool> isWithdrawn(AccountProjection task) async {
     final own = AccountOccurrence.of(task);
@@ -158,7 +181,7 @@ final class AccountRecurrence {
         if (step.values.isNotEmpty && !_untouched(step)) return false;
       }
     }
-    return true;
+    return _hasTemplateTags(own);
   }
 
   /// What the task screen shows of [task]'s series; null once it ended.
@@ -213,8 +236,13 @@ final class AccountRecurrence {
         'description': series.values['description'] as String? ?? '',
       });
 
+  /// Whether [template] fits its own operation and an occurrence made from
+  /// it fits one too: that names every step by ID next to the description,
+  /// which can take 24 KB.
   static bool templateFits(Map<String, Object?> template) =>
-      utf8.encode(jsonEncode(template)).length <= maxTemplateBytes;
+      utf8.encode(jsonEncode(template)).length <= maxTemplateBytes &&
+      (template['milestones'] as List).length <= maxTemplateSteps;
+  static const maxTemplateSteps = 800;
 
   static (Map<String, Object?>, String) _template(Task task) {
     final json = RecurrencePlan.templateOf(task).toJson();

@@ -30,25 +30,25 @@ The calendar shows due dates as an agenda or a month, including later
 occurrences of repeating tasks; see
 [calendar](docs/architecture/calendar-v1.md).
 
-Accounts/sync remain Phase 3 and do not carry recurrence or reminders yet;
-release hardening remains Phase 5.
+Accounts and sync, including repeating tasks and reminders, exist in debug
+builds against a local test backend only; release hardening remains Phase 5.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device
-testing. **Phase 3 is in progress at milestone 3.2 (account storage and identity);
-accounts and sync are not enabled in the app.**
+testing. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance and
+release (3.6) remain. Accounts and sync are not enabled in release builds.**
 
 - 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
-  and 26 local Supabase migrations covering every v2 command, receipts,
+  with its [v3 extension](docs/architecture/account-protocol-v3.md)
+  and 28 local Supabase migrations covering every command, receipts,
   snapshots, history transport, bounded retention and explicit recovery, with
   real PostgreSQL ownership tests. Representation-parity and backend CI gates
   remain open.
-- 3.2, in progress: SQLite v3 account storage with retained guest data, account
-  commands, incremental pulls, native credential protection, a GitHub PKCE
-  sign-in coordinator and development callback receivers. All of this is dormant
-  behind the guest app.
-- Not built yet: sync transport/worker, account UI, guest adoption, two-device
-  acceptance. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+- 3.2 to 3.5, done locally: account storage, GitHub sign-in, a sync worker for
+  every command, conflict choices, the one-time copy of guest tasks, account
+  status and sign-out.
+- Not done yet: physical-device and two-device acceptance, sign-in in release
+  builds, a hosted backend. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
   [backlog](docs/backlog.md) and [verification](docs/verification/phase-3.md).
 
 | Platform | Status |

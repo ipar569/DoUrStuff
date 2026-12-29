@@ -9,7 +9,8 @@ See the [Phase 3 architecture diagrams](phase-3-sync.md) for the planned
 account/sync components and the sequence of an edit travelling between devices.
 The diagram below describes the existing local foundation.
 
-Phase 3 adds an [account protocol v2](account-protocol-v2.md), local server
+Phase 3 adds an [account protocol v2](account-protocol-v2.md) with its
+[v3 extension](account-protocol-v3.md), local server
 migrations and a dormant [account storage layer](account-local-storage-v2.md)
 (SQLite v3). The shipping app still writes guest v1 command envelopes and has
 no sync transport; account storage and sign-in are reachable only from tests,
@@ -57,7 +58,8 @@ recurrence_series, recurrence_segments and occurrence_state are active since
 track L2; see [recurrence v1](recurrence-v1.md).
 reminder_rules, snoozes and device_notifications are active since track L3;
 see [reminders v1](reminders-v1.md).
-Reserved tables: sync_shadow, conflicts and import_journal. These still do not imply implemented
+import_journal records the one-time guest copy in an account file.
+Reserved tables: sync_shadow and conflicts. These still do not imply implemented
 later-phase features.
 
 Phase 2 retains the exact schema v1 snapshot. Civil dates, IANA due values,

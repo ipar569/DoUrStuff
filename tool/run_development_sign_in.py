@@ -15,6 +15,11 @@ complete  stands in for the GitHub page in the browser: after you choose
 stop      stops the app, removes the port mappings and deletes the synthetic
           users and the session directory.
 
+The emulator's Chrome can hold a real GitHub session, and then GitHub signs
+the app in with that account before complete runs. Take the emulator off the
+internet for the sign-in (adb shell svc wifi disable; svc data disable); the
+local stack stays reachable through adb. The app needs a screen lock.
+
 start also maps port 3000, where tool/local_auth_page.py serves the page for
 the local Auth server's browser errors; run that alongside to see it.
 

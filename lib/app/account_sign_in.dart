@@ -62,7 +62,11 @@ final class AccountSession extends ChangeNotifier {
   }) : _afterSwap = afterSwap ?? _nextFrame,
        _expiryCheck =
            expiryCheck ??
-           SignInCoordinator.attemptLifetime + const Duration(seconds: 1);
+           SignInCoordinator.attemptLifetime + const Duration(seconds: 1) {
+    // A kept session is about to be opened by [restore]: until that ended,
+    // the guest's reminders must not take the account's place.
+    if (_profiles.retainedSession != null) _guestReminders?.suspend().ignore();
+  }
 
   /// No frame comes while the app is hidden: the screen is drawn again
   /// when it is shown, so giving the profile up does not wait for that.
@@ -243,8 +247,17 @@ final class AccountSession extends ChangeNotifier {
   /// account's tasks. The worker renews the session before it syncs; if
   /// the server refuses it, the account stays open and asks for sign-in.
   Future<void> restore() => _step('restore', () async {
+    if (_profile != null) return;
+    try {
+      await _restore();
+    } finally {
+      if (_profile == null) _guestReminders?.resume().ignore();
+    }
+  });
+
+  Future<void> _restore() async {
     final retained = _profiles.retainedSession;
-    if (retained == null || _profile != null) return;
+    if (retained == null) return;
     switch (await _profiles.resume(retained)) {
       case SignInResult.committed:
         await _open(retained);
@@ -264,7 +277,7 @@ final class AccountSession extends ChangeNotifier {
           );
         }
     }
-  });
+  }
 
   /// True when a session is kept but its profile is not open: reopening
   /// it at start did not succeed.
@@ -421,8 +434,9 @@ final class AccountSession extends ChangeNotifier {
   Future<void> _open(SignedInOwner session) async {
     final opened = await _profiles.open(session);
     if (_guestReminders case final guest?) {
-      // One profile at a time registers notifications on this device.
-      await guest.suspend();
+      // One profile at a time registers notifications on this device. A
+      // guest held back since the start registered nothing.
+      await (guest.suspended ? guest.suspend() : guest.release());
       _reminders = opened.reminders(
         (database, tasks) => ReminderReconciler(
           database: database,

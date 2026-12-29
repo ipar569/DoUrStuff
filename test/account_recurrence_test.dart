@@ -157,6 +157,37 @@ void main() {
     await clean(a, tasks);
   });
 
+  test('a next occurrence whose tags changed stays when the one before is '
+      'reopened', () async {
+    final (a, tasks) = await client('a');
+    final home = await tasks.saveTag('Home');
+    final task = await tasks.saveTask(daily()..tagIds.add(home));
+    await tasks.setCompleted(task.id, completed: true);
+    await tasks.setCompleted(task.id, completed: false);
+    expect(await all(tasks), hasLength(1), reason: 'its tag was generated');
+    await a.sync();
+    expect(await all(tasks), hasLength(1));
+
+    for (final wanted in [
+      <String>[],
+      [home, await tasks.saveTag('Garden')],
+    ]) {
+      await tasks.setCompleted(task.id, completed: true);
+      final next = (await all(tasks)).last;
+      await tasks.saveTask(TaskDraft.from(next)..tagIds = wanted, base: next);
+      await tasks.setCompleted(task.id, completed: false);
+      expect(await all(tasks), hasLength(2));
+      await a.sync();
+      expect(await all(tasks), hasLength(2));
+      // As it was generated again.
+      final now = (await all(tasks)).last;
+      await tasks.saveTask(TaskDraft.from(now)..tagIds = [home], base: now);
+      expect(await all(tasks), hasLength(1));
+    }
+
+    await clean(a, tasks);
+  });
+
   test('two devices generate the same occurrence once', () async {
     final (a, tasks) = await client('a');
     final task = await tasks.saveTask(daily());

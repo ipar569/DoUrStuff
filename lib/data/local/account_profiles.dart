@@ -254,6 +254,13 @@ final class AccountProfiles {
         final file = File(name);
         if (file.existsSync()) await file.delete();
       }
+      // A schema upgrade leaves a full copy of the file as it was before.
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is File &&
+            entry.uri.pathSegments.last.startsWith('tasks.sqlite.backup-')) {
+          await entry.delete();
+        }
+      }
     } on FileSystemException {
       return false;
     } finally {

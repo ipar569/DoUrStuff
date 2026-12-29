@@ -56,7 +56,7 @@ finished. The receiver uses only its dedicated sign-in journal.
 ## Main app with development sign-in
 
 The app itself now routes the same redirect in a debug build with
-`DOURSTUFF_DEVELOPMENT_SIGN_IN=true` and the three sync values
+the three sync values
 ([development sign-in](../architecture/phase-3-sync.md#development-sign-in)).
 Uninstall the receiver package first, or Android offers a chooser for the
 scheme. On an emulator against the local stack,
