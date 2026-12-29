@@ -36,12 +36,12 @@ def main():
     parser.add_argument('--part', choices=['server', 'client'], help='only the server suites, or only '
                         'those with the app\'s SQLite client')
     args = parser.parse_args()
-    dart = shutil.which(args.dart)
-    if not dart:
-        sys.exit('Dart not found')
+    # Absolute: Windows does not start a program from a relative path here.
+    dart, supabase = (str(Path(found).resolve()) if (found := shutil.which(name)) else sys.exit(f'{name} not found')
+                      for name in (args.dart, args.supabase))
     out = ROOT / '.tools/backend-suites'
     out.mkdir(parents=True, exist_ok=True)
-    cli = ['--supabase', args.supabase]
+    cli = ['--supabase', supabase]
     failed = []
 
     def run(name, *commands):

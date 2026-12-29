@@ -23,7 +23,9 @@ import 'diagnostics.dart';
 ///
 /// Debug builds use an address and a folder of their own. A sign-in record
 /// is bound to its address, and on Windows both kinds of build share the
-/// app's data folder.
+/// app's data folder. Release builds also keep each backend's folder apart, so
+/// a build for another backend starts signed out instead of being unable to
+/// sign in, and the earlier account's files stay.
 enum SignInBuild {
   /// The address the local Auth server and the development callback
   /// receiver use.
@@ -32,7 +34,7 @@ enum SignInBuild {
   /// Declared by the installed Android and Windows packages.
   release('app.dourstuff.dourstuff://auth/callback', 'account-sign-in');
 
-  const SignInBuild(this._redirect, this.folder);
+  const SignInBuild(this._redirect, this._folder);
 
   /// This build's. Android gets the same scheme from
   /// `android/app/build.gradle.kts`.
@@ -40,8 +42,12 @@ enum SignInBuild {
 
   final String _redirect;
 
-  /// The folder's name in the app support directory.
-  final String folder;
+  final String _folder;
+
+  /// The folder for [backend] in the app support directory.
+  String folder(Uri backend) => this == development
+      ? _folder
+      : path.join(_folder, backend.authority.replaceAll(':', '_'));
 
   Uri get redirect => Uri.parse(_redirect);
 }
@@ -84,7 +90,7 @@ final class AccountSession extends ChangeNotifier {
 
   /// Opens the installation's sign-in record under [support], apart from the
   /// guest profile and the development preview. Throws when the record
-  /// belongs to another backend or redirect.
+  /// belongs to another redirect or, in a debug build, another backend.
   static AccountSession open(
     Directory support,
     SyncBuildConfig config, {
@@ -93,7 +99,7 @@ final class AccountSession extends ChangeNotifier {
     ReminderReconciler? guestReminders,
   }) {
     final installation = Directory(
-      path.join(support.path, SignInBuild.current.folder),
+      path.join(support.path, SignInBuild.current.folder(config.backend)),
     )..createSync(recursive: true);
     return AccountSession(
       AccountProfiles(

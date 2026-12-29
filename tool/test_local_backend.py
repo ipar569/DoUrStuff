@@ -13,12 +13,12 @@ class CiStackTests(unittest.TestCase):
 
         def answer(digests):
             return lambda *args: json.dumps(
-                [{'RepoDigests': digests}] if args[0] == 'image' else [{'State': {'Running': True}, 'Image': 'i'}])
+                [{'RepoTags': [], 'RepoDigests': digests}] if args[0] == 'image' else [{'State': {'Running': True}, 'Image': 'i'}])
         every = ['x@sha256:' + s for s in CI_SERVICES]
         with patch('local_backend.docker', side_effect=answer(every)):
             check_ci_stack(lock)
         with patch('local_backend.docker', side_effect=answer(every[:-1])):
-            with self.assertRaisesRegex(RuntimeError, 'digest'):
+            with self.assertRaisesRegex(RuntimeError, 'tested image'):
                 check_ci_stack(lock)
 
 

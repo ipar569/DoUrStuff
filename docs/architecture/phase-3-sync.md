@@ -673,7 +673,7 @@ at registration; it cannot join the new history by accident. The cost is
 that such a restore needs a new build.
 
 `lib/main.dart` reads the configuration at start and reports a problem by
-value name only. Only a debug build acts on it ([development sign-in](#development-sign-in)); every other
+value name only. A build with a configuration offers [sign-in](#development-sign-in); every other
 build runs as a guest, apart from the debug-only
 [development preview](#account-read-model-and-development-preview). The
 preview uses the same three names and is asked for by its fourth value,
@@ -687,32 +687,40 @@ publishable key. There is no enabling switch: the three values together
 are the switch. The server epoch was added by the user's decision of 21
 December 2026.
 
-### Development sign-in
+<a id="development-sign-in"></a>
 
-A debug build with a usable build configuration offers sign-in; B3 removed
-the extra development flag. A release or profile build, or one without the
-configuration, is the guest app: no account control, no sign-in record, no
-account profile. Release builds need a redirect of their own first, which is
-chosen with R1 in batch B5.
+### Sign-in in the app
+
+Any build with a usable build configuration offers sign-in (release builds
+since B5). One without it is the guest app: no account control, no sign-in
+record, no account profile.
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| `DevelopmentSignIn` | `lib/app/account_sign_in.dart` | Decides from the build whether sign-in is offered |
+| `SignInBuild` | `lib/app/account_sign_in.dart` | The redirect address and data folder of debug and release builds |
 | `AccountSession` | same file | One step at a time: sign-in, callback, reopen at start, sign-out; resumes and suspends the worker when the app is shown and hidden |
 | `AccountMenu` | same file | The account button in the task screen's app bar |
 | `DoUrStuffApp` | `lib/app/app.dart` | Shows the guest profile, or the open account profile's tasks with its status line; a new screen per profile |
-| Callback | `lib/main.dart`, `android/app/src/debug/AndroidManifest.xml`, `windows/runner/main.cpp` | Links reach the session through `app_links`, the cold-start link included |
+| Callback | `lib/main.dart`, `android/app/src/main/AndroidManifest.xml`, `windows/runner/main.cpp`, `windows/msix/AppxManifest.xml` | Links reach the session through `app_links`, the cold-start link included |
 
-The sign-in record and account files live under `development-sign-in/` in
-the app support directory, apart from the guest profile and the preview.
-The redirect is the existing development one,
-`app.dourstuff.probe://auth/callback`, which the local Auth server already
-allows with a correlated `attempt`. Only debug Android builds declare it.
+| Build | Redirect | Folder in the app support directory |
+| --- | --- | --- |
+| Debug | `app.dourstuff.probe://auth/callback` | `development-sign-in/` |
+| Release, profile | `app.dourstuff.dourstuff://auth/callback` | `account-sign-in/<backend>/` |
+
+The folder holds the sign-in record and the account files, apart from the
+guest profile and the preview. The two are separate because a record is bound
+to its redirect and, on Windows, both builds share the support directory. It is
+also bound to its backend, so a release build for another backend starts
+signed out; the earlier account's files stay. The
+Auth server must allow the redirect with a correlated `attempt`; the local
+one allows the debug address only. On Android each build declares only its
+own scheme (`signInScheme` in `android/app/build.gradle.kts`).
 On Windows a launch whose only argument is that callback goes to the
 window already open (the first instance signals readiness through a named
-event) and exits; every other launch starts as before. The scheme must be
-registered for the executable by hand, as in the
-[receiver procedure](../verification/native-callback-routing.md).
+event) and exits; every other launch starts as before. The installed package
+registers the release scheme; for an unpackaged build it is registered by
+hand, as in the [receiver procedure](../verification/native-callback-routing.md).
 
 The guest profile is read on this device to see whether a
 [copy](#account-features-b3) can be offered. It is copied only when the user

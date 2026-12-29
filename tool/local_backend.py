@@ -54,8 +54,10 @@ def check_ci_stack(lock):
         info = json.loads(docker("inspect", f"supabase_{service}_{lock['project_id']}"))[0]
         require(info["State"]["Running"], f"{service} is not running")
         image = json.loads(docker("image", "inspect", info["Image"]))[0]
-        require(set(lock["images"][service]["repo_digests"]).issubset(image["RepoDigests"]),
-                f"{service} registry digest differs from tested pin")
+        # By digest alone: the CLI can use another registry for the same image.
+        tested = {d.split("@")[1] for d in lock["images"][service]["repo_digests"]}
+        require(tested & {d.split("@")[1] for d in image["RepoDigests"]},
+                f"{service} is not the tested image: {image['RepoTags']} {image['RepoDigests']}")
     print("CI stack: the tested images are running.")
 
 

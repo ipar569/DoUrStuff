@@ -92,7 +92,14 @@ void main() {
         SignInBuild.release.redirect.toString(),
         'app.dourstuff.dourstuff://auth/callback',
       );
-      expect(SignInBuild.release.folder, isNot(SignInBuild.development.folder));
+      final hosted = Uri.parse('https://project.invalid');
+      final local = Uri.parse('http://127.0.0.1:54321');
+      expect({
+        SignInBuild.development.folder(hosted),
+        SignInBuild.release.folder(hosted),
+        SignInBuild.release.folder(local),
+      }, hasLength(3));
+      expect(SignInBuild.release.folder(local), isNot(contains(':')));
     });
 
     test('the installed packages declare the address of their build', () {
