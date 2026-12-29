@@ -4,8 +4,9 @@ description: Verify DoUrStuff release candidates, signing boundaries, artifacts 
 ---
 
 Read docs/runbooks/releases.md and the current docs/verification report. The
-present workflow produces an unsigned APK and unpackaged Windows ZIP. Do not
-call them signed installers, MSIX or store releases.
+tag workflow produces an unsigned APK and unpackaged Windows ZIP. Do not
+call them signed installers, MSIX or store releases. Signed files come only
+from tool/build_release.py on the owner's PC with the owner's keys.
 
 Run pinned quality commands in AGENTS.md and native builds on appropriate
 hosts. Run dart run tool/verify_release.dart vMAJOR.MINOR.PATCH against the

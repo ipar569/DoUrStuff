@@ -1,4 +1,130 @@
-# Optional backend and controlled deployment
+# Backend: deployment and recovery
+
+The app works without a backend. This page is what an owner does by hand to
+run one; there is no deployment workflow, and each production step needs the
+project owner's authorization at that time. The dated notes after it are the
+local stack's history.
+
+## Deploy
+
+Needs a Supabase account and a GitHub OAuth app, both the owner's.
+[Costs and limits](costs.md): a free project pauses after a week without use
+and has no automatic backups.
+
+1. Create a project. Keep its database password in a password manager.
+2. Apply the migrations with the pinned CLI (`.supabase-version`). `link` and
+   `push` ask for the password; look at the dry run first.
+
+   ```powershell
+   supabase login
+   ```
+
+   ```powershell
+   supabase link --project-ref <ref>
+   ```
+
+   ```powershell
+   supabase db push --dry-run
+   ```
+
+   ```powershell
+   supabase db push
+   ```
+
+   Never use `supabase config push`: `config.toml` describes the local stack.
+   Never edit an applied migration; fix forward with a new one.
+3. GitHub, Settings, Developer settings, OAuth Apps: the callback URL is
+   `https://<ref>.supabase.co/auth/v1/callback`.
+4. In the project's Auth settings: turn on GitHub with that app's ID and
+   secret, turn off every other provider, and add the redirect URL
+   `app.dourstuff.dourstuff://auth/callback?attempt=*`. The app accepts only
+   the attempt it started itself. After the owner has signed in once, turn
+   off new sign-ups if nobody else should have an account.
+5. Data API settings: `public` is the only exposed schema. Run the security
+   advisor; it should report nothing for `sync_private`.
+6. Read the server epoch in the SQL editor:
+
+   ```sql
+   select server_epoch from sync_private.backend_state;
+   ```
+
+7. Put the project URL, the **publishable** key and the epoch in
+   `config/local.json` and [build](releases.md#building). The app refuses a
+   secret key.
+
+Later migrations: back up first, `db push --dry-run`, `db push`. The server
+must have a migration before a build that needs it is installed.
+
+## Back up
+
+Weekly while it is in use, and before each migration:
+
+```powershell
+supabase db dump --linked --data-only --use-copy --schema auth,sync_private --file "$HOME\dourstuff-<date>.sql"
+```
+
+The file holds task text and sign-in data in the clear: keep it encrypted and
+out of the repository. The migrations are the schema's backup. Each device
+also keeps all its tasks and can export a [backup file](../architecture/backup-format-v3.md).
+
+## Recover
+
+**Paused project.** Restore it in the dashboard. Nothing else changes: the
+devices kept working and send what they saved.
+
+**The database went back in time** (restored from a backup or a dump). The
+devices are ahead of it, so it must become a new server incarnation:
+
+1. These steps are for the **same project**: the app keeps one account folder
+   per project address. For an emptied database, apply the migrations, then
+   load the dump with `psql`, as one transaction:
+
+   ```sql
+   begin;
+   set local session_replication_role = replica;
+   delete from sync_private.backend_state;
+   \i 'C:/Users/<you>/dourstuff-<date>.sql'
+   update sync_private.backend_state set server_epoch = gen_random_uuid();
+   commit;
+   ```
+
+   For a restore made by Supabase itself, run only the `update`.
+2. Read the new epoch and make new builds with it. A build with the old epoch
+   is refused at registration, so it cannot mix the two histories.
+3. Install the new build over the old one on each device. It moves to the new
+   incarnation by itself and sets work that was sent but is no longer on the
+   server aside for review
+   ([how](../architecture/phase-3-sync.md#full-replication-b2)).
+
+`tool/rehearse_backend_restore.py` does steps 1 and 2 on every backend change
+in CI, in an empty database.
+
+**The project is gone.** A new project has a new address, so work that a
+device had not sent stays in the old account folder, which the new build does
+not open. First export a backup on **every** device with the old build. Then
+deploy a new project (loading a dump as in step 1, if there is one), install
+new builds (they start signed out), sign in and restore the backup files into
+the account. After loading a dump, choose the backup's version where a task
+differs: the default keeps the older one from the dump.
+
+**A leaked key or lost device.** The publishable key is public. For a lost
+device, end its sessions in Auth, Users. Rotate the database password or the
+GitHub secret where it was made; builds need no change.
+
+**Deleting an account** is described in the
+[backend README](../../supabase/README.md#deleting-an-account-by-hand).
+
+## Checks
+
+`.github/workflows/backend.yml` starts a stack from the pinned CLI and runs
+every backend suite against real PostgreSQL, Auth and PostgREST for changes
+to the server, the protocol or the sync client. The same, on this PC's stack:
+
+```powershell
+python tool/run_backend_suites.py --supabase .tools/supabase/supabase.exe --dart .tools/flutter/bin/dart.bat
+```
+
+# History of the local stack
 
 28 October retention increment: forward migration 021 adds private operator-only
 180-day log/receipt cleanup and compact durable operation identities. The guarded

@@ -6,6 +6,7 @@ The fixture writers exercise PostgreSQL locks; test_backend_apply.py checks appl
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -122,7 +123,9 @@ def main():
     require(container["Config"]["Labels"].get("com.supabase.cli.project") == PROJECT,
             "Database project identity")
     require(container["State"]["Running"], "Local database is running")
-    for name in (DB, "supabase_kong_" + PROJECT, "supabase_studio_" + PROJECT,
+    # A disposable CI machine publishes on every interface; see local_backend.py.
+    for name in () if os.environ.get("GITHUB_ACTIONS") == "true" else (
+                 DB, "supabase_kong_" + PROJECT, "supabase_studio_" + PROJECT,
                  "supabase_inbucket_" + PROJECT):
         info = json.loads(command(["docker", "inspect", name]))[0]
         require(all(p["HostIp"] == "127.0.0.1" for ports in

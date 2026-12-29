@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Lets scheduled reminders be registered again after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Sign-in and sync, in builds that name a backend. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="DoUrStuff"
         android:allowBackup="false"
@@ -26,6 +28,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- The browser returns here after sign-in (SignInBuild in
+                 lib/app/account_sign_in.dart). The app reads the link through
+                 app_links, so Flutter's own deep-link handler is off. -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="${signInScheme}" android:host="auth" android:path="/callback"/>
             </intent-filter>
         </activity>
         <!-- "Share" from another app: opens a new task to review. -->

@@ -15,7 +15,6 @@ import 'package:dourstuff/data/local/reminder_reconciler.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
-import 'package:dourstuff/data/sync/sync_build_config.dart';
 import 'package:dourstuff/domain/ports.dart' show Clock;
 import 'package:dourstuff/domain/sign_in.dart';
 import 'package:dourstuff/domain/task.dart';
@@ -87,28 +86,43 @@ class _Provider implements SignInProvider {
 
 void main() {
   group('build', () {
-    final usable = SyncBuildConfig.read(
-      url: 'https://project.invalid',
-      key: 'sb_publishable_synthetic',
-      epoch: epoch,
-    );
-
-    test('only a debug build with a configuration signs in', () {
+    test('each kind of build has its own address and folder', () {
+      expect(SignInBuild.current, SignInBuild.development);
       expect(
-        DevelopmentSignIn.select(debug: true, sync: usable),
-        same(usable.config),
+        SignInBuild.release.redirect.toString(),
+        'app.dourstuff.dourstuff://auth/callback',
       );
-      expect(DevelopmentSignIn.select(debug: false, sync: usable), isNull);
-      for (final sync in [
-        SyncBuildConfig.read(url: '', key: '', epoch: ''),
-        SyncBuildConfig.read(
-          url: 'https://project.invalid',
-          key: '',
-          epoch: '',
-        ),
-      ]) {
-        expect(DevelopmentSignIn.select(debug: true, sync: sync), isNull);
+      final hosted = Uri.parse('https://project.invalid');
+      final local = Uri.parse('http://127.0.0.1:54321');
+      expect({
+        SignInBuild.development.folder(hosted),
+        SignInBuild.release.folder(hosted),
+        SignInBuild.release.folder(local),
+      }, hasLength(3));
+      expect(SignInBuild.release.folder(local), isNot(contains(':')));
+    });
+
+    test('the installed packages declare the address of their build', () {
+      final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+      final android = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      final msix = File('windows/msix/AppxManifest.xml').readAsStringSync();
+      final runner = File('windows/runner/main.cpp').readAsStringSync();
+      final release = SignInBuild.release.redirect;
+      for (final build in SignInBuild.values) {
+        final scheme = build.redirect.scheme;
+        expect(gradle, contains('["signInScheme"] = "$scheme"'));
+        expect(runner, contains('"$scheme://"'));
       }
+      expect(
+        android,
+        contains(
+          'android:scheme="\${signInScheme}" '
+          'android:host="${release.host}" android:path="${release.path}"',
+        ),
+      );
+      expect(android, contains('android.permission.INTERNET'));
+      expect(msix, contains('Protocol Name="${release.scheme}"'));
     });
   });
 
@@ -133,7 +147,7 @@ void main() {
         directory,
         provider,
         vault,
-        DevelopmentSignIn.redirect,
+        SignInBuild.current.redirect,
         clock: clock,
         sync: (
           serverEpoch: epoch,
@@ -188,7 +202,7 @@ void main() {
       expect(launched, hasLength(1));
       expect(
         launched.single.toString(),
-        startsWith('${DevelopmentSignIn.redirect}?attempt='),
+        startsWith('${SignInBuild.current.redirect}?attempt='),
       );
       expect(session.guestNotice.value, contains('in the browser'));
       expect(session.profile, isNull);
@@ -234,7 +248,7 @@ void main() {
         session.shown(true);
         // An unused link waits for the check queued before it, and checks
         // again itself: the attempt is still pending.
-        await session.handleLink('${DevelopmentSignIn.redirect}?unrelated=1');
+        await session.handleLink('${SignInBuild.current.redirect}?unrelated=1');
         expect(session.guestNotice.value, contains('in the browser'));
 
         clock.time = clock.time.add(
@@ -270,7 +284,7 @@ void main() {
 
     test('a link that is not the pending callback is ignored', () async {
       await session.handleLink(
-        '${DevelopmentSignIn.redirect}?attempt=${id(7)}&code=synthetic',
+        '${SignInBuild.current.redirect}?attempt=${id(7)}&code=synthetic',
       );
       await session.handleLink('https://example.invalid/?code=synthetic');
       expect(session.profile, isNull);
@@ -378,7 +392,7 @@ void main() {
         directory,
         provider,
         vault,
-        DevelopmentSignIn.redirect,
+        SignInBuild.current.redirect,
       );
       expect(other.signOut(profile.session.generation), isTrue);
       other.close();

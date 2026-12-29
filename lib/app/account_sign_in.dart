@@ -16,31 +16,40 @@ import '../data/sync/sync_build_config.dart';
 import 'account_dialogs.dart';
 import 'diagnostics.dart';
 
-/// Whether this build offers sign-in. It does when it is started with a
-/// usable sync configuration:
+/// The address the browser returns to after sign-in, and the folder for the
+/// sign-in record and the account profiles. A build offers sign-in when it
+/// names a usable sync backend ([SyncBuildConfig]); any other build is the
+/// guest app: no sign-in control, no sign-in record and no account profile.
 ///
-/// ```
-/// --dart-define-from-file=<file with the three DOURSTUFF_SYNC_ values>
-/// ```
-///
-/// Debug builds only for now: the address the browser returns to is routed
-/// to the app by debug builds alone, and the release address is chosen with
-/// the signed releases (R1). Any other build is the guest app: no sign-in
-/// control, no sign-in record and no account profile.
-abstract final class DevelopmentSignIn {
-  /// The existing development redirect: the one the local Auth server and
-  /// the development callback receiver use. Debug Android builds and the
-  /// Windows runner route it to the app. A release redirect is not chosen.
-  static final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
+/// Debug builds use an address and a folder of their own. A sign-in record
+/// is bound to its address, and on Windows both kinds of build share the
+/// app's data folder. Release builds also keep each backend's folder apart, so
+/// a build for another backend starts signed out instead of being unable to
+/// sign in, and the earlier account's files stay.
+enum SignInBuild {
+  /// The address the local Auth server and the development callback
+  /// receiver use.
+  development('app.dourstuff.probe://auth/callback', 'development-sign-in'),
 
-  /// The backend to sign in to, or null for the guest app.
-  static SyncBuildConfig? select({
-    required bool debug,
-    required SyncBuildRead sync,
-  }) => debug ? sync.config : null;
+  /// Declared by the installed Android and Windows packages.
+  release('app.dourstuff.dourstuff://auth/callback', 'account-sign-in');
 
-  static SyncBuildConfig? fromEnvironment(SyncBuildRead sync) =>
-      select(debug: kDebugMode, sync: sync);
+  const SignInBuild(this._redirect, this._folder);
+
+  /// This build's. Android gets the same scheme from
+  /// `android/app/build.gradle.kts`.
+  static const current = kDebugMode ? development : release;
+
+  final String _redirect;
+
+  final String _folder;
+
+  /// The folder for [backend] in the app support directory.
+  String folder(Uri backend) => this == development
+      ? _folder
+      : path.join(_folder, backend.authority.replaceAll(':', '_'));
+
+  Uri get redirect => Uri.parse(_redirect);
 }
 
 /// Opens a browser at the sign-in page. False when none could be opened.
@@ -79,9 +88,9 @@ final class AccountSession extends ChangeNotifier {
     );
   }
 
-  /// Opens the installation's development sign-in record under [support],
-  /// apart from the guest profile and the development preview. Throws when
-  /// the record belongs to another backend or redirect.
+  /// Opens the installation's sign-in record under [support], apart from the
+  /// guest profile and the development preview. Throws when the record
+  /// belongs to another redirect or, in a debug build, another backend.
   static AccountSession open(
     Directory support,
     SyncBuildConfig config, {
@@ -90,14 +99,14 @@ final class AccountSession extends ChangeNotifier {
     ReminderReconciler? guestReminders,
   }) {
     final installation = Directory(
-      path.join(support.path, 'development-sign-in'),
+      path.join(support.path, SignInBuild.current.folder(config.backend)),
     )..createSync(recursive: true);
     return AccountSession(
       AccountProfiles(
         installation,
         config.signIn(),
         const NativeCredentialProtection(),
-        DevelopmentSignIn.redirect,
+        SignInBuild.current.redirect,
         sync: config.accountSync(pollInterval: const Duration(seconds: 30)),
         onCloseFailure: (error, stack) =>
             reportFailure('profile close', error, stack),

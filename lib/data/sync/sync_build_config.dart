@@ -74,7 +74,12 @@ final class SyncBuildConfig {
     if (!isAccountUuid(epoch)) {
       return (config: null, problem: '$epochName must be a lowercase UUID.');
     }
-    return (config: SyncBuildConfig._(backend, key, epoch), problem: null);
+    // The sign-in record keeps the backend as text: one spelling, without a
+    // final slash.
+    return (
+      config: SyncBuildConfig._(Uri.parse(backend.origin), key, epoch),
+      problem: null,
+    );
   }
 
   /// What both the sign-in and the sync adapters accept: an `https` origin,

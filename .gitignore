@@ -24,4 +24,6 @@ config/local.json
 *.sqlite-wal
 *.sqlite.backup-*
 supabase/.temp/
+# Database backups (docs/runbooks/backend.md) hold task text in the clear.
+dourstuff-*.sql
 supabase/.branches/

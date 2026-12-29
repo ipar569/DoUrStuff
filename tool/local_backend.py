@@ -3,9 +3,15 @@
 Does not initialize/recreate containers, read credentials, or delete volumes.
 Fresh CLI startup on the tested Windows host needs the binding repair described
 in supabase/README.md before this guard will allow a restart.
+
+A disposable GitHub Actions machine starts its own stack instead
+(.github/workflows/backend.yml). There this checks the image digests of the
+services the suites use, and not the port bindings: the CLI publishes on every
+interface, and nothing but that job can reach the machine.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -39,6 +45,22 @@ def verify_bindings(info):
             'Actual published bindings differ from the approved configuration')
 
 
+CI_SERVICES = ('db', 'kong', 'auth', 'rest')
+
+
+def check_ci_stack(lock):
+    """The stack a CI job made for itself, by the digests of the tested images."""
+    for service in CI_SERVICES:
+        info = json.loads(docker("inspect", f"supabase_{service}_{lock['project_id']}"))[0]
+        require(info["State"]["Running"], f"{service} is not running")
+        image = json.loads(docker("image", "inspect", info["Image"]))[0]
+        # By digest alone: the CLI can use another registry for the same image.
+        tested = {d.split("@")[1] for d in lock["images"][service]["repo_digests"]}
+        require(tested & {d.split("@")[1] for d in image["RepoDigests"]},
+                f"{service} is not the tested image: {image['RepoTags']} {image['RepoDigests']}")
+    print("CI stack: the tested images are running.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--start", action="store_true", help="Start only existing verified containers")
@@ -46,6 +68,9 @@ def main():
     root = Path(__file__).resolve().parents[1]
     lock = json.loads((root / "supabase/images.lock.json").read_text())
     require(lock["cli_version"] == (root / ".supabase-version").read_text().strip(), "CLI pin mismatch")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        require(not args.start, "A CI job starts its own stack")
+        return check_ci_stack(lock)
     project = lock["project_id"]
     require(int(docker("version", "--format", "{{.Server.Version}}").split(".")[0]) >= 28,
             "Docker Engine 28+ is required")

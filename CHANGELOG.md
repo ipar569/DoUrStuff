@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+The first version meant to be installed: a signed Android APK and Windows MSIX.
+Not released yet.
+
+- Task editing with tags, steps, deadlines, estimates, filters and saved views.
+- Repeating tasks, reminders with snooze, and a calendar.
+- Quick add, a command palette, sharing text into a task (Android), light and
+  dark themes, swipes.
+- Backup to a file and restore with a preview.
+- Optional account and sync in builds made for a backend of your own.
+
 ## 0.1.0
 
 Foundation preview: Flutter Android/Windows projects, dark responsive task capture,

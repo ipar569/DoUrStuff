@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Packed by tool/package_windows.ps1, which fills in the version from
+     pubspec.yaml. Name and Publisher identify the installation: changing
+     either makes a separate app that cannot upgrade the installed one. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 com desktop desktop6 rescap">
+  <Identity Name="App.DoUrStuff.DoUrStuff" Publisher="CN=DoUrStuff" Version="0.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>DoUrStuff</DisplayName>
+    <PublisherDisplayName>DoUrStuff</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- The task files stay in the ordinary %APPDATA%\app.dourstuff folder:
+         shared with the unpackaged build, and kept when the app is removed.
+         Otherwise Windows could keep a database and its journal in two
+         places. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="dourstuff.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="DoUrStuff"
+        Description="Offline-first personal tasks"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"/>
+      <Extensions>
+        <!-- The browser returns here after sign-in (SignInBuild in
+             lib/app/account_sign_in.dart). -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="app.dourstuff.dourstuff" Parameters="&quot;%1&quot;"/>
+        </uap3:Extension>
+        <!-- Starts the app from a reminder. The identifier is the one in
+             lib/data/os_reminder_notifier.dart; the argument is the one the
+             notification plugin looks for. -->
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="5f0f4c0e-7d5b-4a52-9d53-2f1b6c1f7a41"/>
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="dourstuff.exe" Arguments="----AppNotificationActivated:" DisplayName="DoUrStuff reminders">
+              <com:Class Id="5f0f4c0e-7d5b-4a52-9d53-2f1b6c1f7a41" DisplayName="DoUrStuff reminders"/>
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <rescap:Capability Name="unvirtualizedResources"/>
+  </Capabilities>
+</Package>

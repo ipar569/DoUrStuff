@@ -33,8 +33,9 @@ The calendar shows due dates as an agenda, a week or a month, including later
 occurrences of repeating tasks; see
 [calendar](docs/architecture/calendar-v1.md).
 
-Accounts and sync, including repeating tasks and reminders, exist in debug
-builds against a local test backend only; release hardening remains Phase 5.
+Accounts and sync, including repeating tasks and reminders, exist in builds
+made for a [backend of your own](docs/runbooks/backend.md). They are tested
+against a local test backend only, and no signed release exists yet.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device

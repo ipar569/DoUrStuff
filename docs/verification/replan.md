@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 preparation — 29 December 2026
+
+Signed builds, release sign-in and the backend suites in CI (R1, S5); the
+checks and what is not verified are in the
+[Phase 3 report](phase-3.md). The device session is open.
+
 ## B4 local UI — 29 December 2026
 
 Branch `claude/b4-local-ui` from `origin/main` at `9f9c797`. L5, D2, D3 and the

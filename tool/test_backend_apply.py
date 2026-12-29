@@ -10,6 +10,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 import uuid
 
@@ -85,7 +86,7 @@ def main():
     parser.add_argument("--wire-output", type=Path)
     args = parser.parse_args()
     # Verify pinned images, project identity and localhost bindings before auth.
-    subprocess.run(["python", str(Path(__file__).with_name("local_backend.py"))], check=True)
+    subprocess.run([sys.executable, str(Path(__file__).with_name("local_backend.py"))], check=True)
     backend = Backend(args.supabase)
     epoch = sql("select server_epoch from sync_private.backend_state;")
     passed = 0

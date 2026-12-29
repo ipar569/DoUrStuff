@@ -6,7 +6,63 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B3 account features and protocol v3 (S4), 29 December 2026
+## Current handoff — B5 preparation (S5, R1), 29 December 2026
+
+Branch `claude/b5-installed-acceptance` from `origin/main` at `53fd9c6`, PR 65.
+Everything of [B5](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026)
+that needs no device, key or hosted project. Nothing was published, deployed
+or signed with a real key.
+
+Delivered:
+
+- **Sign-in in release builds** that name a backend, through an address of
+  their own. The release Android build had no internet permission, so it could
+  not have synced; it has it now. Each backend has its own sign-in folder, so
+  a build for another backend can sign in
+  ([design](../architecture/phase-3-sync.md#development-sign-in)).
+- **Signed builds**: `tool/build_release.py` makes the APK and the MSIX of one
+  commit, once, with hashes ([how](../runbooks/releases.md)). A missing,
+  incomplete or wrong key stops it. The Windows build now carries the Visual
+  C++ runtime.
+- **Backend suites in CI** against real PostgreSQL, Auth and PostgREST, in the
+  tested images by digest, for changes to the server, protocol or client.
+- **Runbooks**: [deployment and recovery](../runbooks/backend.md) and the
+  [device session](../runbooks/two-device-testing.md) with its 20 changes.
+- Version 0.2.0+2.
+
+| Check | Result |
+| --- | --- |
+| `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
+| `flutter test --no-pub` | 719 passed, 1 skipped |
+| `run_backend_suites.py --part server`, in CI and on the local stack | Passed: 23 steps, each captured reply also checked with the Dart wire rules |
+| CI, `run_backend_suites.py --part client` | Passed: transport, worker, read model, sign-in, two local pulls, 27 local-command scenarios |
+| CI, `rehearse_backend_restore.py` | Passed: dump, empty database, load, new epoch; the account signed in and had its task; the old epoch was refused |
+| CI, Android | A signed build without credentials is refused; with a throwaway key it is signed, has the internet permission and only the release address |
+| CI, Windows package with a throwaway certificate | Passed on Windows Server: signing without or with another certificate refused, an untrusted package refused; the installed app started from the sign-in link, a second link started no second app, tasks stayed in the ordinary folder, and an upgrade and a removal kept them |
+
+Independent review of `8e59db3` found no secret leak, debug-key fallback or
+data loss, and two faults to fix first: the documented release command did not
+start on Windows, and the recovery steps would have left unsent work behind
+when a project is replaced. Both are fixed, with its smaller findings. CI
+itself found that the registry now serves another PostgreSQL image under the
+tested version's tag; the job pulls the tested one by digest.
+
+Not verified: `tool/build_release.py` from start to end (it needs the owner's
+keys), a release build signing in, a toast starting the closed Windows app,
+and everything in the device session.
+
+### Next
+
+1. The owner creates the two signing keys ([steps](../runbooks/releases.md#one-time-setup-the-signing-keys))
+   and chooses the backend for the session: a hosted Supabase project of their
+   own, or this PC's local stack over USB. The local Auth server first needs
+   the release address in its allowed list, which means replacing its
+   container.
+2. Build once from `main` and run the
+   [device session](../runbooks/two-device-testing.md) on those files.
+3. Publication, only when the owner authorizes it.
+
+## Handoff — B3 account features and protocol v3 (S4), 29 December 2026
 
 Branch `claude/b3-account-features` from `origin/main` at `5f4e7ec`. Batch
 B3 of the [batched delivery](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026):

@@ -1,7 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing: android/key.properties, ignored by Git, names the keystore
+// and its passwords (docs/runbooks/releases.md). Without it a release build is
+// an unsigned review file, and one that asks for signing fails. There is no
+// debug-key fallback.
+val signingFile = rootProject.file("key.properties")
+val signing = Properties().apply {
+    if (signingFile.exists()) signingFile.reader().use { load(it) }
+}
+if (signingFile.exists()) {
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        .filter { signing.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        throw GradleException("android/key.properties lacks ${missing.joinToString()}")
+    }
+    if (!file(signing.getProperty("storeFile")).exists()) {
+        throw GradleException("The keystore named in android/key.properties does not exist")
+    }
+} else if (System.getenv("DOURSTUFF_REQUIRE_SIGNING") == "true") {
+    throw GradleException("A signed build needs android/key.properties")
 }
 
 android {
@@ -30,13 +53,29 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The scheme the browser returns to after sign-in; see SignInBuild in
+        // lib/app/account_sign_in.dart.
+        manifestPlaceholders["signInScheme"] = "app.dourstuff.dourstuff"
+    }
+
+    signingConfigs {
+        if (signingFile.exists()) {
+            create("release") {
+                storeFile = file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["signInScheme"] = "app.dourstuff.probe"
+        }
         release {
-            // Phase 1 produces unsigned review artifacts. No debug-key fallback.
-            // Add protected release signing when a real keystore is configured.
-            signingConfig = null
+            // Null without credentials: unsigned.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }

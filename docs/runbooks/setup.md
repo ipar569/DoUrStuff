@@ -38,7 +38,7 @@ flutter build windows --release
 ```
 
 No environment file, backend, account or Docker is needed for the offline app.
-Release APKs are unsigned; there is no debug-key release fallback.
+Release APKs are unsigned without the [signing setup](releases.md); there is no debug-key release fallback.
 
 ### Sync backend values
 
@@ -62,14 +62,14 @@ line names the value at fault without repeating it. After a restore that
 [increments the server epoch](backend.md), builds carrying the old one are
 refused at device registration and a new build is needed.
 
-The app reads the values at start but does nothing with them yet: there is no
-sign-in entry point, so every build runs as a guest. CI builds pass none.
+A build with all three offers [sign-in](../architecture/phase-3-sync.md#development-sign-in).
+CI builds pass none.
 
-The one exception is the debug-only
-[development preview](../architecture/phase-3-sync.md#account-read-model-and-development-preview):
-a debug build that also carries `DOURSTUFF_SYNC_TOKEN` opens a synthetic
+The debug-only
+[development preview](../architecture/phase-3-sync.md#account-read-model-and-development-preview)
+is separate: a debug build that also carries `DOURSTUFF_SYNC_TOKEN` opens a synthetic
 account against the local test backend. The token alone asks for it, so a
-debug build with only the three values above is an ordinary guest build.
+debug build with only the three values above starts as the guest app.
 
 The 10 October readiness check found no connected Android device. On 12 October,
 Android 11 x86_64 emulator acceptance passed and the user accepted it for local
