@@ -61,6 +61,8 @@ and remove the certificate when the app is gone.
 1. Set the version in `pubspec.yaml` and its `CHANGELOG.md` entry. Raise the
    number after `+` for every build that is installed: Android and Windows
    refuse an older one, and the MSIX version is `MAJOR.MINOR.PATCH.BUILD`.
+   Then run `flutter pub get` in `development/callback_receiver` and commit
+   its lockfile, which names the app's version.
 2. Put the backend's three public values in `config/local.json`
    ([setup](setup.md#sync-backend-values)), or build with `--guest-only`.
 3. From a clean checkout of the commit:
