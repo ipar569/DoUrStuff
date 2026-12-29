@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'app_requests.dart';
+import 'appearance.dart';
 import 'task_home.dart';
 export 'task_home.dart';
 import 'theme.dart';
@@ -17,6 +19,9 @@ class DoUrStuffApp extends StatelessWidget {
     required this.repository,
     this.backupWriter,
     this.backupReader,
+    this.backupSaver,
+    this.appearance,
+    this.requests,
     this.reminders,
     this.deviceZone = 'UTC',
     this.notice,
@@ -30,19 +35,37 @@ class DoUrStuffApp extends StatelessWidget {
   final AccountSession? account;
   final BackupWriter? backupWriter;
   final BackupReader? backupReader;
+  final BackupSaver? backupSaver;
+
+  /// The stored theme choice; without one the device's theme is followed.
+  final Appearance? appearance;
+  final AppRequests? requests;
   final ReminderReconciler? reminders;
   final String deviceZone;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => switch (appearance) {
+    null => _app(ThemeMode.system, AppAccent.indigo),
+    final appearance => ListenableBuilder(
+      listenable: appearance,
+      builder: (_, _) => _app(appearance.mode, appearance.accent),
+    ),
+  };
+
+  Widget _app(ThemeMode mode, AppAccent accent) => MaterialApp(
     title: 'DoUrStuff',
     debugShowCheckedModeBanner: false,
-    theme: buildDarkTheme(),
+    theme: buildLightTheme(accent: accent),
+    darkTheme: buildDarkTheme(accent: accent),
+    themeMode: mode,
     home: switch (account) {
       null => TaskHome(
         repository: repository,
         backupWriter: backupWriter,
         backupReader: backupReader,
+        backupSaver: backupSaver,
+        appearance: appearance,
+        requests: requests,
         reminders: reminders,
         deviceZone: deviceZone,
         notice: notice,
@@ -60,8 +83,12 @@ class DoUrStuffApp extends StatelessWidget {
                   repository: repository,
                   backupWriter: backupWriter,
                   backupReader: backupReader,
+                  backupSaver: backupSaver,
+                  appearance: appearance,
+                  requests: requests,
                   reminders: reminders,
                   deviceZone: deviceZone,
+                  profileChanging: account.busy,
                   notice: account.guestNotice,
                   accountAction: menu,
                 )
@@ -69,6 +96,10 @@ class DoUrStuffApp extends StatelessWidget {
                   key: ValueKey(profile.session.generation),
                   repository: profile.tasks,
                   backupWriter: backupWriter,
+                  backupSaver: backupSaver,
+                  appearance: appearance,
+                  requests: requests,
+                  profileChanging: account.busy,
                   reminders: account.reminders,
                   deviceZone: deviceZone,
                   inAccount: true,
@@ -86,7 +117,8 @@ class StorageFailureApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    theme: buildDarkTheme(),
+    theme: buildLightTheme(),
+    darkTheme: buildDarkTheme(),
     home: const Scaffold(
       body: SafeArea(
         child: Center(

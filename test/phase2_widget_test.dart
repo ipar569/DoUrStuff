@@ -286,6 +286,7 @@ void main() {
       await t.tap(find.text('More details'));
       await t.pumpAndSettle();
       await t.enterText(field('Description'), 'Notes kept offline');
+      await reveal(t, find.byType(DropdownButtonFormField<TaskPriority>));
       await t.tap(find.byType(DropdownButtonFormField<TaskPriority>));
       await t.pumpAndSettle();
       await t.tap(find.text('high priority').last);

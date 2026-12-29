@@ -54,33 +54,67 @@ final class ImportCount {
   /// Already here with the same content (or, for tags, the same name).
   final int same;
 
-  /// Here with different content: the current version is kept.
+  /// Here with different content: kept unless the user chose otherwise.
   final int different;
 
   /// Deleted on this device: stays deleted.
   final int deleted;
 }
 
-/// The outcome of merging a backup into the current workspace. A restore only
-/// ever adds missing items; it never overwrites, deletes or revives anything.
+/// What a restore does with items that are here with different content.
+/// Items deleted here are never brought back, whatever is chosen.
+enum RestoreChoice {
+  /// The version on this device stays.
+  keep,
+
+  /// Tasks, tag names and saved views take the backup's content. A task keeps
+  /// its place in a repeating series.
+  replace,
+
+  /// The backup's version of a task or saved view is added as a new one.
+  copy,
+}
+
+/// The outcome of merging a backup into the current workspace. Unless the
+/// user chose a [RestoreChoice] that says otherwise, a restore only ever adds
+/// missing items; it never deletes or revives anything.
 final class ImportPlan {
   const ImportPlan({
     required this.tasks,
     required this.tags,
     required this.views,
     this.series = const ImportCount(),
+    this.replaced = 0,
+    this.copied = 0,
   });
   final ImportCount tasks, tags, views, series;
+
+  /// Different items that are replaced, or added as copies. Fewer than
+  /// [different] when an item cannot be: a tag whose name another tag has
+  /// now, or a task whose steps or reminders belong to another one.
+  final int replaced, copied;
+
+  /// Items a [RestoreChoice] applies to. Repeat rules are always kept.
+  int get different => tasks.different + tags.different + views.different;
   int get added => tasks.added + tags.added + views.added + series.added;
 }
 
 /// Implemented by repositories that can merge a validated backup.
 abstract interface class BackupImporter {
-  /// Computes the plan without changing anything.
-  Future<ImportPlan> previewBackup(BackupDocument backup);
+  /// Computes what [importBackup] would do, without changing anything.
+  Future<ImportPlan> previewBackup(
+    BackupDocument backup, {
+    RestoreChoice onDifferent = RestoreChoice.keep,
+  });
 
   /// Applies the merge in one transaction and returns what was done.
-  Future<ImportPlan> importBackup(BackupDocument backup);
+  /// [onProgress] is told how many of all items have been handled; nothing
+  /// is saved until the last one is.
+  Future<ImportPlan> importBackup(
+    BackupDocument backup, {
+    RestoreChoice onDifferent = RestoreChoice.keep,
+    void Function(int done, int total)? onProgress,
+  });
 }
 
 /// Portable backup format v3. See docs/architecture/backup-format-v3.md.

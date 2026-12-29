@@ -11,12 +11,16 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'app/account_preview.dart';
 import 'app/account_sign_in.dart';
 import 'app/app.dart';
+import 'app/app_requests.dart';
+import 'app/appearance.dart';
 import 'app/reminder_dialogs.dart' show localStamp;
 import 'data/local/reminder_reconciler.dart';
 import 'data/os_reminder_notifier.dart';
 import 'data/time_policy.dart';
 import 'data/backup_files.dart';
+import 'data/android_bridge.dart';
 import 'data/local/database.dart';
+import 'data/local/device_settings.dart';
 import 'data/local/guest_copy.dart';
 import 'data/local/task_repository.dart';
 import 'data/sync/sync_build_config.dart';
@@ -71,7 +75,23 @@ Future<void> main() async {
     );
     await database.initializeProfile('guest');
     final repository = LocalTaskRepository(database);
-    final notifier = await OsReminderNotifier.open();
+    final requests = AppRequests();
+    final notifier = await OsReminderNotifier.open(
+      onSelected: (selection) => requests.add(
+        TaskRequest(
+          selection.taskId,
+          snooze: selection.snooze ? OsReminderNotifier.snoozeFor : null,
+        ),
+      ),
+    );
+    if (Platform.isAndroid) {
+      AndroidShares.listen(
+        (text, subject) => requests.add(SharedText(text, subject: subject)),
+      ).ignore();
+    }
+    // Read before the first frame, so the app never flashes another theme.
+    final appearance = Appearance(DeviceSettings(database));
+    await appearance.load();
     final guest = database;
     final reminders = notifier == null
         ? null
@@ -102,8 +122,13 @@ Future<void> main() async {
     runApp(
       DoUrStuffApp(
         repository: repository,
-        backupWriter: writeBackupFile,
+        // Android's own app folder goes with the app, so there the user
+        // always chooses the place.
+        backupWriter: Platform.isAndroid ? null : writeBackupFile,
         backupReader: pickBackupFile,
+        backupSaver: saveBackupAs,
+        appearance: appearance,
+        requests: requests,
         deviceZone: await _deviceZone(),
         reminders: reminders,
         account: account,

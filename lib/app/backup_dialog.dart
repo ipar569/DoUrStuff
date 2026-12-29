@@ -4,26 +4,33 @@ import 'package:uuid/uuid.dart';
 
 import '../data/backup_codec.dart';
 import '../domain/task.dart';
+import 'task_editor.dart' show confirmDialog;
 import 'theme.dart';
 
 /// Saves backup text somewhere durable and returns the file path.
 typedef BackupWriter = Future<String> Function(String json);
 
+/// Lets the user choose where to save backup text. Returns the chosen name or
+/// path, or null on cancel.
+typedef BackupSaver = Future<String?> Function(String json);
+
 /// Lets the user choose a backup and returns its text, or null on cancel.
 typedef BackupReader = Future<String?> Function();
 
-/// Export, and an additive restore: a restore only adds items that are missing
-/// on this device and is always previewed first.
+/// Export, and a restore that is always previewed first. A restore adds items
+/// that are missing on this device; for items that differ the user chooses.
 class BackupDialog extends StatefulWidget {
   const BackupDialog({
     super.key,
     required this.repository,
     this.writer,
     this.reader,
+    this.saver,
   });
   final TaskRepository repository;
   final BackupWriter? writer;
   final BackupReader? reader;
+  final BackupSaver? saver;
   @override
   State<BackupDialog> createState() => _BackupDialogState();
 }
@@ -34,6 +41,10 @@ class _BackupDialogState extends State<BackupDialog> {
   String? failure;
   BackupDocument? pending;
   ImportPlan? plan;
+  RestoreChoice choice = RestoreChoice.keep;
+
+  /// Share of a running restore that is done, or null when none runs.
+  double? progress;
 
   BackupImporter? get importer => widget.repository is BackupImporter
       ? widget.repository as BackupImporter
@@ -47,6 +58,7 @@ class _BackupDialogState extends State<BackupDialog> {
       failure = result = savedPath = null;
       pending = null;
       plan = null;
+      choice = RestoreChoice.keep;
     });
     try {
       final text = fromFile
@@ -84,21 +96,75 @@ class _BackupDialogState extends State<BackupDialog> {
     }
   }
 
+  /// Shows what [next] would do. Only a preview that is shown can be restored.
+  Future<void> choose(RestoreChoice next) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      failure = null;
+    });
+    try {
+      final preview = await importer!.previewBackup(
+        pending!,
+        onDifferent: next,
+      );
+      if (mounted) {
+        setState(() {
+          choice = next;
+          plan = preview;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => failure = 'The backup could not be read. Nothing was changed.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> restore() async {
     if (busy) return;
     final document = pending!;
+    if (plan!.replaced > 0 &&
+        !await confirmDialog(
+          context,
+          'Replace what is here?',
+          '${_count(plan!.replaced, 'item')} on this device will take the '
+              "backup's content. This cannot be undone. Save a backup first "
+              'if you may want the current version back.',
+          'Replace',
+        )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       busy = true;
       failure = result = null;
+      progress = 0;
     });
     try {
-      final done = await importer!.importBackup(document);
+      final done = await importer!.importBackup(
+        document,
+        onDifferent: choice,
+        onProgress: (handled, total) {
+          final next = total == 0 ? 1.0 : handled / total;
+          // A step the bar can show, not one per item.
+          if (mounted && next - (progress ?? 0) >= 0.01) {
+            setState(() => progress = next);
+          }
+        },
+      );
       if (mounted) {
         setState(() {
           pending = null;
           plan = null;
           result =
-              'Restored ${_count(done.tasks.added, 'task')}, ${_count(done.tags.added, 'tag')} and ${_count(done.views.added, 'saved view')}.';
+              'Restored ${_count(done.tasks.added, 'task')}, ${_count(done.tags.added, 'tag')} and ${_count(done.views.added, 'saved view')}.'
+              '${done.replaced > 0 ? ' Replaced ${_count(done.replaced, 'item')}.' : ''}'
+              '${done.copied > 0 ? ' Added ${_count(done.copied, 'copy', 'copies')}.' : ''}';
         });
       }
     } catch (_) {
@@ -106,11 +172,17 @@ class _BackupDialogState extends State<BackupDialog> {
         setState(() => failure = 'The restore failed. Nothing was changed.');
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          progress = null;
+        });
+      }
     }
   }
 
-  static String _count(int n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
+  static String _count(int n, String noun, [String? plural]) =>
+      '$n ${n == 1 ? noun : plural ?? '${noun}s'}';
 
   Widget preview(BuildContext context) {
     final p = plan!;
@@ -123,7 +195,7 @@ class _BackupDialogState extends State<BackupDialog> {
         line('Already here', p.tasks.same, p.tags.same, p.views.same),
       if (p.tasks.different + p.tags.different + p.views.different > 0)
         line(
-          'Different here, kept as they are',
+          'Different here',
           p.tasks.different,
           p.tags.different,
           p.views.different,
@@ -148,7 +220,9 @@ class _BackupDialogState extends State<BackupDialog> {
           const SizedBox(height: 4),
           Text(
             p.added == 0
-                ? 'Nothing to restore: everything in this backup is already on this device or was deleted here.'
+                ? p.different > 0
+                      ? 'Nothing is missing here.'
+                      : 'Nothing to restore: everything in this backup is already on this device or was deleted here.'
                 : line(
                     'Will be added',
                     p.tasks.added,
@@ -168,15 +242,78 @@ class _BackupDialogState extends State<BackupDialog> {
               'changed or ended here: kept as they are. Their tasks are added without repeating.',
               style: TextStyle(color: context.tokens.muted),
             ),
+          if (p.different > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              'What about items that are different here?',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            RadioGroup<RestoreChoice>(
+              groupValue: choice,
+              onChanged: (v) {
+                if (v != null) choose(v);
+              },
+              child: Column(
+                children: [
+                  for (final (value, title, detail) in [
+                    (
+                      RestoreChoice.keep,
+                      'Keep mine',
+                      'What is on this device stays as it is.',
+                    ),
+                    (
+                      RestoreChoice.replace,
+                      "Use the backup's version",
+                      'Tasks, tag names and saved views here are overwritten.',
+                    ),
+                    if (p.tasks.different + p.views.different > 0)
+                      (
+                        RestoreChoice.copy,
+                        'Keep both',
+                        "The backup's version is added as a separate task or "
+                            'view. Copies do not repeat.',
+                      ),
+                  ])
+                    RadioListTile<RestoreChoice>(
+                      contentPadding: EdgeInsets.zero,
+                      value: value,
+                      title: Text(title),
+                      subtitle: Text(detail),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (choice == RestoreChoice.replace && p.different > p.replaced)
+            Text(
+              '${_count(p.different - p.replaced, 'item')} cannot be replaced, '
+              'because another one here has the same tag name or the same '
+              'steps. What is here stays.',
+              style: TextStyle(color: context.tokens.muted),
+            ),
+          if (progress != null) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: progress,
+              semanticsLabel: 'Restoring',
+            ),
+            const SizedBox(height: 8),
+            const Text('Restoring. Nothing is saved until it is complete.'),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (p.added > 0)
+              if (p.added + p.replaced + p.copied > 0)
                 FilledButton(
                   onPressed: busy ? null : restore,
-                  child: Text('Add ${_count(p.added, 'item')}'),
+                  child: Text(switch (choice) {
+                    RestoreChoice.replace when p.replaced > 0 =>
+                      'Replace ${p.replaced}'
+                          '${p.added > 0 ? ' and add ${p.added}' : ''}',
+                    _ => 'Add ${_count(p.added + p.copied, 'item')}',
+                  }),
                 ),
               TextButton(
                 onPressed: busy
@@ -194,7 +331,7 @@ class _BackupDialogState extends State<BackupDialog> {
     );
   }
 
-  Future<void> export({required bool toFile}) async {
+  Future<void> export({bool toFile = false, bool choose = false}) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -215,7 +352,15 @@ class _BackupDialogState extends State<BackupDialog> {
       final tasks = workspace.tasks.length;
       final summary =
           '$tasks task${tasks == 1 ? '' : 's'}, ${workspace.tags.length} tag${workspace.tags.length == 1 ? '' : 's'} and ${workspace.views.length} saved view${workspace.views.length == 1 ? '' : 's'}';
-      if (toFile) {
+      if (choose) {
+        final path = await widget.saver!(json);
+        if (mounted && path != null) {
+          setState(() {
+            result = 'Backup saved with $summary.';
+            savedPath = path;
+          });
+        }
+      } else if (toFile) {
         final path = await widget.writer!(json);
         if (mounted) {
           setState(() {
@@ -254,103 +399,119 @@ class _BackupDialogState extends State<BackupDialog> {
   @override
   Widget build(BuildContext context) {
     final muted = TextStyle(color: context.tokens.muted);
-    return AlertDialog(
-      title: const Text('Back up your data'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'A backup contains your tasks, steps, tags and saved views. '
-                'Deleted tasks and edit history are not included.',
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'The backup is plain text and not encrypted, so keep it '
-                'somewhere private.',
-                style: muted,
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (widget.writer != null)
-                    FilledButton.icon(
-                      onPressed: busy ? null : () => export(toFile: true),
-                      icon: const Icon(Icons.save_alt),
-                      label: const Text('Save backup file'),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : () => export(toFile: false),
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copy backup text'),
-                  ),
-                ],
-              ),
-              if (importer != null) ...[
-                const Divider(height: 32),
-                Text('Restore', style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 4),
-                Text(
-                  'Restoring only adds tasks, tags and saved views that are '
-                  'missing here. It never overwrites, deletes or brings back '
-                  'deleted items, and you see a preview first.',
-                  style: muted,
+    return PopScope(
+      canPop: progress == null,
+      child: AlertDialog(
+        title: const Text('Back up your data'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'A backup contains your tasks, steps, tags and saved views. '
+                  'Deleted tasks and edit history are not included.',
                 ),
                 const SizedBox(height: 12),
-                if (pending == null)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (widget.reader != null)
-                        OutlinedButton.icon(
-                          onPressed: busy ? null : () => load(fromFile: true),
-                          icon: const Icon(Icons.folder_open),
-                          label: const Text('Choose backup file'),
-                        ),
-                      OutlinedButton.icon(
-                        onPressed: busy ? null : () => load(fromFile: false),
-                        icon: const Icon(Icons.paste),
-                        label: const Text('Paste backup text'),
-                      ),
-                    ],
-                  )
-                else
-                  preview(context),
-              ],
-              if (result != null || failure != null) ...[
+                Text(
+                  'The backup is plain text and not encrypted, so keep it '
+                  'somewhere private.',
+                  style: muted,
+                ),
                 const SizedBox(height: 16),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    failure ?? result!,
-                    style: TextStyle(
-                      color: failure != null
-                          ? context.tokens.danger
-                          : context.tokens.success,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (widget.writer != null)
+                      FilledButton.icon(
+                        onPressed: busy ? null : () => export(toFile: true),
+                        icon: const Icon(Icons.save_alt),
+                        label: const Text('Save backup file'),
+                      ),
+                    if (widget.saver != null)
+                      (widget.writer == null
+                          ? FilledButton.icon
+                          : OutlinedButton.icon)(
+                        onPressed: busy ? null : () => export(choose: true),
+                        icon: const Icon(Icons.drive_file_move_outline),
+                        label: const Text('Choose where to save'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => export(),
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy backup text'),
+                    ),
+                  ],
+                ),
+                if (importer != null) ...[
+                  const Divider(height: 32),
+                  Text(
+                    'Restore',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Restoring adds tasks, tags and saved views that are missing '
+                    'here. It never deletes anything or brings back deleted '
+                    'items. You see a preview first and choose what happens to '
+                    'items that differ.',
+                    style: muted,
+                  ),
+                  const SizedBox(height: 12),
+                  if (pending == null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (widget.reader != null)
+                          OutlinedButton.icon(
+                            onPressed: busy ? null : () => load(fromFile: true),
+                            icon: const Icon(Icons.folder_open),
+                            label: const Text('Choose backup file'),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : () => load(fromFile: false),
+                          icon: const Icon(Icons.paste),
+                          label: const Text('Paste backup text'),
+                        ),
+                      ],
+                    )
+                  else
+                    preview(context),
+                ],
+                if (result != null || failure != null) ...[
+                  const SizedBox(height: 16),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      failure ?? result!,
+                      style: TextStyle(
+                        color: failure != null
+                            ? context.tokens.danger
+                            : context.tokens.success,
+                      ),
                     ),
                   ),
-                ),
+                ],
+                if (savedPath != null) ...[
+                  const SizedBox(height: 8),
+                  SelectableText(savedPath!, style: muted),
+                ],
               ],
-              if (savedPath != null) ...[
-                const SizedBox(height: 8),
-                SelectableText(savedPath!, style: muted),
-              ],
-            ],
+            ),
           ),
         ),
+        actions: [
+          TextButton(
+            // A restore ends by itself; closing would hide its result.
+            onPressed: progress != null ? null : () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
     );
   }
 }

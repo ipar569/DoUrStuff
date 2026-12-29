@@ -6,11 +6,13 @@ no schema, journal command or backup field.
 
 ## What it shows
 
-**Calendar** in the navigation replaces the task list with two views:
+**Calendar** in the navigation replaces the task list with three views:
 
 - **Agenda**: open tasks due before today under **Overdue**, then each day
   from today that has something due. Today is always listed. It covers 30
   days and grows by 30 on request, up to 360.
+- **Week**: seven columns on a wide window, a list of days on a narrow one or
+  with large text.
 - **Month**: a grid of the month, with the first day of the week taken from
   the device locale. A day shows its titles when there is room and a count
   otherwise. Selecting a day lists it below the grid.
@@ -26,7 +28,12 @@ The search, filter and saved-view tools belong to the task list and are
 hidden here; the calendar always shows every dated task.
 
 Rows are the ordinary task rows, so completing, opening, snoozing, skipping
-and deleting work as in the list.
+and deleting work as in the list. **Add a task on** a day puts the cursor in
+quick capture with that day chosen. Dragging an open task to another day
+changes its due day and keeps its time and zone; **Move to date** in the task
+menu does the same. The seven columns have no task menu: open the task there to
+change its date. A mouse drags at once; a finger drags after a long press.
+Both ways can be undone.
 
 ## Future occurrences of repeating tasks
 
@@ -54,8 +61,8 @@ occurrence. A series whose zone this build does not know is not projected.
 
 ## Not implemented
 
-- Adding a task on a chosen day from the calendar, drag to reschedule, a
-  week view, and time-block scheduling (excluded from v1).
+- Time-block scheduling (excluded from v1), and dragging a later occurrence
+  that is not a task yet.
 - Caching: the range on screen is recomputed on every rebuild, and a
   series far from its current occurrence is walked slot by slot. The 24-hour
   time on a later-occurrence line is not localised.

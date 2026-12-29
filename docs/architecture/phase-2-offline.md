@@ -1,5 +1,8 @@
 # Phase 2 offline behavior and local command contract
 
+Later changes to capture, layout, themes and gestures are in
+[capture, layout and motion](local-ui.md).
+
 ## Using the app
 
 Quick capture keeps the title, optional due date and Add task together. The date
@@ -26,22 +29,22 @@ Save feedback means SQLite committed locally. Editor, capture and name-dialog
 failures keep inputs for retry. A task changed/deleted since opening is rejected
 instead of overwriting newer data. Closing an editor requires draft-discard
 confirmation. Ctrl+N focuses capture, Ctrl+F opens filters, Ctrl+S saves details.
-Desktop uses a sidebar and a centred full editor; narrow/large-text layouts use
+Desktop uses a sidebar and a side-sheet editor; narrow/large-text layouts use
 a navigation drawer and scrolling editor. There is no adjustable split pane.
 
 ## Dates
 
 Date-only values remain YYYY-MM-DD across travel. They become overdue only after
 the device's civil day passes them. Timed one-off tasks capture a date, HH:mm and
-an explicitly selected IANA zone (the input starts at UTC; it does not guess the
-OS zone). The stored deadline is a fixed UTC instant; cards display device-local
+a named IANA zone (the input starts with the device's zone, or UTC when the
+device does not report a known one). The stored deadline is a fixed UTC instant; cards display device-local
 time, while task details retain the original wall time and named zone.
 
 DST gaps advance by the gap. Folds use the earlier instant unless the user checks
 Use later instant. The editor previews the resulting deadline. Bundled timezone
 0.11.1 data resolves entries offline; no timezone service is contacted. The
 [package's official documentation](https://pub.dev/packages/timezone) describes
-its embedded IANA data and APIs. No OS zone-discovery plugin is required.
+its embedded IANA data and APIs.
 Estimates never create calendar bookings. Due values do not schedule reminders.
 
 Views recalculate every minute while open and immediately on app resume; an

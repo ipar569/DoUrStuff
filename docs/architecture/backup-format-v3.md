@@ -84,13 +84,29 @@ preview runs the same code without writing.
 | Series already here, ended here, or sharing a segment ID with another series | Left alone |
 | Added task that is an occurrence | Keeps its place only when its series was added by this restore or is identical here, and that segment and ordinal are free; otherwise it is added as a plain task. A series that changed here is never extended from a backup |
 
+Items here with different content are left alone unless the user chooses
+otherwise in the restore dialog. The choice applies to the whole restore:
+
+| Choice | Different task | Different tag or saved view |
+| --- | --- | --- |
+| Keep mine (default) | Left alone | Left alone |
+| Use the backup's version | Takes the backup's content through an ordinary edit. A repeating occurrence keeps its status, rule and place in the series, so no other occurrence is added or withdrawn. Asks for confirmation | Takes the backup's name or settings |
+| Keep both | The backup's version is added as a new, plain task with new IDs | A view is added as a new one; a tag stays |
+
+The preview is recomputed for each choice. A tag cannot take back a name that
+another tag has now, and a task whose steps or reminders belong to another
+task has nothing to replace; the dialog counts these.
+
+Items deleted here stay deleted whatever is chosen. The dialog shows progress
+while it writes.
+
 Tasks are never matched by title. The default view is not changed. A task's
 membership of a tag that is deleted here is dropped. A failure rolls the whole
 restore back.
 
 ## Not implemented
 
-Overwrite, copy-as-new and replace-workspace choices; bringing back items
+A choice per item; replacing the whole workspace; bringing back items
 deleted here; a persistent source-lineage mapping; staging for very large
 files; checking `completed_at` against status beyond the repository's own
 rule; guarding against pathologically nested input; checking an

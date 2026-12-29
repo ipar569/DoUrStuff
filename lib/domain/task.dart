@@ -235,6 +235,12 @@ final class Workspace {
   final List<RecurrenceSeries> series;
 }
 
+/// A deletion that cannot be taken back yet, with the reason to show. Nothing
+/// was changed; trying again later can work.
+final class UndoNotReady extends StateError {
+  UndoNotReady(super.message);
+}
+
 final class DeleteReceipt {
   const DeleteReceipt(this.operations);
 

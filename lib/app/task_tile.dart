@@ -54,6 +54,8 @@ class TaskTile extends StatelessWidget {
     this.onSkip,
     this.onSnooze,
     this.onClearSnooze,
+    this.onMove,
+    this.onUpcoming,
   });
 
   final Task task;
@@ -67,6 +69,12 @@ class TaskTile extends StatelessWidget {
 
   /// Offered for an open task; the due value never changes.
   final VoidCallback? onSnooze, onClearSnooze;
+
+  /// Asks for another due day. Also what a left swipe does on Android.
+  final VoidCallback? onMove;
+
+  /// Shows the next dates of a repeating task.
+  final VoidCallback? onUpcoming;
 
   @override
   Widget build(BuildContext context) {
@@ -85,9 +93,19 @@ class TaskTile extends StatelessWidget {
       TaskPriority.none => scheme.outline,
     };
     final steps = task.milestones;
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      color: inactive ? scheme.surfaceContainerLowest : null,
+    final motion = context.motion(const Duration(milliseconds: 240));
+    final card = TweenAnimationBuilder<Color?>(
+      tween: ColorTween(
+        end: inactive
+            ? scheme.surfaceContainerLowest
+            : scheme.surfaceContainerLow,
+      ),
+      duration: motion,
+      builder: (context, color, child) => Card(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        color: color,
+        child: child,
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Row(
@@ -99,20 +117,23 @@ class TaskTile extends StatelessWidget {
                   : done
                   ? 'Reopen ${task.title}'
                   : 'Complete ${task.title}',
-              child: Checkbox(
-                value: selecting ? selected : done,
-                activeColor: selecting ? scheme.primary : tokens.success,
-                checkColor: scheme.surface,
-                shape: const CircleBorder(),
-                side: WidgetStateBorderSide.resolveWith(
-                  (states) =>
-                      selecting ||
-                          states.contains(WidgetState.disabled) ||
-                          states.contains(WidgetState.selected)
-                      ? null
-                      : BorderSide(color: priorityColor, width: 2),
+              child: _Pop(
+                on: done && !selecting,
+                child: Checkbox(
+                  value: selecting ? selected : done,
+                  activeColor: selecting ? scheme.primary : tokens.success,
+                  checkColor: scheme.surface,
+                  shape: const CircleBorder(),
+                  side: WidgetStateBorderSide.resolveWith(
+                    (states) =>
+                        selecting ||
+                            states.contains(WidgetState.disabled) ||
+                            states.contains(WidgetState.selected)
+                        ? null
+                        : BorderSide(color: priorityColor, width: 2),
+                  ),
+                  onChanged: busy ? null : (v) => onChecked(v ?? false),
                 ),
-                onChanged: busy ? null : (v) => onChecked(v ?? false),
               ),
             ),
             Expanded(
@@ -127,14 +148,15 @@ class TaskTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        task.title,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: inactive ? tokens.muted : null,
+                      AnimatedDefaultTextStyle(
+                        duration: motion,
+                        style: theme.textTheme.titleMedium!.copyWith(
+                          color: inactive ? tokens.muted : scheme.onSurface,
                           decoration: inactive
                               ? TextDecoration.lineThrough
-                              : null,
+                              : TextDecoration.none,
                         ),
+                        child: Text(task.title),
                       ),
                       const SizedBox(height: 6),
                       Wrap(
@@ -236,12 +258,24 @@ class TaskTile extends StatelessWidget {
               onSelected: (v) {
                 if (v == 'edit') onOpen();
                 if (v == 'delete') onDelete();
+                if (v == 'move') onMove?.call();
+                if (v == 'upcoming') onUpcoming?.call();
                 if (v == 'skip') onSkip?.call();
                 if (v == 'snooze') onSnooze?.call();
                 if (v == 'unsnooze') onClearSnooze?.call();
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: Text('Edit task')),
+                if (onMove != null && task.status.isOpen)
+                  const PopupMenuItem(
+                    value: 'move',
+                    child: Text('Move to date…'),
+                  ),
+                if (onUpcoming != null && (task.recurrence?.isHead ?? false))
+                  const PopupMenuItem(
+                    value: 'upcoming',
+                    child: Text('See next dates'),
+                  ),
                 if (onSkip != null &&
                     task.recurrence != null &&
                     task.status.isOpen)
@@ -269,7 +303,119 @@ class TaskTile extends StatelessWidget {
         ),
       ),
     );
+    if (theme.platform != TargetPlatform.android) return card;
+    final swipes = !selecting && !busy && onMove != null && task.status.isOpen;
+    // Both swipes act and spring back: the list decides what happens to the
+    // row. Everything they do is also on the row's own controls.
+    return Dismissible(
+      key: ValueKey('swipe-${task.id}'),
+      // Kept around a row that cannot be swiped, so its animations survive the
+      // change that closes the task.
+      direction: swipes ? DismissDirection.horizontal : DismissDirection.none,
+      background: _SwipeHint(
+        icon: Icons.check_circle_outline,
+        label: 'Complete',
+        color: tokens.success,
+        alignment: Alignment.centerLeft,
+      ),
+      secondaryBackground: _SwipeHint(
+        icon: Icons.event_outlined,
+        label: 'Move to date',
+        color: scheme.primary,
+        alignment: Alignment.centerRight,
+      ),
+      dismissThresholds: const {
+        DismissDirection.startToEnd: 0.3,
+        DismissDirection.endToStart: 0.3,
+      },
+      confirmDismiss: (direction) async {
+        direction == DismissDirection.startToEnd ? onChecked(true) : onMove!();
+        return false;
+      },
+      child: card,
+    );
   }
+}
+
+/// What a swipe will do, shown behind the row while it moves.
+class _SwipeHint extends StatelessWidget {
+  const _SwipeHint({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.alignment,
+  });
+  final IconData icon;
+  final String label;
+  final Color color;
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      alignment: alignment,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Grows its child briefly when [on] turns true.
+class _Pop extends StatefulWidget {
+  const _Pop({required this.on, required this.child});
+  final bool on;
+  final Widget child;
+  @override
+  State<_Pop> createState() => _PopState();
+}
+
+class _PopState extends State<_Pop> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: 1,
+  );
+  late final _scale = TweenSequence([
+    TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.3), weight: 40),
+    TweenSequenceItem(tween: Tween(begin: 1.3, end: 1.0), weight: 60),
+  ]).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+
+  @override
+  void didUpdateWidget(_Pop old) {
+    super.didUpdateWidget(old);
+    if (widget.on && !old.on && !MediaQuery.disableAnimationsOf(context)) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ScaleTransition(scale: _scale, child: widget.child);
 }
 
 /// One compact fact about a task. Meaning is always carried by the text and

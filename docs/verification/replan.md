@@ -5,6 +5,62 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B4 local UI — 29 December 2026
+
+Branch `claude/b4-local-ui` from `origin/main` at `9f9c797`. L5, D2, D3 and the
+open local items of L1 to L4. No schema, journal, protocol, backup format or
+dependency change. Behaviour and limits are in
+[capture, layout and motion](../architecture/local-ui.md) and the updated
+[recurrence](../architecture/recurrence-v1.md),
+[reminders](../architecture/reminders-v1.md),
+[calendar](../architecture/calendar-v1.md) and
+[backup](../architecture/backup-format-v3.md) pages.
+
+| Check | Result |
+| --- | --- |
+| `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 719 passed |
+| `flutter test --no-pub tool/render_preview.dart tool/render_calendar.dart` | 28 renders: home, editor, filters and week at 390, 800 and 1100 px in both themes, plus the four calendar images; a selection inspected |
+| `flutter build apk --debug`, `flutter build windows --release` | Both built |
+
+New tests: `quick_add_test.dart` (41, over the shared fixture),
+`local_ui_test.dart` (palette, editor sheet, drag, swipes, undo, delete
+choices, requests from notifications and sharing, calendar add and drag, week
+view, restore dialog; and contrast, labels and 200% text for both themes with
+every accent at the three widths), `restore_choice_test.dart` and
+`app_requests_test.dart`.
+
+**Journal index: not added.** Time to complete a task whose last change is
+the oldest in the journal, median of 15 on the development PC with a file
+database: 9 ms with an almost empty journal, 15 ms with 10,000 more entries,
+43 ms with 50,000, and 4 ms with the index. That is not slow enough for a
+schema change.
+
+Found by the tests: on Android the completion animation never ran, because
+the row lost its swipe wrapper when it closed; and Enter in the palette could
+run the previous result when it came right after typing. Both fixed.
+
+Independent review of the first head (`ec5975d`) found four major and eight
+minor faults; all are fixed, with tests except where only a device can show
+it. Major: a failed Android save could delete an older backup picked for
+overwriting; on Windows an added `.json` could replace a file the dialog had
+not asked about; a notification's snooze could run again after Android
+recreated the app; and adding a task in the palette erased a half-typed one.
+The Android fixes are read and compiled only. A new test of undo in an
+account also showed that "stop repeating" brought back the next occurrence
+after an undone skip; the screen now deletes both, and Undo restores both.
+
+The second review (`b8169bf`) confirmed those fixes and found one major fault
+in them: in an account, a next occurrence whose only edit was a removed step
+was hidden when the earlier one was reopened, and deleted if the repeat then
+ended. Fixed with a test, as were two minor ones (an Undo left on screen
+after a quick profile switch, and a wrong "next one was added").
+
+Not verified until B5: any emulator or installed device, so notification
+taps and the snooze button, sharing from another app, the Android save dialog,
+swipes with a finger, and a screen reader. Quick add reads English only.
+
 ## L4 calendar — 21 December 2026
 
 Branch `claude/calendar` from `origin/main` at `1228536`, PR 47. No schema,

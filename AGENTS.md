@@ -72,7 +72,7 @@ Do not log task content, tokens or credentials. Do not embed privileged keys.
 No real account data in test fixtures. Do not silently upload guest data.
 
 Keep provider code behind the domain ports; add abstractions only for real
-boundaries. Avoid paid dependencies/services. Dark theme uses shared tokens;
+boundaries. Avoid paid dependencies/services. Light and dark themes use shared tokens;
 controls need labels, keyboard focus and text scaling.
 
 ## Changes and releases

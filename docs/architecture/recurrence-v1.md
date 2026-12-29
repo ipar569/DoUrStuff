@@ -79,17 +79,25 @@ Skip reasons `cancelled` and their clearing are derived from the journalled
 task status command and have no command of their own; `skipped` is carried on
 the `task.status` payload, and cleared overrides on `occurrence.override`.
 
+## Undo
+
+Undo after completing or skipping reopens the occurrence with an ordinary
+edit, which withdraws the untouched next occurrence, and puts back a snooze
+that was still ahead. Moving one occurrence to another date changes only that
+occurrence; the schedule stays.
+
 ## Not implemented
 
 - The bounded look-ahead cache (visible range plus 90 days). Only the next
   occurrence is materialised. The [calendar](calendar-v1.md) computes later
-  ones from the rule for display only; they are not tasks.
+  ones from the rule for display only; they are not tasks. **See next
+  dates**, in the editor and the task menu, lists them the same way.
 - Changing settings of all uncompleted occurrences at once; mapping
   superseded occurrences.
-- Deleting the newest occurrence leaves its series without an open
-  occurrence, so it stops generating until the task is restored with Undo.
-  There is no separate "delete series" choice.
-- Skip has no Undo button; reopen the task in the editor instead.
+- Deleting a whole series with its past occurrences. Deleting the newest
+  occurrence asks: **Delete only this occurrence** skips it, which adds the
+  next one, then deletes it; **Delete this and stop repeating** leaves the
+  series without an open occurrence until Undo brings the task back.
 - Reminders for occurrences (L3). Reconciling future instants after a
   zone-data update: stored instants are not recomputed.
 - Yearly as its own frequency (use every 12 months), ordinal weekdays such

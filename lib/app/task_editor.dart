@@ -1,12 +1,17 @@
-import 'reminder_dialogs.dart';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/task.dart';
+import '../data/recurrence_plan.dart';
 import '../data/time_policy.dart';
-import 'due_date_button.dart';
+import 'date_choices.dart';
 import 'diagnostics.dart';
+import 'due_date_button.dart';
+import 'editor_sheet.dart';
+import 'reminder_dialogs.dart';
+import 'theme.dart';
 
 String dueLabel(Due due) {
   if (due.date != null) return '${due.date} · date only';
@@ -20,10 +25,14 @@ class TaskEditor extends StatefulWidget {
     super.key,
     required this.repository,
     this.task,
+    this.draft,
     this.reminderZone = 'UTC',
   });
   final TaskRepository repository;
   final Task? task;
+
+  /// What a new task starts with, such as text shared from another app.
+  final TaskDraft? draft;
 
   /// IANA zone of this device, used for reminders of date-only tasks.
   final String reminderZone;
@@ -69,7 +78,9 @@ class _TaskEditorState extends State<TaskEditor> {
   @override
   void initState() {
     super.initState();
-    draft = widget.task == null ? TaskDraft() : TaskDraft.from(widget.task!);
+    draft = widget.task == null
+        ? widget.draft ?? TaskDraft()
+        : TaskDraft.from(widget.task!);
     title = TextEditingController(text: draft.title);
     description = TextEditingController(text: draft.description);
     estimate = TextEditingController(
@@ -85,7 +96,7 @@ class _TaskEditorState extends State<TaskEditor> {
     time = TextEditingController(
       text: draft.due.wallTime?.substring(11) ?? '09:00',
     );
-    zone = TextEditingController(text: draft.due.zone ?? 'UTC');
+    zone = TextEditingController(text: draft.due.zone ?? widget.reminderZone);
     if (kind == 'timed') {
       later =
           TimePolicy.resolve(date.text, time.text, zone.text).instant !=
@@ -110,7 +121,38 @@ class _TaskEditorState extends State<TaskEditor> {
     steps.addAll(draft.milestones.map(_Step.new));
     reminders.addAll(draft.reminders);
     workspace = widget.repository.watchWorkspace();
+    // A prefilled new task is unsaved work from the start.
+    _opened = widget.draft == null ? _shape() : '';
   }
+
+  /// Everything the user can change here, to tell whether anything was.
+  late final String _opened;
+  String _shape() => jsonEncode([
+    title.text,
+    description.text,
+    estimate.text,
+    draft.status.name,
+    draft.priority.name,
+    [...draft.tagIds]..sort(),
+    kind,
+    if (kind != 'none') date.text,
+    if (kind == 'timed') ...[time.text, zone.text, later],
+    repeat,
+    if (repeat != 'none') ...[
+      repeatEnd,
+      if (repeatEnd == 'until') repeatUntil.text,
+      if (repeatEnd == 'count') repeatCount.text,
+      if (repeat == 'custom') ...[
+        repeatInterval.text,
+        repeatUnit.name,
+        repeatDays.toList()..sort(),
+      ],
+    ],
+    [
+      for (final s in steps) [s.id, s.title.text, s.done],
+    ],
+    [for (final r in reminders) r.key],
+  ]);
 
   @override
   void dispose() {
@@ -294,6 +336,10 @@ class _TaskEditorState extends State<TaskEditor> {
   }
 
   Future<void> _close() async {
+    if (_shape() == _opened) {
+      Navigator.pop(context);
+      return;
+    }
     final discard = await confirmDialog(
       context,
       'Discard this draft?',
@@ -308,18 +354,83 @@ class _TaskEditorState extends State<TaskEditor> {
     String label, {
     int lines = 1,
     String? hint,
+    Widget? suffix,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: TextField(
       controller: c,
       readOnly: busy,
-      maxLines: lines,
+      minLines: lines,
+      maxLines: lines == 1 ? 1 : 12,
       onChanged: (_) {
-        if (c == date || c == time || c == zone) setState(() {});
+        if (c != title) setState(() {});
       },
-      decoration: InputDecoration(labelText: label, hintText: hint),
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        suffixIcon: suffix,
+        alignLabelWithHint: lines > 1,
+      ),
     ),
   );
+  Future<void> _pickTime() async {
+    final now = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(time.text.trim());
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: now == null
+          ? const TimeOfDay(hour: 9, minute: 0)
+          : TimeOfDay(
+              hour: int.parse(now[1]!) % 24,
+              minute: int.parse(now[2]!) % 60,
+            ),
+    );
+    if (picked == null || !mounted) return;
+    String two(int v) => v.toString().padLeft(2, '0');
+    setState(() => time.text = '${two(picked.hour)}:${two(picked.minute)}');
+  }
+
+  Widget _dateSuffix(TextEditingController c, String label) => IconButton(
+    tooltip: 'Choose date: $label',
+    icon: const Icon(Icons.calendar_today_outlined),
+    onPressed: () async {
+      DateTime initial;
+      try {
+        final d = CivilDate.parse(c.text.trim());
+        initial = DateTime(d.year, d.month, d.day);
+      } catch (_) {
+        initial = DateTime.now();
+      }
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: initial,
+        firstDate: DateTime(1),
+        lastDate: DateTime(9999, 12, 31),
+        helpText: label,
+      );
+      if (picked != null && mounted) {
+        setState(() => c.text = '${CivilDate.of(picked)}');
+      }
+    },
+  );
+
+  /// What the collapsed details hold, so nothing is hidden silently.
+  String get _detailSummary {
+    final parts = [
+      if (description.text.trim().isNotEmpty) 'Notes',
+      if (draft.status != TaskStatus.todo) draft.status.label,
+      if (draft.priority != TaskPriority.none)
+        '${draft.priority.name} priority',
+      if (estimate.text.trim().isNotEmpty) '${estimate.text.trim()} min',
+      if (draft.tagIds.isNotEmpty)
+        '${draft.tagIds.length} tag${draft.tagIds.length == 1 ? '' : 's'}',
+      if (steps.isNotEmpty)
+        '${steps.length} milestone${steps.length == 1 ? '' : 's'}',
+    ];
+    return parts.isEmpty
+        ? 'Notes, priority, tags & milestones'
+        : parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -329,6 +440,9 @@ class _TaskEditorState extends State<TaskEditor> {
     child: CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!busy) _close();
+        },
       },
       child: Scaffold(
         appBar: AppBar(
@@ -339,6 +453,16 @@ class _TaskEditorState extends State<TaskEditor> {
           ),
           title: Text(widget.task == null ? 'New task' : 'Task details'),
         ),
+        bottomNavigationBar: EditorActions(
+          error: error,
+          children: [
+            FilledButton.icon(
+              onPressed: busy ? null : _save,
+              icon: const Icon(Icons.save_outlined),
+              label: Text(busy ? 'Saving locally…' : 'Save task'),
+            ),
+          ],
+        ),
         body: SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
@@ -347,242 +471,66 @@ class _TaskEditorState extends State<TaskEditor> {
               child: AbsorbPointer(
                 absorbing: busy,
                 child: ListView(
-                  padding: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                   children: [
                     _field(title, 'Title'),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    EditorSection(
+                      title: 'When',
                       children: [
-                        DueDateButton(
-                          date: kind == 'none'
-                              ? null
-                              : CivilDate.parse(date.text),
-                          enabled: !busy,
-                          onChanged: (picked) => setState(() {
-                            date.text = picked?.toString() ?? '';
-                            kind = picked == null
-                                ? 'none'
-                                : kind == 'timed'
-                                ? 'timed'
-                                : 'date';
-                          }),
-                        ),
-                        if (kind != 'none')
-                          TextButton.icon(
-                            onPressed: () => setState(() {
-                              kind = kind == 'timed' ? 'date' : 'timed';
-                            }),
-                            icon: const Icon(Icons.schedule, size: 18),
-                            label: Text(
-                              kind == 'timed' ? 'Remove time' : 'Add time',
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            DueDateButton(
+                              date: kind == 'none'
+                                  ? null
+                                  : CivilDate.parse(date.text),
+                              enabled: !busy,
+                              onChanged: (picked) => setState(() {
+                                date.text = picked?.toString() ?? '';
+                                kind = picked == null
+                                    ? 'none'
+                                    : kind == 'timed'
+                                    ? 'timed'
+                                    : 'date';
+                              }),
                             ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    ..._repeatControls(),
-                    ..._reminderControls(),
-                    if (kind == 'timed') ...[
-                      _field(time, 'Time (24-hour)', hint: 'HH:mm'),
-                      RawAutocomplete<String>(
-                        textEditingController: zone,
-                        focusNode: _zoneFocus,
-                        optionsBuilder: (v) => TimePolicy.zones
-                            .where(
-                              (z) => z.toLowerCase().contains(
-                                v.text.toLowerCase(),
-                              ),
-                            )
-                            .take(12),
-                        fieldViewBuilder: (context, c, f, onSubmit) =>
-                            TextField(
-                              controller: c,
-                              focusNode: f,
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                labelText: 'IANA time zone',
-                                helperText: 'Choose the zone for the entered wall time.',
-                                helperMaxLines: 3,
-                              ),
-                            ),
-                        onSelected: (_) => setState(() {}),
-                        optionsViewBuilder: (context, select, options) => Align(
-                          alignment: Alignment.topLeft,
-                          child: Material(
-                            elevation: 8,
-                            child: SizedBox(
-                              width: 280,
-                              height: 220,
-                              child: ListView(
-                                children: options
-                                    .map(
-                                      (z) => ListTile(
-                                        title: Text(z),
-                                        onTap: () => select(z),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Use later instant when clocks repeat',
-                        ),
-                        subtitle: const Text(
-                          'Default: earlier instant. Missing times advance by the DST gap.',
-                        ),
-                        value: later,
-                        onChanged: (v) => setState(() => later = v!),
-                      ),
-                      Builder(
-                        builder: (context) {
-                          String preview;
-                          try {
-                            preview = 'Fixed deadline: ${dueLabel(_due())}';
-                          } catch (_) {
-                            preview = 'Enter a valid date, time and IANA zone to preview.';
-                          }
-                          return Text(preview);
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    ExpansionTile(
-                      title: const Text('More details'),
-                      subtitle: const Text(
-                        'Notes, priority, tags & milestones',
-                      ),
-                      tilePadding: EdgeInsets.zero,
-                      childrenPadding: const EdgeInsets.only(top: 16),
-                      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                      maintainState: true,
-                      children: [
-                        _field(description, 'Description', lines: 4),
-                        DropdownButtonFormField<TaskStatus>(
-                          initialValue: draft.status,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Status',
-                          ),
-                          items: TaskStatus.values
-                              .map(
-                                (s) => DropdownMenuItem(
-                                  value: s,
-                                  child: Text(s.label),
+                            if (kind != 'none')
+                              TextButton.icon(
+                                onPressed: () => setState(() {
+                                  kind = kind == 'timed' ? 'date' : 'timed';
+                                }),
+                                icon: const Icon(Icons.schedule, size: 18),
+                                label: Text(
+                                  kind == 'timed' ? 'Remove time' : 'Add time',
                                 ),
-                              )
-                              .toList(),
-                          onChanged: (s) => setState(() => draft.status = s!),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 16),
-                        DropdownButtonFormField<TaskPriority>(
-                          initialValue: draft.priority,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Priority',
-                          ),
-                          items: TaskPriority.values
-                              .map(
-                                (p) => DropdownMenuItem(
-                                  value: p,
-                                  child: Text('${p.name} priority'),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (p) => setState(() => draft.priority = p!),
-                        ),
-                        const SizedBox(height: 24),
-                        _field(estimate, 'Estimated minutes (optional)'),
-                        const Text(
-                          'An estimate is effort, not a calendar booking.',
-                        ),
-                        const SizedBox(height: 24),
-                        Text(
-                          'Tags',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        StreamBuilder<Workspace>(
-                          stream: workspace,
-                          builder: (context, snapshot) {
-                            if (snapshot.hasError) {
-                              return const Text(
-                                'Tags could not be loaded. Your draft is kept.',
-                              );
-                            }
-                            final tags = snapshot.data?.tags ?? <Tag>[];
-                            return Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final tag in tags)
-                                  FilterChip(
-                                    label: Text(tag.name),
-                                    selected: draft.tagIds.contains(tag.id),
-                                    onSelected: (v) => setState(() {
-                                      v
-                                          ? draft.tagIds.add(tag.id)
-                                          : draft.tagIds.remove(tag.id);
-                                    }),
-                                  ),
-                                ActionChip(
-                                  label: const Text('New tag'),
-                                  avatar: const Icon(Icons.add),
-                                  onPressed: _newTag,
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 24),
-                        Text(
-                          'Milestones',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const Text(
-                          'Each step is independent of task completion.',
-                        ),
-                        for (var i = 0; i < steps.length; i++) _step(i),
-                        TextButton.icon(
-                          onPressed: () => setState(
-                            () => steps.add(_Step(const Milestone(title: ''))),
-                          ),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add milestone'),
-                        ),
-                        if (widget.task != null) ...[
-                          const Divider(),
-                          Text('Created: ${widget.task!.createdAt.toLocal()}'),
-                          Text('Updated: ${widget.task!.updatedAt.toLocal()}'),
-                          if (widget.task!.completedAt != null)
-                            Text(
-                              'Completed: ${widget.task!.completedAt!.toLocal()}',
-                            ),
-                        ],
+                        if (kind == 'timed') ..._timeControls(),
+                        ..._repeatControls(),
+                        ..._reminderControls(),
                       ],
                     ),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
+                    Card(
+                      margin: EdgeInsets.zero,
+                      clipBehavior: Clip.antiAlias,
+                      child: ExpansionTile(
+                        title: const Text('More details'),
+                        subtitle: Text(_detailSummary),
+                        shape: const Border(),
+                        childrenPadding: const EdgeInsets.fromLTRB(
+                          16,
+                          8,
+                          16,
+                          16,
                         ),
+                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                        maintainState: true,
+                        children: _details(),
                       ),
-                    const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: busy ? null : _save,
-                      icon: const Icon(Icons.save_outlined),
-                      label: Text(busy ? 'Saving locally…' : 'Save task'),
                     ),
                   ],
                 ),
@@ -593,6 +541,157 @@ class _TaskEditorState extends State<TaskEditor> {
       ),
     ),
   );
+
+  List<Widget> _timeControls() => [
+    _field(
+      time,
+      'Time (24-hour)',
+      hint: 'HH:mm',
+      suffix: IconButton(
+        tooltip: 'Choose time',
+        icon: const Icon(Icons.schedule),
+        onPressed: _pickTime,
+      ),
+    ),
+    RawAutocomplete<String>(
+      textEditingController: zone,
+      focusNode: _zoneFocus,
+      optionsBuilder: (v) => TimePolicy.zones
+          .where((z) => z.toLowerCase().contains(v.text.toLowerCase()))
+          .take(12),
+      fieldViewBuilder: (context, c, f, onSubmit) => TextField(
+        controller: c,
+        focusNode: f,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'IANA time zone',
+          helperText: 'Choose the zone for the entered wall time.',
+          helperMaxLines: 3,
+        ),
+      ),
+      onSelected: (_) => setState(() {}),
+      optionsViewBuilder: (context, select, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 8,
+          child: SizedBox(
+            width: 280,
+            height: 220,
+            child: ListView(
+              children: options
+                  .map((z) => ListTile(title: Text(z), onTap: () => select(z)))
+                  .toList(),
+            ),
+          ),
+        ),
+      ),
+    ),
+    CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Use later instant when clocks repeat'),
+      subtitle: const Text(
+        'Default: earlier instant. Missing times advance by the DST gap.',
+      ),
+      value: later,
+      onChanged: (v) => setState(() => later = v!),
+    ),
+    Builder(
+      builder: (context) {
+        String preview;
+        try {
+          preview = 'Fixed deadline: ${dueLabel(_due())}';
+        } catch (_) {
+          preview = 'Enter a valid date, time and IANA zone to preview.';
+        }
+        return Text(preview);
+      },
+    ),
+    const SizedBox(height: 16),
+  ];
+
+  List<Widget> _details() => [
+    _field(description, 'Description', lines: 4),
+    DropdownButtonFormField<TaskStatus>(
+      initialValue: draft.status,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Status'),
+      items: TaskStatus.values
+          .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
+          .toList(),
+      onChanged: (s) => setState(() => draft.status = s!),
+    ),
+    const SizedBox(height: 16),
+    DropdownButtonFormField<TaskPriority>(
+      initialValue: draft.priority,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Priority'),
+      items: TaskPriority.values
+          .map(
+            (p) =>
+                DropdownMenuItem(value: p, child: Text('${p.name} priority')),
+          )
+          .toList(),
+      onChanged: (p) => setState(() => draft.priority = p!),
+    ),
+    const SizedBox(height: 24),
+    _field(estimate, 'Estimated minutes (optional)'),
+    const Text('An estimate is effort, not a calendar booking.'),
+    const SizedBox(height: 24),
+    Text('Tags', style: Theme.of(context).textTheme.titleLarge),
+    StreamBuilder<Workspace>(
+      stream: workspace,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Text('Tags could not be loaded. Your draft is kept.');
+        }
+        final tags = snapshot.data?.tags ?? <Tag>[];
+        return Wrap(
+          spacing: 8,
+          children: [
+            for (final tag in tags)
+              FilterChip(
+                label: Text(tag.name),
+                selected: draft.tagIds.contains(tag.id),
+                onSelected: (v) => setState(() {
+                  v ? draft.tagIds.add(tag.id) : draft.tagIds.remove(tag.id);
+                }),
+              ),
+            ActionChip(
+              label: const Text('New tag'),
+              avatar: const Icon(Icons.add),
+              onPressed: _newTag,
+            ),
+          ],
+        );
+      },
+    ),
+    const SizedBox(height: 24),
+    Text('Milestones', style: Theme.of(context).textTheme.titleLarge),
+    const Text('Each step is independent of task completion.'),
+    if (steps.isNotEmpty)
+      ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: steps.length,
+        onReorderItem: (from, to) =>
+            setState(() => steps.insert(to, steps.removeAt(from))),
+        itemBuilder: (_, i) => _step(i),
+      ),
+    TextButton.icon(
+      onPressed: () =>
+          setState(() => steps.add(_Step(const Milestone(title: '')))),
+      icon: const Icon(Icons.add),
+      label: const Text('Add milestone'),
+    ),
+    if (widget.task != null) ...[
+      const Divider(),
+      Text('Created: ${widget.task!.createdAt.toLocal()}'),
+      Text('Updated: ${widget.task!.updatedAt.toLocal()}'),
+      if (widget.task!.completedAt != null)
+        Text('Completed: ${widget.task!.completedAt!.toLocal()}'),
+    ],
+  ];
   final _zoneFocus = FocusNode();
 
   void _addReminder(ReminderRule rule) {
@@ -776,10 +875,70 @@ class _TaskEditorState extends State<TaskEditor> {
         ),
         const SizedBox(height: 16),
         if (repeatEnd == 'until')
-          _field(repeatUntil, 'Last date', hint: 'YYYY-MM-DD'),
+          _field(
+            repeatUntil,
+            'Last date',
+            hint: 'YYYY-MM-DD',
+            suffix: _dateSuffix(repeatUntil, 'Last date'),
+          ),
         if (repeatEnd == 'count')
           _field(repeatCount, 'Number of times (skipped ones count)'),
+        ..._nextDates(),
       ],
+    ];
+  }
+
+  /// The dates the rule as entered gives next, or nothing while it cannot be
+  /// read.
+  List<Widget> _nextDates() {
+    final RecurrenceSchedule schedule;
+    final int first;
+    try {
+      final due = _due();
+      final rule = _rule()!;
+      final rec = _recurrence;
+      final same =
+          rec != null &&
+          jsonEncode(rule.toJson()) == jsonEncode(rec.rule.toJson());
+      if (same) {
+        schedule = rec.schedule;
+        first = rec.ordinal + 1;
+      } else {
+        (schedule, _) = RecurrencePlan.segment(
+          rule: rule,
+          due: due,
+          from: rec,
+          dueChanged:
+              rec != null &&
+              jsonEncode(due.toJson()) != jsonEncode(widget.task!.due.toJson()),
+        );
+        first = 1;
+      }
+    } catch (_) {
+      return const [];
+    }
+    final next = upcomingDues(schedule, first, 3);
+    return [
+      Text(
+        next.isEmpty
+            ? 'Does not come again after this one.'
+            : 'Then ${next.map((d) => dueText(context, d)).join('; ')}',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      if (next.length == 3)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => showUpcomingDates(
+              context,
+              title: title.text.trim().isEmpty ? 'New task' : title.text.trim(),
+              schedule: schedule,
+              first: first,
+            ),
+            child: const Text('See next dates'),
+          ),
+        ),
+      const SizedBox(height: 16),
     ];
   }
 
@@ -790,9 +949,32 @@ class _TaskEditorState extends State<TaskEditor> {
       padding: const EdgeInsets.only(top: 12),
       child: Column(
         children: [
-          TextField(
-            controller: step.title,
-            decoration: InputDecoration(labelText: 'Milestone ${i + 1}'),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: step.title,
+                  decoration: InputDecoration(labelText: 'Milestone ${i + 1}'),
+                ),
+              ),
+              // The buttons below move a step without dragging.
+              ExcludeSemantics(
+                child: ReorderableDragStartListener(
+                  index: i,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Padding(
+                      key: ValueKey('drag-milestone-${i + 1}'),
+                      padding: const EdgeInsets.all(12),
+                      child: Icon(
+                        Icons.drag_indicator,
+                        color: context.tokens.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -827,10 +1009,13 @@ class _TaskEditorState extends State<TaskEditor> {
               ),
               IconButton(
                 tooltip: 'Remove milestone ${i + 1}',
-                onPressed: () => setState(() {
-                  steps.removeAt(i);
-                  step.title.dispose();
-                }),
+                onPressed: () {
+                  setState(() => steps.removeAt(i));
+                  // Its field is still on screen until the next frame.
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => step.title.dispose(),
+                  );
+                },
                 icon: const Icon(Icons.remove_circle_outline),
               ),
             ],
