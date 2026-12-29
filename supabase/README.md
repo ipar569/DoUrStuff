@@ -44,8 +44,9 @@ be undone. Production use needs the project owner's authorization each time.
 6. Repeat step 3: it returns no row. Backups of the database keep the data
    until they expire; tell the user when that is.
 
-On each device the account then asks for sign-in and keeps its local tasks
-until the user signs out and removes them there.
+A device with a sign-in that is still valid then says that the account was
+deleted; one whose sign-in has to be renewed asks for sign-in. Either way
+its local tasks stay until the user signs out and removes them there.
 
 ## Deleted-content cleanup (migration 022)
 

@@ -531,6 +531,14 @@ void main() {
           await reminders.reconcile();
           expect(notifier.log, isEmpty);
           expect(scheduled(), ['In the account']);
+          // Left by a process that ended before the account had opened.
+          await notifier.schedule(
+            id: 7,
+            atUtc: soon,
+            title: 'On this device',
+            body: '',
+            payload: '',
+          );
           await session.restore();
           expect(session.profile, isNotNull);
           await session.reminders!.reconcile();

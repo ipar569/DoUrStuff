@@ -315,7 +315,12 @@ final class ReminderReconciler {
     }
     if (verify) {
       try {
-        for (final id in await notifier.pendingIds() ?? const <int>{}) {
+        // An OS that cannot list them may hold any this app numbered:
+        // the planned ones, after those already shown.
+        final held =
+            await notifier.pendingIds() ??
+            {for (var id = 1; id <= 2 * ReminderPlanner.limit; id++) id};
+        for (final id in held) {
           if (!used.contains(id)) await notifier.cancel(id);
         }
       } on Object {

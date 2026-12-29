@@ -494,7 +494,7 @@ when it last completed, how many changes wait on this device, and **Sync
 now**.
 
 **Sign-out.** The dialog says how many changes have not been sent. By
-default the account's file stays on the device. "Remove this account's tasks
+default the account's file stays on the device. "Remove the account's tasks
 from this device" deletes that profile's folder after the account is
 closed; unsent changes are then lost, and the dialog says so. The server
 copy is not affected: deleting that is a
@@ -505,7 +505,9 @@ guest profile's registrations and plans the account's; sign-out does the
 reverse. Device settings such as "reminders on" are shared.
 
 **Backup.** An account can be exported. Restoring into an account is not
-offered; restore into the guest profile, then copy.
+offered. Restoring into the guest profile and copying from there works only
+for an account that this guest profile was not copied to yet, and never
+brings back a task that was deleted in the account.
 
 Not done: sign-in in release builds (R1), deleting an account from the app,
 copying back from an account to the guest profile.
@@ -712,8 +714,9 @@ event) and exits; every other launch starts as before. The scheme must be
 registered for the executable by hand, as in the
 [receiver procedure](../verification/native-callback-routing.md).
 
-The guest profile is read only when the user asks to
-[copy its tasks](#account-features-b3), and is never changed by that. The
+The guest profile is read on this device to see whether a
+[copy](#account-features-b3) can be offered. It is copied only when the user
+asks, and is never changed by that. The
 account profile has its own file and starts empty. Sign-out shows the guest profile first, then
 closes the account; its file stays. At start a kept session opens the
 account at once, with no request to the Auth server (see

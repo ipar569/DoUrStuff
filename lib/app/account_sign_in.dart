@@ -48,8 +48,8 @@ typedef BrowserLauncher = Future<bool> Function(Uri url);
 
 /// The guest app's link to one account: sign-in, the callback, the opened
 /// account profile with its worker, and sign-out. An account has its own
-/// profile file. The guest profile is read only by the one-time copy the
-/// user asks for, after a preview.
+/// profile file. The guest profile is read here to see whether a copy can be
+/// offered, and copied only when the user asks, after a preview.
 final class AccountSession extends ChangeNotifier {
   AccountSession(
     this._profiles, {

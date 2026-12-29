@@ -86,6 +86,11 @@ the device run, the first three with tests:
   with too many steps is refused when saved, not when completed; the client
   also checks an occurrence's date.
 
+A second review, of the fixes at `3a2508a`, confirmed them and found nothing
+blocking. After it, and after the device run: notifications left by an
+earlier process are also cancelled by number where the OS cannot list them
+(tested), and four statements in the docs were corrected.
+
 Known limits: those in [protocol v3](../architecture/account-protocol-v3.md#limits);
 completing the same occurrence on two devices asks about the completion time;
 the change log keeps deleted text until its 180-day retention, as before;
