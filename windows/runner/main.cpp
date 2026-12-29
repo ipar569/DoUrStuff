@@ -12,19 +12,22 @@
 #include "flutter_window.h"
 #include "utils.h"
 
-// The development sign-in redirect (lib/app/account_sign_in.dart).
-static const char kSignInCallback[] = "app.dourstuff.probe://";
+// The sign-in redirects of release and debug builds (SignInBuild in
+// lib/app/account_sign_in.dart). The app itself ignores the other build's.
+static const std::string kSignInCallbacks[] = {"app.dourstuff.dourstuff://",
+                                               "app.dourstuff.probe://"};
 
 // True when the only argument is a sign-in callback, as the shell passes it
-// for the registered development scheme.
+// for a registered scheme.
 static bool IsSignInCallback(const std::vector<std::string>& arguments) {
   if (arguments.size() != 1) return false;
-  const size_t length = sizeof(kSignInCallback) - 1;
-  if (arguments[0].size() < length) return false;
-  std::string scheme = arguments[0].substr(0, length);
-  std::transform(scheme.begin(), scheme.end(), scheme.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return scheme == kSignInCallback;
+  for (const std::string& callback : kSignInCallbacks) {
+    std::string scheme = arguments[0].substr(0, callback.size());
+    std::transform(scheme.begin(), scheme.end(), scheme.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (scheme == callback) return true;
+  }
+  return false;
 }
 
 // One event per executable path: the link plugin forwards only to a window
@@ -48,8 +51,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // the sign-in record and the account profile. The first instance of this
   // executable creates the event and signals it once its window (and the
   // link plugin) exists. Any other launch starts as before. Never resend an
-  // ambiguous delivery. Built in every mode, so release CI compiles it; only
-  // debug builds with the flag act on the link.
+  // ambiguous delivery. Only a build that names a backend acts on the link.
   HANDLE ready =
       ::CreateEventW(nullptr, TRUE, FALSE, ReadyEventName().c_str());
   const bool primary = ready && ::GetLastError() != ERROR_ALREADY_EXISTS;

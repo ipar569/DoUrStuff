@@ -58,14 +58,14 @@ Future<void> main() async {
       preview.worker.resume();
       return;
     }
-    // The backend this build names, if any. Only a debug build that names one
+    // The backend this build names, if any. Only a build that names one
     // offers sign-in; every other build runs as a guest. An unusable value is
     // reported by name only and never stops the app.
     final sync = SyncBuildConfig.fromEnvironment();
     if (sync.problem != null) {
       debugPrint('Sync not configured: ${sync.problem}');
     }
-    final signIn = DevelopmentSignIn.fromEnvironment(sync);
+    final signIn = sync.config;
     final profileDirectory = Directory(
       path.join(directory.path, 'profiles', 'guest'),
     );

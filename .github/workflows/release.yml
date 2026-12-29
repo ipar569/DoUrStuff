@@ -10,12 +10,14 @@ concurrency:
 jobs:
   quality:
     uses: ./.github/workflows/quality.yml
+  backend:
+    uses: ./.github/workflows/backend.yml
   build:
     uses: ./.github/workflows/native-builds.yml
     with:
       release: true
   draft:
-    needs: [quality, build]
+    needs: [quality, backend, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-artifacts

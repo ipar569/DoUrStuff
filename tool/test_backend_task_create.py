@@ -9,6 +9,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 from test_backend_apply import Fixture, observed, predecessor, uid
 from test_backend_foundation import Backend, literal, require, sql
@@ -59,7 +60,7 @@ def main():
     parser.add_argument("--supabase", default="supabase")
     parser.add_argument("--wire-output", type=Path)
     args = parser.parse_args()
-    subprocess.run(["python", str(Path(__file__).with_name("local_backend.py"))], check=True)
+    subprocess.run([sys.executable, str(Path(__file__).with_name("local_backend.py"))], check=True)
     backend = Backend(args.supabase)
     epoch = sql("select server_epoch from sync_private.backend_state;")
     passed = 0
