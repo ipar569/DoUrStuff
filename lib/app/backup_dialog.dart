@@ -96,14 +96,43 @@ class _BackupDialogState extends State<BackupDialog> {
     }
   }
 
+  /// Shows what [next] would do. Only a preview that is shown can be restored.
+  Future<void> choose(RestoreChoice next) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      failure = null;
+    });
+    try {
+      final preview = await importer!.previewBackup(
+        pending!,
+        onDifferent: next,
+      );
+      if (mounted) {
+        setState(() {
+          choice = next;
+          plan = preview;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => failure = 'The backup could not be read. Nothing was changed.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> restore() async {
     if (busy) return;
     final document = pending!;
-    if (choice == RestoreChoice.replace &&
+    if (plan!.replaced > 0 &&
         !await confirmDialog(
           context,
           'Replace what is here?',
-          '${_count(plan!.different, 'item')} on this device will take the '
+          '${_count(plan!.replaced, 'item')} on this device will take the '
               "backup's content. This cannot be undone. Save a backup first "
               'if you may want the current version back.',
           'Replace',
@@ -222,7 +251,7 @@ class _BackupDialogState extends State<BackupDialog> {
             RadioGroup<RestoreChoice>(
               groupValue: choice,
               onChanged: (v) {
-                if (!busy && v != null) setState(() => choice = v);
+                if (v != null) choose(v);
               },
               child: Column(
                 children: [
@@ -255,6 +284,13 @@ class _BackupDialogState extends State<BackupDialog> {
               ),
             ),
           ],
+          if (choice == RestoreChoice.replace && p.different > p.replaced)
+            Text(
+              '${_count(p.different - p.replaced, 'item')} cannot be replaced, '
+              'because another one here has the same tag name or the same '
+              'steps. What is here stays.',
+              style: TextStyle(color: context.tokens.muted),
+            ),
           if (progress != null) ...[
             const SizedBox(height: 12),
             LinearProgressIndicator(
@@ -269,16 +305,14 @@ class _BackupDialogState extends State<BackupDialog> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (p.added > 0 || choice != RestoreChoice.keep)
+              if (p.added + p.replaced + p.copied > 0)
                 FilledButton(
                   onPressed: busy ? null : restore,
                   child: Text(switch (choice) {
-                    RestoreChoice.keep => 'Add ${_count(p.added, 'item')}',
-                    RestoreChoice.replace =>
-                      'Replace ${p.different}'
+                    RestoreChoice.replace when p.replaced > 0 =>
+                      'Replace ${p.replaced}'
                           '${p.added > 0 ? ' and add ${p.added}' : ''}',
-                    RestoreChoice.copy =>
-                      'Add ${_count(p.added + p.tasks.different + p.views.different, 'item')}',
+                    _ => 'Add ${_count(p.added + p.copied, 'item')}',
                   }),
                 ),
               TextButton(

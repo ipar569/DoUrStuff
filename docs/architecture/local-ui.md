@@ -61,7 +61,7 @@ starts in the device's zone.
 - Completing a task animates its check mark; nothing moves when the device
   asks for reduced motion.
 - On Android a row swipes right to complete and left to move it to another
-  date. Every gesture has a button or menu entry that does the same.
+  date. Every gesture has a button, menu entry or editor field that does the same.
 - Drag to reorder applies to a task's steps, beside the move buttons. Tasks
   have no manual order: that would need a new synced field, so it is not
   part of this batch.

@@ -1,4 +1,6 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/calendar_projection.dart';
 import '../domain/task.dart';
@@ -82,25 +84,18 @@ class _CalendarViewState extends State<CalendarView> {
       ),
     );
     final faded = Opacity(opacity: 0.4, child: child);
-    final touch = switch (Theme.of(context).platform) {
-      TargetPlatform.android || TargetPlatform.iOS => true,
-      _ => false,
-    };
-    return touch
-        ? LongPressDraggable<Task>(
-            data: task,
-            dragAnchorStrategy: pointerDragAnchorStrategy,
-            feedback: feedback,
-            childWhenDragging: faded,
-            child: child,
-          )
-        : Draggable<Task>(
-            data: task,
-            dragAnchorStrategy: pointerDragAnchorStrategy,
-            feedback: feedback,
-            childWhenDragging: faded,
-            child: child,
-          );
+    // By pointer, not by platform: a Windows computer can have both.
+    return _TouchDraggable(
+      data: task,
+      feedback: feedback,
+      childWhenDragging: faded,
+      child: _MouseDraggable(
+        data: task,
+        feedback: feedback,
+        childWhenDragging: faded,
+        child: child,
+      ),
+    );
   }
 
   /// A day that takes a dropped task.
@@ -332,6 +327,10 @@ class _CalendarViewState extends State<CalendarView> {
                 child: Text(
                   '${at == null ? '' : '${_two(at.hour)}:${_two(at.minute)} '}'
                   '${e.task.title}${e.projected ? ' (repeats)' : ''}',
+                  // The line through it is not read out.
+                  semanticsLabel: closed
+                      ? '${e.task.title}, ${e.task.status.label}'
+                      : null,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -677,4 +676,48 @@ class _CalendarViewState extends State<CalendarView> {
       ),
     );
   }
+}
+
+class _MouseDraggable extends Draggable<Task> {
+  const _MouseDraggable({
+    required super.data,
+    required super.feedback,
+    required super.childWhenDragging,
+    required super.child,
+  }) : super(dragAnchorStrategy: pointerDragAnchorStrategy);
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) => ImmediateMultiDragGestureRecognizer(
+    supportedDevices: const {PointerDeviceKind.mouse},
+  )..onStart = onStart;
+}
+
+/// Starts after a long press, because a plain touch drag scrolls.
+class _TouchDraggable extends Draggable<Task> {
+  const _TouchDraggable({
+    required super.data,
+    required super.feedback,
+    required super.childWhenDragging,
+    required super.child,
+  }) : super(dragAnchorStrategy: pointerDragAnchorStrategy);
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) =>
+      DelayedMultiDragGestureRecognizer(
+          supportedDevices: {
+            for (final kind in PointerDeviceKind.values)
+              if (kind != PointerDeviceKind.mouse &&
+                  kind != PointerDeviceKind.trackpad)
+                kind,
+          },
+        )
+        ..onStart = (position) {
+          final drag = onStart(position);
+          if (drag != null) HapticFeedback.selectionClick();
+          return drag;
+        };
 }

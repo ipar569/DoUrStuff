@@ -121,12 +121,14 @@ final class AccountRecurrence {
   }.contains((task.values['status_group'] as Map?)?['status']);
 
   /// Whether every group still has the value it was created with: one
-  /// operation, or one accepted revision, supplied them all.
+  /// operation, or one accepted revision, supplied them all. Deleting it and
+  /// taking that back leaves its content as it was, so existence is no change.
   static bool _untouched(AccountProjection entity) =>
       {
         for (final group in entity.values.keys)
-          entity.pendingSources[group] ??
-              entity.accepted?.fields[group]?.revision.toString(),
+          if (group != 'existence')
+            entity.pendingSources[group] ??
+                entity.accepted?.fields[group]?.revision.toString(),
       }.length ==
       1;
 

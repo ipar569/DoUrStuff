@@ -1405,11 +1405,9 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
             ? null
             : await _store.undoTarget(proposal.operation);
         if (target == null) {
-          throw StateError(
-            proposal != null && proposal.outcomes.isEmpty
-                ? 'Undo is available once the deletion has synced.'
-                : 'Deletion changed; undo is no longer available.',
-          );
+          throw proposal != null && proposal.outcomes.isEmpty
+              ? UndoNotReady('Undo is available once the deletion has synced.')
+              : StateError('Deletion changed; undo is no longer available.');
         }
         targets.add(target);
       }

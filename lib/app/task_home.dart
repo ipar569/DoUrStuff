@@ -225,6 +225,10 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // Another profile may open here: an undo for this one must not stay.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_messenger?.mounted ?? false) _shown?.close();
+    });
     widget.requests?.removeListener(_serve);
     subscription.cancel();
     timer.cancel();
@@ -236,17 +240,31 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// The message on screen. It outlives this widget, because the messenger
+  /// belongs to the app.
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _shown;
+  ScaffoldMessengerState? _messenger;
+
   void message(String text, {VoidCallback? undo}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = _messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final shown = _shown = messenger.showSnackBar(
       SnackBar(
         content: Text(text),
         action: undo == null
             ? null
-            : SnackBarAction(label: 'Undo', onPressed: undo),
+            : SnackBarAction(
+                label: 'Undo',
+                onPressed: () {
+                  if (mounted) undo();
+                },
+              ),
       ),
     );
+    shown.closed.whenComplete(() {
+      if (identical(_shown, shown)) _shown = null;
+    });
   }
 
   Future<void> run(
@@ -258,6 +276,9 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       message(success);
     } on UnsupportedError catch (e) {
       message(e.message ?? 'Not available.');
+    } on UndoNotReady catch (e) {
+      // Nothing was changed, so Undo stays available.
+      message(e.message, undo: () => run(action, success: success));
     } catch (error, stack) {
       reportFailure('task change', error, stack);
       message('Change could not be saved. Please try again.');
@@ -269,8 +290,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       : QuickAdd.parse(title.text, DateTime.now(), date: captureDate);
 
   /// The due value the capture form would save.
-  Due _captureDue(QuickAdd parsed) {
-    final date = captureDate ?? parsed.date;
+  Due _captureDue(QuickAdd parsed, [CivilDate? chosen]) {
+    final date = chosen ?? parsed.date;
     if (date == null) return const Due.none();
     return parsed.time == null
         ? Due.date(date)
@@ -289,6 +310,36 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     return null;
   }
 
+  Future<void> _saveParsed(QuickAdd parsed, [CivilDate? chosen]) async {
+    final due = _captureDue(parsed, chosen);
+    final tagIds = <String>{
+      for (final name in parsed.tags)
+        _tagNamed(name)?.id ?? await widget.repository.saveTag(name),
+    };
+    await widget.repository.saveTask(
+      TaskDraft(
+        title: parsed.title,
+        due: due,
+        priority: parsed.priority ?? TaskPriority.none,
+        tagIds: tagIds.toList(),
+      ),
+    );
+  }
+
+  /// Adds a task typed in the palette. The capture form, which can hold a
+  /// draft of its own, is left alone.
+  Future<void> addTyped(String text) async {
+    try {
+      await _saveParsed(QuickAdd.parse(text, DateTime.now()));
+      message('Task saved on this device.');
+    } catch (error, stack) {
+      reportFailure('palette add', error, stack);
+      if (!mounted) return;
+      message('Could not save. Your text is kept here. Try again.');
+      await edit(null, draft: TaskDraft(title: text));
+    }
+  }
+
   Future<void> capture() async {
     if (saving) {
       reportIgnored('quick add', 'an earlier save is still running');
@@ -304,18 +355,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       error = null;
     });
     try {
-      final tagIds = <String>{
-        for (final name in parsed.tags)
-          _tagNamed(name)?.id ?? await widget.repository.saveTag(name),
-      };
-      await widget.repository.saveTask(
-        TaskDraft(
-          title: parsed.title,
-          due: _captureDue(parsed),
-          priority: parsed.priority ?? TaskPriority.none,
-          tagIds: tagIds.toList(),
-        ),
-      );
+      await _saveParsed(parsed, captureDate);
       if (mounted) {
         title.clear();
         captureDate = null;
@@ -358,7 +398,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (parsed.hasDetails) ...[
-            if (_captureDue(parsed) case final due
+            if (_captureDue(parsed, captureDate) case final due
                 when due.kind != 'none' && showDue)
               part(
                 Icons.event_outlined,
@@ -470,6 +510,17 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
           .where((t) => t.id == id)
           .firstOrNull;
 
+  /// What came after an occurrence that was closed: its rule may have ended.
+  Future<String> _following(Task task) async =>
+      (await widget.repository.watchTasks().first).any(
+        (t) =>
+            t.id != task.id &&
+            t.status.isOpen &&
+            t.recurrence?.seriesId == task.recurrence?.seriesId,
+      )
+      ? 'The next one was added.'
+      : 'It was the last one.';
+
   /// Puts back what [task] was before it was closed, moved or skipped, unless
   /// it changed again since [after]. Reopening an occurrence takes back the
   /// next one it added.
@@ -487,7 +538,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
   /// Runs one change of [task] and offers to undo exactly that change.
   Future<void> _change(
     Task task,
-    String done,
+    FutureOr<String> Function() done,
     Future<void> Function() action, {
     String failed = 'Change could not be saved. Please try again.',
   }) async {
@@ -498,7 +549,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       // Read committed state before offering a guarded undo.
       final after = await _fresh(task.id);
       message(
-        done,
+        await done(),
         undo: after == null ? null : () => run(() => _putBack(task, after)),
       );
     } on UnsupportedError catch (e) {
@@ -514,7 +565,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
 
   Future<void> toggle(Task task) => _change(
     task,
-    'Status saved.',
+    () => 'Status saved.',
     () => widget.repository.setCompleted(
       task.id,
       completed: task.status != TaskStatus.completed,
@@ -523,7 +574,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
 
   Future<void> skip(Task task) => _change(
     task,
-    'Occurrence skipped. The next one was added.',
+    () async => 'Occurrence skipped. ${await _following(task)}',
     () => widget.repository.skipOccurrence(task.id),
   );
 
@@ -547,7 +598,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         .formatMediumDate(DateTime(day.year, day.month, day.day));
     return _change(
       task,
-      task.recurrence == null
+      () => task.recurrence == null
           ? 'Moved to $label.'
           : 'Only this occurrence moved to $label.',
       () => widget.repository.saveTask(
@@ -608,7 +659,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       final skipped = await _fresh(task.id);
       final receipt = await widget.repository.deleteTasks([task.id]);
       message(
-        'Occurrence deleted. The next one was added.',
+        'Occurrence deleted. ${await _following(task)}',
         undo: skipped == null
             ? null
             : () => run(() async {
@@ -623,6 +674,31 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       busyTasks.remove(task.id);
       if (mounted) setState(() {});
     }
+  }
+
+  /// Deleting a reopened occurrence in an account shows the next one again,
+  /// which was made when it was first closed. The user was told the repeat
+  /// stops, so that one goes too. Returns what one Undo has to restore.
+  Future<DeleteReceipt> _stopRepeats(
+    Set<String> deleted,
+    List<Task> before,
+    DeleteReceipt receipt,
+  ) async {
+    final series = {
+      for (final t in before)
+        if (deleted.contains(t.id) && (t.recurrence?.isHead ?? false))
+          t.recurrence!.seriesId,
+    };
+    if (series.isEmpty) return receipt;
+    final known = {for (final t in before) t.id};
+    final shown = [
+      for (final t in await widget.repository.watchTasks().first)
+        if (!known.contains(t.id) && series.contains(t.recurrence?.seriesId))
+          t.id,
+    ];
+    if (shown.isEmpty) return receipt;
+    final more = await widget.repository.deleteTasks(shown);
+    return DeleteReceipt({...receipt.operations, ...more.operations});
   }
 
   Future<void> remove(Iterable<String> ids, {bool confirm = true}) async {
@@ -645,12 +721,20 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       }
     }
     try {
-      final receipt = await widget.repository.deleteTasks(keys);
+      final before = workspace?.tasks ?? const <Task>[];
+      var receipt = await widget.repository.deleteTasks(keys);
       if (mounted) {
         setState(() {
           selected.clear();
           selecting = false;
         });
+      }
+      try {
+        receipt = await _stopRepeats(keys, before, receipt);
+      } catch (error, stack) {
+        reportFailure('stop repeating', error, stack);
+        message('Deleted, but the next occurrence is still here.');
+        return;
       }
       message(
         'Deleted ${keys.length} task${keys.length == 1 ? '' : 's'}.',
@@ -787,13 +871,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         context,
         tasks: workspace?.tasks ?? const [],
         onOpen: edit,
-        onAdd: (text) {
-          setState(() {
-            title.text = text;
-            literal = false;
-          });
-          capture();
-        },
+        onAdd: addTyped,
         commands: [
           PaletteCommand(
             'New task',

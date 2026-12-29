@@ -169,7 +169,9 @@ final class QuickAdd {
         return _plus(now, rel.toLowerCase() == 'today' ? 0 : 1);
       }
       if (m.namedGroup('week') case final name?) {
-        final weekday = _weekdays[name.toLowerCase()]!;
+        // Case-insensitive matching also accepts letters such as "ſ".
+        final weekday = _weekdays[name.toLowerCase()];
+        if (weekday == null) return null;
         // "friday" is the first one after today; "next friday" is the one in
         // the week that starts next Monday.
         if (m.namedGroup('next') != null) {
@@ -185,11 +187,12 @@ final class QuickAdd {
       if (m.namedGroup('iso') case final iso?) return CivilDate.parse(iso);
       final written = m.namedGroup('dm') ?? m.namedGroup('md')!;
       final numbers = RegExp(r'\d+').allMatches(written).toList();
-      final month =
-          _months[RegExp('[a-z]{3}', caseSensitive: false)
-              .allMatches(written)
-              .map((w) => w[0]!.toLowerCase())
-              .firstWhere(_months.containsKey)]!;
+      final month = RegExp('[a-z]{3}', caseSensitive: false)
+          .allMatches(written)
+          .map((w) => _months[w[0]!.toLowerCase()])
+          .nonNulls
+          .firstOrNull;
+      if (month == null) return null;
       final day = int.parse(numbers.first[0]!);
       if (numbers.length > 1) {
         return CivilDate(int.parse(numbers[1][0]!), month, day);

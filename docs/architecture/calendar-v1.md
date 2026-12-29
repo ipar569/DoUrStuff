@@ -31,7 +31,9 @@ Rows are the ordinary task rows, so completing, opening, snoozing, skipping
 and deleting work as in the list. **Add a task on** a day puts the cursor in
 quick capture with that day chosen. Dragging an open task to another day
 changes its due day and keeps its time and zone; **Move to date** in the task
-menu does the same. Both can be undone.
+menu does the same. The seven columns have no task menu: open the task there to
+change its date. A mouse drags at once; a finger drags after a long press.
+Both ways can be undone.
 
 ## Future occurrences of repeating tasks
 

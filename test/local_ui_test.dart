@@ -194,6 +194,30 @@ void main() {
       await close(t);
     });
 
+    testWidgets('adding a task leaves a half-typed draft and its date alone', (
+      t,
+    ) async {
+      size(t, 1100);
+      await app(t);
+      await t.enterText(captureField, 'A long half typed draft');
+      await tap(t, find.text('Due date'));
+      await tap(t, find.text('Tomorrow').last);
+      await ctrl(t, LogicalKeyboardKey.keyK);
+      final input = find.byKey(const ValueKey('palette'));
+      await t.enterText(input, 'zzz other !low');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      final added = (await tasks()).single;
+      expect((added.title, added.due.kind), ('zzz other', 'none'));
+      expect(added.priority, TaskPriority.low);
+      expect(find.text('A long half typed draft'), findsOneWidget);
+      await tap(t, find.text('Add task'));
+      final draft = (await tasks()).singleWhere((x) => x.id != added.id);
+      expect(draft.title, 'A long half typed draft');
+      expect(draft.due.date.toString(), '${day(1)}');
+      await close(t);
+    });
+
     testWidgets('scrolls to the chosen row and fits large text', (t) async {
       size(t, 390, 600);
       t.platformDispatcher.textScaleFactorTestValue = 2;
@@ -524,6 +548,55 @@ void main() {
       await close(t);
     });
 
+    testWidgets('the last occurrence does not promise another', (t) async {
+      for (final delete in [false, true]) {
+        await repo.saveTask(
+          TaskDraft(
+            title: 'Once',
+            due: Due.date(day(0)),
+            repeat: RecurrenceRule(
+              frequency: RecurrenceFrequency.daily,
+              count: 1,
+            ),
+          ),
+        );
+        await app(t);
+        if (delete) {
+          await menu(t, 'Delete task');
+          await tap(t, find.text('Delete only this occurrence'));
+          expect(
+            find.text('Occurrence deleted. It was the last one.'),
+            findsOneWidget,
+          );
+        } else {
+          await menu(t, 'Skip this occurrence');
+          expect(
+            find.text('Occurrence skipped. It was the last one.'),
+            findsOneWidget,
+          );
+          await repo.deleteTasks([(await tasks()).single.id]);
+        }
+        expect(await tasks(), isEmpty);
+        await close(t);
+      }
+    });
+
+    testWidgets('an undo does not outlive its profile', (t) async {
+      await daily();
+      Widget home(String key) => MaterialApp(
+        home: TaskHome(key: ValueKey(key), repository: repo),
+      );
+      await t.pumpWidget(home('one'));
+      await t.pumpAndSettle();
+      await menu(t, 'Skip this occurrence');
+      expect(find.text('Undo'), findsOneWidget);
+      await t.pumpWidget(home('two'));
+      await t.pumpAndSettle();
+      expect(find.text('Undo'), findsNothing);
+      expect(await tasks(), hasLength(2));
+      await close(t);
+    });
+
     testWidgets('the row lists later dates and says when the rule ends', (
       t,
     ) async {
@@ -703,6 +776,33 @@ void main() {
         await close(t);
       }, variant: TargetPlatformVariant.only(platform));
     }
+
+    testWidgets('a finger scrolls on Windows and drags after a long press', (
+      t,
+    ) async {
+      size(t, 1100, 1600);
+      final now = DateTime.now();
+      final from = CivilDate(now.year, now.month, 10);
+      final to = CivilDate(now.year, now.month, 20);
+      await repo.saveTask(TaskDraft(title: 'Drag me', due: Due.date(from)));
+      await calendar(t, 'Month');
+      await tap(t, find.byKey(ValueKey('day-$from')));
+      for (final (hold, expected) in [
+        (const Duration(milliseconds: 20), from),
+        (const Duration(milliseconds: 700), to),
+      ]) {
+        final gesture = await t.startGesture(
+          t.getCenter(find.text('Drag me').last),
+        );
+        await t.pump(hold);
+        await gesture.moveTo(t.getCenter(find.byKey(ValueKey('day-$to'))));
+        await t.pump();
+        await gesture.up();
+        await t.pumpAndSettle();
+        expect((await tasks()).single.due.date.toString(), '$expected');
+      }
+      await close(t);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     for (final width in [390.0, 1100.0]) {
       for (final scale in [1.0, 2.0]) {

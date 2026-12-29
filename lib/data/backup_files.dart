@@ -72,12 +72,24 @@ Future<String?> saveBackupAs(String json) async {
     ],
   );
   if (chosen == null) return null;
-  final target = path.extension(chosen.path).isEmpty
-      ? '${chosen.path}.json'
-      : chosen.path;
+  final target = await backupTarget(chosen.path);
   await replaceFile(File(target), json);
   return target;
 }
+
+/// The file to write for the path [chosen] in the save dialog. The dialog
+/// asked about replacing exactly that path, so when `.json` is added here a
+/// file that already has the longer name is not touched.
+Future<String> backupTarget(String chosen) async {
+  if (path.extension(chosen).isNotEmpty) return chosen;
+  var target = '$chosen.json';
+  for (var n = 2; await FileSystemEntity.type(target) != _missing; n++) {
+    target = '$chosen-$n.json';
+  }
+  return target;
+}
+
+const _missing = FileSystemEntityType.notFound;
 
 /// Writes [text] to [target], replacing it only once everything is written.
 Future<void> replaceFile(File target, String text) async {

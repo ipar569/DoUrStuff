@@ -971,4 +971,96 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });
+
+  testWidgets('undo of a skip, a move and a deletion in an account', (
+    tester,
+  ) async {
+    final server = FakeServer()..now = DateTime.now().toUtc();
+    Future<(AccountStore, AccountSyncWorker)> open() async {
+      final db = AppDatabase(
+        NativeDatabase.memory(setup: (db) => prepareSqlite(db, null)),
+      );
+      addTearDown(db.close);
+      await db.initializeProfile(AccountStore.profileId(owner));
+      final store = await AccountStore.open(db, owner);
+      final worker = AccountSyncWorker(
+        store: store,
+        transport: server,
+        serverEpoch: epoch,
+        schedule: FakeSchedule().call,
+      );
+      addTearDown(worker.close);
+      return (store, worker);
+    }
+
+    Future<void> sync(AccountSyncWorker worker) async {
+      worker.resume();
+      await worker.settled();
+    }
+
+    final (store, worker) = await open();
+    await sync(worker);
+    final repo = AccountTaskRepository(store, onCommitted: worker.kick);
+    final now = DateTime.now();
+    CivilDate day(int offset) =>
+        CivilDate.of(DateTime(now.year, now.month, now.day + offset));
+    final task = await repo.saveTask(
+      TaskDraft(
+        title: 'Water',
+        due: Due.date(day(0)),
+        repeat: RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      ),
+    );
+    await worker.settled();
+    await tester.pumpWidget(DoUrStuffApp(repository: repo));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+      // Closing the read's stream ends on the real event loop, which the
+      // test clock does not run; the message comes after two such reads.
+      for (var turn = 0; turn < 4; turn++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    Future<Task> only() async => (await repo.readWorkspace()).tasks.single;
+
+    await tap(find.byTooltip('Task actions'));
+    await tap(find.text('Skip this occurrence'));
+    expect((await repo.readWorkspace()).tasks, hasLength(2));
+    await tap(find.text('Undo'));
+    expect((await only()).status, TaskStatus.todo);
+    await worker.settled();
+
+    await tap(find.byTooltip('Task actions'));
+    await tap(find.text('Move to date…'));
+    await tap(find.text('Tomorrow').last);
+    expect((await only()).due.date.toString(), '${day(1)}');
+    await tap(find.text('Undo'));
+    expect((await only()).due.date.toString(), '${day(0)}');
+    await worker.settled();
+
+    // Offline: the reason is shown and Undo stays until it can work.
+    worker.suspend();
+    await tap(find.byTooltip('Task actions'));
+    await tap(find.text('Delete task'));
+    await tap(find.text('Delete this and stop repeating'));
+    expect((await repo.readWorkspace()).tasks, isEmpty);
+    await tap(find.text('Undo'));
+    expect(
+      find.text('Undo is available once the deletion has synced.'),
+      findsOneWidget,
+    );
+    expect((await repo.readWorkspace()).tasks, isEmpty);
+    await sync(worker);
+    await tap(find.text('Undo'));
+    expect((await only()).id, task.id);
+    expect((await only()).recurrence!.isHead, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
 }

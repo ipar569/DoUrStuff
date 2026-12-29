@@ -50,4 +50,12 @@ void main() {
     QuickAdd.parse('in 3 mar 1 at 5 #a! ' * 25, now);
     expect(watch.elapsedMilliseconds, lessThan(500));
   });
+
+  test('letters that only match case-insensitively stay in the title', () {
+    final now = DateTime(2026, 12, 29, 12);
+    for (final text in ['x \u017Funday', 'x 3 \u017Fep', 'x \u017Fep 3']) {
+      final parsed = QuickAdd.parse(text, now);
+      expect((parsed.title, parsed.date), (text, null));
+    }
+  });
 }

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -24,7 +25,13 @@ class MainActivity : FlutterActivity() {
         // A recreated or reopened activity still holds the intent it was
         // first started with, which was already served.
         val again = Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
-        if (savedInstanceState == null && (intent?.flags ?: 0) and again == 0) keepShared(intent)
+        if (savedInstanceState == null && (intent?.flags ?: 0) and again == 0) {
+            keepShared(intent)
+        } else if (intent?.action?.startsWith("SELECT_") == true) {
+            // The notification plugin reads its intent again too, and a snooze
+            // would run a second time. A new tap comes through onNewIntent.
+            intent = Intent(Intent.ACTION_MAIN)
+        }
         super.onCreate(savedInstanceState)
     }
 
@@ -102,28 +109,57 @@ class MainActivity : FlutterActivity() {
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
-        val (result, text) = saving ?: return
-        saving = null
         val uri = data?.data
+        val waiting = saving
+        if (waiting == null) {
+            // The app was closed while the picker was open, and the text to
+            // write went with it.
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                thread { deleteIfNew(uri, size(uri)) }
+                Toast.makeText(this, R.string.backup_not_saved, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        val (result, text) = waiting
+        saving = null
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
             return
         }
         // The chosen place can be a slow or remote provider.
         thread {
+            val before = size(uri)
             val name = try {
                 write(uri, text)
             } catch (_: Exception) {
-                // Never leave an incomplete file that looks like a backup.
-                try {
-                    DocumentsContract.deleteDocument(contentResolver, uri)
-                } catch (_: Exception) {
-                }
+                deleteIfNew(uri, before)
                 null
             }
             runOnUiThread {
                 if (name == null) result.error("unwritten", null, null) else result.success(name)
             }
+        }
+    }
+
+    /** The size of a document in bytes, or null when it is not known. */
+    private fun size(uri: Uri): Long? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Removes a document that was empty [before], so it was just created and
+     * holds at most part of a backup. The user can also have picked an older
+     * backup to overwrite, which must not be deleted; nor when unsure.
+     */
+    private fun deleteIfNew(uri: Uri, before: Long?) {
+        if (before != 0L) return
+        try {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        } catch (_: Exception) {
         }
     }
 

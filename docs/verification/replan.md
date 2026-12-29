@@ -20,7 +20,7 @@ dependency change. Behaviour and limits are in
 | --- | --- |
 | `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib` | 0 changed |
 | `flutter analyze --no-pub` | No issues |
-| `flutter test --no-pub` | 706 passed |
+| `flutter test --no-pub` | 717 passed |
 | `flutter test --no-pub tool/render_preview.dart tool/render_calendar.dart` | 28 renders: home, editor, filters and week at 390, 800 and 1100 px in both themes, plus the four calendar images; a selection inspected |
 | `flutter build apk --debug`, `flutter build windows --release` | Both built |
 
@@ -40,6 +40,16 @@ schema change.
 Found by the tests: on Android the completion animation never ran, because
 the row lost its swipe wrapper when it closed; and Enter in the palette could
 run the previous result when it came right after typing. Both fixed.
+
+Independent review of the first head (`ec5975d`) found four major and eight
+minor faults; all are fixed, with tests except where only a device can show
+it. Major: a failed Android save could delete an older backup picked for
+overwriting; on Windows an added `.json` could replace a file the dialog had
+not asked about; a notification's snooze could run again after Android
+recreated the app; and adding a task in the palette erased a half-typed one.
+The Android fixes are read and compiled only. A new test of undo in an
+account also showed that "stop repeating" brought back the next occurrence
+after an undone skip; the screen now deletes both, and Undo restores both.
 
 Not verified until B5: any emulator or installed device, so notification
 taps and the snooze button, sharing from another app, the Android save dialog,

@@ -1475,8 +1475,12 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     database.markTablesUpdated({database.sharedPreferences});
   });
   @override
-  Future<ImportPlan> previewBackup(BackupDocument backup) =>
-      database.transaction(() => _mergeBackup(backup, apply: false));
+  Future<ImportPlan> previewBackup(
+    BackupDocument backup, {
+    RestoreChoice onDifferent = RestoreChoice.keep,
+  }) => database.transaction(
+    () => _mergeBackup(backup, apply: false, onDifferent: onDifferent),
+  );
 
   @override
   Future<ImportPlan> importBackup(
@@ -1609,8 +1613,8 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
   }) async {
     final workspace = await _readWorkspace();
     final now = _now;
-    final replace = apply && onDifferent == RestoreChoice.replace;
-    final copy = apply && onDifferent == RestoreChoice.copy;
+    final replace = onDifferent == RestoreChoice.replace;
+    final copy = onDifferent == RestoreChoice.copy;
     var replaced = 0, copied = 0, handled = 0;
     final total =
         backup.tags.length +
@@ -1629,27 +1633,44 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
     };
     final tagMap = <String, String?>{};
     var tagsAdded = 0, tagsSame = 0, tagsDifferent = 0, tagsDeleted = 0;
+    // Tags that are here first, with every rename: a missing tag maps by name,
+    // and must see the names as they will be.
+    final renames = <String, String>{};
     for (final tag in backup.tags) {
-      step();
-      final clean = cleanTagName(tag.name);
-      final normalized = normalizedTagName(clean);
       if (tagRows[tag.id] == true) {
+        step();
         tagsDeleted++;
         tagMap[tag.id] = null;
       } else if (liveTags[tag.id] case final current?) {
+        step();
+        final clean = cleanTagName(tag.name);
         current.name == clean ? tagsSame++ : tagsDifferent++;
         tagMap[tag.id] = tag.id;
-        // Names are unique: one that another tag has now is not taken over.
-        if (replace &&
-            current.name != clean &&
-            (byName[normalized] ?? tag.id) == tag.id) {
-          byName
-            ..remove(normalizedTagName(cleanTagName(current.name)))
-            ..[normalized] = tag.id;
-          await saveTag(clean, id: tag.id);
-          replaced++;
-        }
-      } else if (byName[normalized] case final existing?) {
+        if (replace && current.name != clean) renames[tag.id] = clean;
+      }
+    }
+    // Names are unique: one that another tag has is not taken over. One rename
+    // can free the name another needs, so go on while any succeeds.
+    for (var again = true; again;) {
+      again = false;
+      for (final MapEntry(key: id, value: clean) in [...renames.entries]) {
+        final normalized = normalizedTagName(clean);
+        if ((byName[normalized] ?? id) != id) continue;
+        byName
+          ..remove(normalizedTagName(cleanTagName(liveTags[id]!.name)))
+          ..[normalized] = id;
+        if (apply) await saveTag(clean, id: id);
+        renames.remove(id);
+        replaced++;
+        again = true;
+      }
+    }
+    for (final tag in backup.tags) {
+      if (tagMap.containsKey(tag.id)) continue;
+      step();
+      final clean = cleanTagName(tag.name);
+      final normalized = normalizedTagName(clean);
+      if (byName[normalized] case final existing?) {
         tagsSame++;
         tagMap[tag.id] = existing;
       } else {
@@ -1887,13 +1908,17 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         series: workspace.series,
       );
       for (final (own, source) in changed) {
-        await _replaceTask(current, own, source);
+        if (apply) await _replaceTask(current, own, source);
         replaced++;
         step();
       }
     }
     if (copy) {
       for (final source in [for (final (_, s) in changed) s, ...clashing]) {
+        if (!apply) {
+          copied++;
+          continue;
+        }
         await _insertNewTask(
           domain.Task(
             id: _uuid.v4(),
@@ -1955,10 +1980,10 @@ class LocalTaskRepository implements domain.TaskRepository, BackupImporter {
         }
         viewsDifferent++;
         if (replace) {
-          await saveView(name, query, id: source.id);
+          if (apply) await saveView(name, query, id: source.id);
           replaced++;
         } else if (copy) {
-          await saveView(name, query);
+          if (apply) await saveView(name, query);
           copied++;
         }
       } else {

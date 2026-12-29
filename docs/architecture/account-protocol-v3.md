@@ -82,7 +82,9 @@ change log keeps earlier values until its own 180-day retention, as for v2.
   tag IDs in a template do. A client ignores what it cannot resolve.
 - Reopening an occurrence shows the reminders it already had.
 - Deleting a reopened occurrence shows the next one, which was already made.
-  In the guest profile that one is withdrawn and the series stops.
+  In the guest profile that one is withdrawn and the series stops. The task
+  screen deletes both when the user chose to stop repeating; another client
+  that deletes only the first still shows the next one.
 - After a new server epoch, a generated occurrence that another device sent
   first cannot be kept over it: only keep theirs is offered.
 - A template holds at most 24,000 bytes and 800 steps.

@@ -89,7 +89,9 @@ final class ImportPlan {
   });
   final ImportCount tasks, tags, views, series;
 
-  /// Different items that were replaced, or added as copies.
+  /// Different items that are replaced, or added as copies. Fewer than
+  /// [different] when an item cannot be: a tag whose name another tag has
+  /// now, or a task whose steps or reminders belong to another one.
   final int replaced, copied;
 
   /// Items a [RestoreChoice] applies to. Repeat rules are always kept.
@@ -99,8 +101,11 @@ final class ImportPlan {
 
 /// Implemented by repositories that can merge a validated backup.
 abstract interface class BackupImporter {
-  /// Computes the plan without changing anything.
-  Future<ImportPlan> previewBackup(BackupDocument backup);
+  /// Computes what [importBackup] would do, without changing anything.
+  Future<ImportPlan> previewBackup(
+    BackupDocument backup, {
+    RestoreChoice onDifferent = RestoreChoice.keep,
+  });
 
   /// Applies the merge in one transaction and returns what was done.
   /// [onProgress] is told how many of all items have been handled; nothing

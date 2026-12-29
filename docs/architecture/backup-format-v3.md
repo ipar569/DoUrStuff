@@ -93,6 +93,10 @@ otherwise in the restore dialog. The choice applies to the whole restore:
 | Use the backup's version | Takes the backup's content through an ordinary edit. A repeating occurrence keeps its status, rule and place in the series, so no other occurrence is added or withdrawn. Asks for confirmation | Takes the backup's name or settings |
 | Keep both | The backup's version is added as a new, plain task with new IDs | A view is added as a new one; a tag stays |
 
+The preview is recomputed for each choice. A tag cannot take back a name that
+another tag has now, and a task whose steps or reminders belong to another
+task has nothing to replace; the dialog counts these.
+
 Items deleted here stay deleted whatever is chosen. The dialog shows progress
 while it writes.
 

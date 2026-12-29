@@ -162,6 +162,101 @@ void main() {
     },
   );
 
+  /// What a restore did equals what the preview for that choice said.
+  void same(ImportPlan done, ImportPlan said) => expect(
+    [
+      done.added,
+      done.different,
+      done.replaced,
+      done.copied,
+      done.tags.added,
+      done.tags.same,
+    ],
+    [
+      said.added,
+      said.different,
+      said.replaced,
+      said.copied,
+      said.tags.added,
+      said.tags.same,
+    ],
+  );
+
+  for (final (a, c) in [('Zed', 'Alpha'), ('Alpha', 'Zed')]) {
+    test('a renamed tag never takes over tasks of another: $a, $c', () async {
+      // Elsewhere: tags A and C with a task each.
+      final otherDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(otherDb.close);
+      await otherDb.initializeProfile('guest');
+      final other = LocalTaskRepository(otherDb);
+      final tagA = await repo.saveTag(a);
+      final before = await backup();
+      await other.importBackup(before);
+      final tagC = await other.saveTag(c);
+      await other.saveTask(TaskDraft(title: 'Of A', tagIds: [tagA]));
+      await other.saveTask(TaskDraft(title: 'Of C', tagIds: [tagC]));
+      final doc = BackupCodec.decode(
+        BackupCodec.encode(
+          await other.readWorkspace(),
+          exportId: 'test',
+          exportedAt: DateTime.now(),
+        ),
+      );
+      // Here A was given C's name.
+      await repo.saveTag(c, id: tagA);
+      final said = await repo.previewBackup(
+        doc,
+        onDifferent: RestoreChoice.replace,
+      );
+      expect((await repo.readWorkspace()).tags.single.name, c);
+      same(
+        await repo.importBackup(doc, onDifferent: RestoreChoice.replace),
+        said,
+      );
+      final tasks = (await repo.readWorkspace()).tasks;
+      String tagOf(String title) =>
+          tasks.singleWhere((t) => t.title == title).tags.single.name;
+      expect((tagOf('Of A'), tagOf('Of C')), (a, c));
+    });
+  }
+
+  test('one rename can free the name another needs', () async {
+    final one = await repo.saveTag('One');
+    final two = await repo.saveTag('Two');
+    final doc = await backup();
+    await repo.saveTag('Three', id: two);
+    await repo.saveTag('Two', id: one);
+    final plan = await repo.importBackup(
+      doc,
+      onDifferent: RestoreChoice.replace,
+    );
+    expect(plan.replaced, 2);
+    final tags = {
+      for (final t in (await repo.readWorkspace()).tags) t.id: t.name,
+    };
+    expect(tags, {one: 'One', two: 'Two'});
+  });
+
+  test(
+    'the preview of every choice is what is done, and writes nothing',
+    () async {
+      final (original, doc) = await changed();
+      for (final (choice, titles) in [
+        (RestoreChoice.keep, ['Changed']),
+        (RestoreChoice.copy, ['Changed', 'Original']),
+        (RestoreChoice.replace, ['Original', 'Original']),
+      ]) {
+        final before = (await repo.readWorkspace()).tasks.length;
+        final said = await repo.previewBackup(doc, onDifferent: choice);
+        expect((await read(original.id)).title, 'Changed');
+        expect((await repo.readWorkspace()).tasks, hasLength(before));
+        same(await repo.importBackup(doc, onDifferent: choice), said);
+        final now = (await repo.readWorkspace()).tasks.map((t) => t.title);
+        expect([...now]..sort(), titles, reason: choice.name);
+      }
+    },
+  );
+
   test('replacing an occurrence keeps its series, place and status', () async {
     final first = await repo.saveTask(
       TaskDraft(
@@ -216,6 +311,18 @@ void main() {
       expect(seen.last.$2, 2);
       expect(seen.map((s) => s.$1), [1, 2], reason: choice.name);
     }
+  });
+
+  test('an added extension never hits a file nobody was asked about', () async {
+    final folder = await Directory.systemTemp.createTemp('dourstuff-test-');
+    addTearDown(() => folder.delete(recursive: true));
+    final chosen = '${folder.path}/mine';
+    expect(await backupTarget('$chosen.json'), '$chosen.json');
+    expect(await backupTarget(chosen), '$chosen.json');
+    await File('$chosen.json').writeAsString('old');
+    expect(await backupTarget(chosen), '$chosen-2.json');
+    // Chosen with its extension, the dialog has asked.
+    expect(await backupTarget('$chosen.json'), '$chosen.json');
   });
 
   test('a chosen file is replaced only when everything was written', () async {
