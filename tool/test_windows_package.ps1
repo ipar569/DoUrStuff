@@ -36,7 +36,7 @@ $certificate = New-Certificate 'CN=DoUrStuff'
 & $pack -Output "$work/first.msix" -Thumbprint $certificate.Thumbprint -Version 0.0.1.1
 & $pack -Output "$work/second.msix" -Thumbprint $certificate.Thumbprint -Version 0.0.1.2
 Assert-Fails 'installing an untrusted signature' { Add-AppxPackage "$work/first.msix" }
-Export-Certificate $certificate -FilePath "$work/publisher.cer" | Out-Null
+Export-Certificate -Cert $certificate -FilePath "$work/publisher.cer" | Out-Null
 Import-Certificate "$work/publisher.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 
 if (Test-Path $tasks) { throw 'This machine already has app data' }
