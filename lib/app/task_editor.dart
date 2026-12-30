@@ -686,8 +686,10 @@ class _TaskEditorState extends State<TaskEditor> {
     ),
     if (widget.task != null) ...[
       const Divider(),
-      Text('Created: ${widget.task!.createdAt.toLocal()}'),
-      Text('Updated: ${widget.task!.updatedAt.toLocal()}'),
+      if (widget.task!.createdAt != Task.unknownTime)
+        Text('Created: ${widget.task!.createdAt.toLocal()}'),
+      if (widget.task!.updatedAt != Task.unknownTime)
+        Text('Updated: ${widget.task!.updatedAt.toLocal()}'),
       if (widget.task!.completedAt != null)
         Text('Completed: ${widget.task!.completedAt!.toLocal()}'),
     ],

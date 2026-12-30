@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / 'build/app/outputs/flutter-apk/app-release.apk'
@@ -88,6 +89,9 @@ def main():
     require('CN=Android Debug' not in certificates, 'The APK is signed with the debug key')
     signer = re.search(r'certificate SHA-256 digest: (\w+)', certificates)
     require(signer, 'The APK has no signer')
+    with zipfile.ZipFile(APK) as apk:
+        abis = {n.split('/')[1] for n in apk.namelist() if n.startswith('lib/')}
+    require(abis == {'arm64-v8a'}, f'The APK has libraries for {sorted(abis)}, not only arm64-v8a')
 
     run([flutter, 'build', 'windows', '--release', '--no-pub', *defines])
     work = out.with_name(out.name + '.partial')

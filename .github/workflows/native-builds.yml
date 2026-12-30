@@ -44,6 +44,9 @@ jobs:
         run: flutter build apk --debug --target-platform android-arm64
       - if: ${{ inputs.release }}
         run: flutter build apk --release --target-platform android-arm64
+      - name: Refuse an APK that installs on phones it cannot run on
+        run: |
+          test "$(unzip -Z1 build/app/outputs/flutter-apk/app-*.apk 'lib/*' | cut -d/ -f2 | sort -u)" = arm64-v8a
       - if: ${{ !inputs.release }}
         name: Refuse a signed build without credentials
         run: |
@@ -59,6 +62,7 @@ jobs:
           rm android/key.properties "$RUNNER_TEMP/throwaway.jks"
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep 'CN=CI throwaway'
+          test "$(unzip -Z1 build/app/outputs/flutter-apk/app-release.apk 'lib/*' | cut -d/ -f2 | sort -u)" = arm64-v8a
           aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           "$aapt" dump xmltree --file AndroidManifest.xml build/app/outputs/flutter-apk/app-release.apk > manifest.txt
           grep -E 'android:scheme.*"app\.dourstuff\.dourstuff"' manifest.txt

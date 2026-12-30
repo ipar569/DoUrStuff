@@ -41,13 +41,6 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
   /// Called after each committed command, for a sync worker's `kick`.
   final void Function()? onCommitted;
 
-  /// A task this device has only downloaded carries no creation time: the
-  /// protocol does not replicate one.
-  static final unknownTime = DateTime.fromMillisecondsSinceEpoch(
-    0,
-    isUtc: true,
-  );
-
   static SyncEntity _entity(String id) => SyncEntity(SyncEntityKind.task, [id]);
   static SyncEntity _tagEntity(String id) =>
       SyncEntity(SyncEntityKind.tag, [id]);
@@ -659,8 +652,8 @@ final class AccountTaskRepository implements TaskRepository, ConflictReview {
         description: values['description'] as String? ?? '',
         status: status,
         priority: TaskPriority.values.byName(values['priority'] as String),
-        createdAt: view.createdHere ?? unknownTime,
-        updatedAt: view.lastLocalCommand ?? unknownTime,
+        createdAt: view.createdHere ?? Task.unknownTime,
+        updatedAt: view.lastLocalCommand ?? Task.unknownTime,
         completedAt: completed == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(completed, isUtc: true),

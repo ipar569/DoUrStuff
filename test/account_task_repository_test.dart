@@ -256,8 +256,8 @@ void main() {
     await until(() => seen.last.isNotEmpty, 'downloaded task shown');
     expect(seen.last, ['Shared/todo']);
     final downloaded = (await second.readWorkspace()).tasks.single;
-    expect(downloaded.createdAt, AccountTaskRepository.unknownTime);
-    expect(downloaded.updatedAt, AccountTaskRepository.unknownTime);
+    expect(downloaded.createdAt, Task.unknownTime);
+    expect(downloaded.updatedAt, Task.unknownTime);
 
     await second.saveTask(
       TaskDraft.from(downloaded)..title = 'Shared and renamed',
@@ -267,7 +267,7 @@ void main() {
     final edited = (await second.readWorkspace()).tasks.single;
     expect(
       edited.createdAt,
-      AccountTaskRepository.unknownTime,
+      Task.unknownTime,
       reason: 'an edit here is not a creation here',
     );
     expect(edited.updatedAt, start);
