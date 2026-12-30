@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dourstuff/app/app.dart';
+import 'package:dourstuff/app/task_editor.dart';
 import 'package:dourstuff/data/local/database.dart' hide Task;
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/domain/task.dart'
@@ -128,6 +129,29 @@ void main() {
       tester.widget<TextField>(capture).controller!.text,
       'Keep this draft',
     );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('before the first sync the editor says why and stays open', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    await db.initializeProfile('guest');
+    addTearDown(db.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TaskEditor(
+          repository: _NotSyncedYet(db),
+          draft: TaskDraft(title: 'Keep this draft'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save task'));
+    await tester.pumpAndSettle();
+    expect(find.text(FirstSyncPending.message), findsOneWidget);
+    expect(find.text('Keep this draft'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });

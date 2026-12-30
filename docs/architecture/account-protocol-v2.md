@@ -240,8 +240,8 @@ retained events at R alongside shadows/recovery; page limits are 200 of each and
 3 MiB combined serialized content. Manifest `record_count` counts all three lists.
 Capture version is immutable and checked on reads/reuse; legacy tokens cannot
 claim history completeness. Both versions share the three-capture/64 MiB limits
-and 24-hour expiry; a fourth capture replaces the oldest, unless that began
-less than five minutes ago. Client staging must still validate global counts/duplicates
+and 24-hour expiry; since migration 20261230000100 a fourth capture replaces the
+oldest, unless that began less than five minutes ago. Client staging must still validate global counts/duplicates
 and install accepted data atomically while preserving pending work.
 
 Status no-ops, equivalent changes and receipt retries do not create extra events;

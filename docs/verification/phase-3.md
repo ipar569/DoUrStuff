@@ -28,7 +28,7 @@ exists there.
 | Migration on the preserved local stack, after a dump | Applied; epoch unchanged |
 | `test_backend_` `foundation`, `snapshots`, `history`, `retention`, `resolved_content`, `recurrence`, each with the Dart wire rules, and `worker` | Passed |
 | `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
-| `flutter test --no-pub` | 722 passed, 1 skipped |
+| `flutter test --no-pub` | 723 passed, 1 skipped |
 
 Not run: the fixed app or the migration against the hosted project, and any
 device.

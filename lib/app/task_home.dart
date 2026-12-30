@@ -329,10 +329,11 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       await _saveParsed(QuickAdd.parse(text, DateTime.now()));
       message('Task saved on this device.');
     } catch (error, stack) {
-      reportFailure('palette add', error, stack);
+      final early = error is FirstSyncPending;
+      if (!early) reportFailure('palette add', error, stack);
       if (!mounted) return;
       message(
-        error is FirstSyncPending
+        early
             ? FirstSyncPending.message
             : 'Could not save. Your text is kept here. Try again.',
       );

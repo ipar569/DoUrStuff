@@ -76,7 +76,8 @@ the existing capture of the same history version. Both versions share the quota.
 Since migration 20261230000100 a fourth distinct capture removes the oldest
 one, which then reads as `snapshotExpired`; before, it was refused for up to
 24 hours, which kept a new device from its first sync. A capture begun in the
-last five minutes is never removed: when all three are that new, begin returns
+last five minutes is never removed (a download that reuses an older one can
+lose it and begins again): when all three are that new, begin returns
 `rateLimited`, as it does for an oversized capture. A failed begin removes
 nothing and leaves no partial pages.
 Begin removes that owner's expired captures and cascades only their pages.

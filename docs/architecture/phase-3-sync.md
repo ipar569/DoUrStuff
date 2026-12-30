@@ -269,8 +269,10 @@ never shows such a profile as fully synced.
 
 A file without a completed first sync takes no edits: a save fails with
 `FirstSyncPending`, which the screens explain. The server keeps three
-snapshots per account and replaces the oldest, so a new device waits at most
-minutes for its first one ([limits](account-recovery-audit.md)).
+snapshots per account. With migration 20261230000100 it replaces the oldest,
+so a new device waits minutes at most, unless the account is over the size
+limit; without it, up to 24 hours ([limits](account-recovery-audit.md)). The
+[handoff](../verification/phase-3.md) says which one the hosted project has.
 
 First sync depends on the device clock: a snapshot capture lasts 24 hours by
 the server's clock, and a device set more than that ahead treats every
