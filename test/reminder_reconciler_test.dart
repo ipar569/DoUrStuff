@@ -118,9 +118,7 @@ void main() {
   test('turning reminders off ends the report of an earlier refusal', () async {
     os.grantOnRequest = false;
     await reminders.setEnabled(true);
-    os.grantOnRequest = true;
-    await reminders.setEnabled(true);
-    os.allowed = false;
+    expect(os.allowed, isFalse);
     final status = await reminders.setEnabled(false);
     expect((status.enabled, status.permitted), (false, true));
   });

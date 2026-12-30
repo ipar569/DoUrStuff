@@ -13,7 +13,8 @@ Fixes the failed check of the
 [Android 13 session](#handoff--android-13-permission-and-talkback-s5-l3-31-december-2026).
 `ReminderReconciler` now remembers a refusal, and its later runs keep
 reporting it until notifications are allowed. It is kept in memory only:
-after a restart the dialog says "Off" until reminders are turned on again.
+after a restart or a change of profile (sign-in, sign-out) the dialog says
+"Off" until reminders are turned on again.
 
 | Check | Result |
 | --- | --- |
