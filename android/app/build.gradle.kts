@@ -29,7 +29,9 @@ if (signingFile.exists()) {
 
 // The app is only in the APK for the platforms it is built for, while a plugin
 // can bring its library for others. Android would install the APK there too,
-// and it would crash at start, so the other libraries are left out.
+// and it would crash at start, so the other libraries are left out. A build
+// split per ABI already does this, and Android refuses both settings together.
+val splitPerAbi = (findProperty("split-per-abi") as String?).toBoolean()
 val builtAbis = (findProperty("target-platform") as String?)?.split(",")?.map {
     when (it) {
         "android-arm" -> "armeabi-v7a"
@@ -69,7 +71,7 @@ android {
         // lib/app/account_sign_in.dart.
         manifestPlaceholders["signInScheme"] = "app.dourstuff.dourstuff"
         // Flutter has set all its platforms here by now.
-        if (builtAbis != null) {
+        if (builtAbis != null && !splitPerAbi) {
             ndk {
                 abiFilters.clear()
                 abiFilters.addAll(builtAbis)

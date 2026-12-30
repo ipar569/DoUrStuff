@@ -71,7 +71,8 @@ Found:
 
 Checks of the fixes: format and `flutter analyze --no-pub` clean,
 `flutter test --no-pub` 720 passed, 1 skipped; unsigned release builds for
-arm64 and x64 each name only their own platform. The fixed APK was not
+arm64 and x64 each name only their own platform. A `--split-per-abi`
+build gives one APK per platform, each with only its own libraries. The fixed APK was not
 installed.
 
 A session signed out without a connection stays on the server, as
