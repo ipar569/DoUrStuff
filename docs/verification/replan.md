@@ -5,6 +5,13 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 Android 13 and TalkBack — 31 December 2026
+
+On an Android 13 emulator with a debug-key build: a task was added, completed
+and undone with TalkBack, and reminders work once allowed. One check failed:
+after a refused permission the app does not say why reminders stay off.
+Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 signed 0.2.0+3 — 30 December 2026
 
 Built and signed once from `81aafa2` and installed on the PC over 0.2.0+2:

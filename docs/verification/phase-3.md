@@ -6,7 +6,50 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — signed 0.2.0+3 on the PC (R1, S5), 30 December 2026
+## Current handoff — Android 13 permission and TalkBack (S5, L3), 31 December 2026
+
+On a new Android 13 emulator (`google_apis_playstore`, x86_64, TalkBack
+14.2), with the 0.2.0+3 x86_64 build of `d13408f` signed with the debug key,
+as a guest. It is not the signed file.
+
+**One check failed:** after a refused permission the app does not say that
+notifications are blocked. The message is set, but closing Android's question
+resumes the app, and the recheck in `ReminderReconciler._reconcile` replaces
+it with "Off. No notifications are shown on this device." After a second
+refusal Android no longer asks, so the switch does nothing and gives no
+reason. Not fixed yet.
+
+| Check | Result |
+| --- | --- |
+| Turn reminders on | Android asks for permission |
+| Refuse | Reminders stay off. **Failed:** no reason given |
+| Refuse twice, then turn on again | Android does not ask. **Failed:** no reason given |
+| Allow in Android's settings, turn on again | Stays on |
+| Reminder at 00:08 with the app in the background | Posted at 00:09:21, within the delay Android gave the alarm (80 s) |
+| TalkBack: main screen | Every control has a spoken name, in reading order |
+| TalkBack: add a task | Added; "Task saved on this device" is spoken |
+| TalkBack: complete a task, then **Undo** | Undo is reached and works. This settles the bar that was sometimes missing from the screen dumps |
+| TalkBack: task editor with **More details** closed | Every control has a name. **More details** has two stops, and the first says only "Collapsed" (minor) |
+
+In a first attempt, Android recorded the permission as granted although
+**Don't allow** was tapped by script. The cause is not known; it did not
+happen again in the two later refusals, and the app followed Android's answer.
+
+Not run with TalkBack: the fields inside **More details**, the calendar and
+the dialogs.
+
+### Next
+
+1. Say why reminders stay off after a refusal, and check it again on this
+   emulator. With it, the two minor editor items: the double stop at **More
+   details** and the empty divider where unknown dates are hidden.
+2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+3. On the PC: add offline.
+4. Set a real Site URL in the hosted project.
+5. Publication, only when the owner authorizes it.
+
+## Handoff — signed 0.2.0+3 on the PC (R1, S5), 30 December 2026
 
 Built once from `main` at `81aafa2` with the owner, signed with the same keys
 as 0.2.0+2, and installed on the owner's PC over it. Nothing was published.
@@ -39,15 +82,6 @@ Not run:
   debug build on 22 December.
 - **Cancel** on GitHub's page: the app was already authorized, so GitHub
   returned at once without showing a page to cancel.
-
-### Next
-
-1. On the emulator: the Android 13+ permission and TalkBack, which need a
-   newer system image; and cancelling a sign-in, which needs the owner to
-   revoke the app's GitHub authorization first or use another account.
-2. On the PC: add offline.
-3. Set a real Site URL in the hosted project.
-4. Publication, only when the owner authorizes it.
 
 ## Handoff — the hosted project has the fix (S5), 30 December 2026
 
