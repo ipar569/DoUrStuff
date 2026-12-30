@@ -6,7 +6,82 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B5 preparation (S5, R1), 29 December 2026
+## Current handoff — B5 device session (S5, R1), 30 December 2026
+
+The [two-device session](../runbooks/two-device-testing.md) with the files
+built from `881db79` (0.2.0+2) against the owner's hosted Supabase project.
+Most of it ran, but **the phone's part did not**: the owner did the first
+steps on the phone and asked not to do every check by hand. With no USB
+debugging on the phone, the rest ran on an emulator. S5 therefore stays open.
+
+| Used | What it is |
+| --- | --- |
+| PC | The signed MSIX 0.2.0.2 on Windows 11 (10.0.26300), operated through the accessibility interface |
+| Phone | The signed APK on the owner's Samsung S22; Android version and time zone not recorded; steps done and reported by the owner |
+| Emulator | Android 11, x86_64. **Not the signed APK**, which cannot run there (below): an x86_64 release build of the same commit with a debug key |
+
+Fixed during setup: the GitHub provider had the app's name as its client ID,
+and the GitHub OAuth app had the app's own address in place of the project's
+callback.
+
+| Check | PC, signed | Phone, signed (owner's report) | Emulator, other build |
+| --- | --- | --- | --- |
+| Add offline, close, open | Not run | Passed; installing in flight mode not confirmed | Passed, installed without a network too |
+| Existing guest tasks at first start | Reported by the owner; not confirmed, because the package's sign-in folder shows a first start later than the report | – | – |
+| Sign in with GitHub; guest tasks not uploaded | Passed, same window; 0 tasks on the server | Passed | Passed |
+| Account opens after a restart | Passed (DPAPI) | Passed, offline (Keystore) | Passed |
+| Cancel on GitHub's page | Not run | Not confirmed | Not run; an expired attempt said so |
+| 20 changes, PC and emulator | Passed, both directions: 1.5 to 29.2 s | Not run | Passed |
+| Two edits to one task merge; two names ask once; **Keep mine** | Passed | Not run | Passed; only the emulator was offline |
+| Reminder, app open | Delivered on time; not seen on screen by the check | Not run | – |
+| Reminder, app closed; open it | Passed: shown in 1 s, the click started the app with the task | Not run | Passed: 9 to 69 s late |
+| Snooze 1 hour, app killed twice | – | Not run | Passed, one alarm, time unchanged |
+| Restart with a reminder waiting | – | Not run | Passed, 22 s late |
+| Share, swipes with Undo | – | Not run | Passed; the share was sent by adb, not from another app |
+| Backup to a new file and over a longer one, both opened again | – | Not run | Passed |
+| App killed with the file picker open | – | Not run | Passed: "not saved", no file left, older files unchanged |
+| Sign out with an unsent change, sign in | – | Not run | Passed: the count was shown, the change arrived |
+| Sign out and remove | – | Not run | Passed: file and alarms gone, guest task kept |
+
+The 20 times in seconds, in the runbook's order: 25.5, 9.8, 8.4, 8.2, 14.0,
+12.7, 14.0, 7.2, 14.2, 16.9, 10.9, 19.8, 19.5, 11.7, 4.8, 22.1, 1.5, 29.2,
+1.7, 25.8. Numbers 5 and 9 were read by reopening the task, so they include a
+few seconds of that. Number 12 was dragged on the emulator: the simulated
+mouse drag was not picked up on the PC, so a calendar drag there is not run.
+
+Not run or not confirmed anywhere: cancelling on GitHub's page, the Android
+13+ permission, TalkBack, and an upgrade (this is the first installed
+version). The **Undo** bar was visible but sometimes
+missing from Android's accessibility tree; check it with TalkBack.
+
+Found, not fixed:
+
+1. **The signed APK installs on phones it cannot run on.** It holds the app
+   for arm64 only, but a plugin adds a small library for x86_64 and
+   32-bit ARM, so Android accepts it there and it crashes at start (seen on
+   x86_64; 32-bit ARM has the same gap in the file). arm64 phones are not
+   affected. It needs an ABI filter and a check in CI, and so
+   a new build, before anyone else gets the file.
+2. A task made on another device shows "Created: 1970-01-01": the unknown
+   time is printed instead of hidden. "Updated" has the same fallback.
+3. When a sign-in attempt has expired at the server, the browser ends on
+   `http://localhost:3000`, the hosted project's default Site URL.
+
+A session signed out without a connection stays on the server, as
+[documented](../architecture/phase-3-sync.md). The test tasks were deleted.
+
+### Next
+
+1. Fix findings 1 and 2, and build and sign again.
+2. On the phone, with USB debugging: the rows marked not run or not
+   confirmed, starting with reminders, and the Android 13+ permission and
+   TalkBack. The new build over 0.2.0+2 also gives the upgrade check.
+3. On the PC: existing guest tasks at a first start, add offline, cancel a sign-in, see the reminder with the app
+   open, and drag in the calendar.
+4. Set a real Site URL in the hosted project (finding 3).
+5. Publication, only when the owner authorizes it.
+
+## Handoff — B5 preparation (S5, R1), 29 December 2026
 
 Branch `claude/b5-installed-acceptance` from `origin/main` at `53fd9c6`, PR 65.
 Everything of [B5](../proposals/2026-12-20-replan.md#batched-delivery-accepted-27-december-2026)

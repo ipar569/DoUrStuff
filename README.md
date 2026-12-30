@@ -34,13 +34,14 @@ occurrences of repeating tasks; see
 [calendar](docs/architecture/calendar-v1.md).
 
 Accounts and sync, including repeating tasks and reminders, exist in builds
-made for a [backend of your own](docs/runbooks/backend.md). They are tested
-against a local test backend only, and no signed release exists yet.
+made for a [backend of your own](docs/runbooks/backend.md). They were
+tested with a hosted project on Windows and an Android emulator. No signed
+release is published.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work, retaining physical-device
 testing. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance and
-release (3.6) remain. Accounts and sync are not enabled in release builds.**
+release (3.6) remain. Only builds that name a backend have accounts and sync.**
 
 - 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
   with its [v3 extension](docs/architecture/account-protocol-v3.md)
@@ -51,8 +52,8 @@ release (3.6) remain. Accounts and sync are not enabled in release builds.**
 - 3.2 to 3.5, done locally: account storage, GitHub sign-in, a sync worker for
   every command, conflict choices, the one-time copy of guest tasks, account
   status and sign-out.
-- Not done yet: physical-device and two-device acceptance, sign-in in release
-  builds, a hosted backend. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+- 3.6, partly accepted: release builds sign in and sync with a hosted backend
+  on Windows. Most checks on a physical phone are open. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
   [backlog](docs/backlog.md) and [verification](docs/verification/phase-3.md).
 
 | Platform | Status |

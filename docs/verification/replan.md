@@ -5,6 +5,14 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 device session — 30 December 2026
+
+The signed MSIX passed its sync, sign-in and closed-app reminder checks. The
+signed APK was used only for the first steps on the owner's phone; the other
+Android checks ran on an emulator with another build of the same commit. Three
+findings are open, one of which needs a new APK. Results are in the
+[Phase 3 report](phase-3.md).
+
 ## B5 preparation — 29 December 2026
 
 Signed builds, release sign-in and the backend suites in CI (R1, S5); the
