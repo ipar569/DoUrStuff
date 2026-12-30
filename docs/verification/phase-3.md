@@ -6,7 +6,60 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B5 device session (S5, R1), 30 December 2026
+## Current handoff — B5 phone checks on the emulator (S5, R1), 30 December 2026
+
+**The owner accepts the emulator for the phone's checks**; the S22 is no
+longer part of S5. This is a relaxed gate, not a passed one: the signed APK
+is arm64 only and cannot run on this PC's emulator, so nothing below tests
+the signed file. Checks on the physical phone stay as the
+[device session](#handoff--b5-device-session-s5-r1-30-december-2026) recorded
+them.
+
+Android 11 emulator, x86_64 release builds with the same debug key:
+0.2.0+2 (`881db79`), then 0.2.0+3 (`d13408f`) installed over it.
+
+| Check | Result |
+| --- | --- |
+| Upgrade while signed in | Still signed in afterwards; the guest task was still there after signing out |
+| Upgrade with a guest task and a reminder waiting | The alarm was set again without opening the app; it was shown at 20:40:00 for 20:40 with the app closed, and a tap opened the task |
+| A fourth new copy of one account within 24 hours | **Failed**: it cannot sync or save (below) |
+| Unknown creation date hidden | Not run on a device, because of that failure; covered by the widget test |
+| Cancel on GitHub's page | Not run |
+| Android 13+ permission, TalkBack | Not run: only Android 11 images without TalkBack are installed |
+
+Found: **a new copy of an account can be locked out for up to a day.**
+`sync_snapshot_begin` keeps each account's snapshots for 24 hours and answers
+`rateLimited` when three exist at other revisions
+([recorded design](../architecture/account-recovery-audit.md)). Three first
+syncs on 30 December (phone, PC, emulator) used them up. The emulator then
+removed the account and signed in again: its device was registered, no fourth
+snapshot was made, and it never finished a first sync. The refusal itself
+was not captured; it follows from the server's code and from rows read on the
+hosted project. The app then:
+
+- says "The backend could not be reached", which is wrong, and "Changes are
+  kept on this device";
+- refuses to add a task ("Could not save. Your draft is kept. Try again."),
+  because an account's file takes no edits before its first sync.
+
+It ends when the oldest snapshot expires (31 December, 17:30 NZDT here).
+Devices that finished a first sync are not affected: the PC kept syncing.
+
+### Next
+
+1. Fix the snapshot limit: a server migration, so that a new copy is not
+   refused, and an honest message in the app. Applying it to the hosted
+   project needs the owner's authorization.
+2. Build and sign 0.2.0+3 or later from `main`, with the owner, and install
+   it over 0.2.0+2 on the PC.
+3. On the emulator: the Android 13+ permission and TalkBack, which need a
+   newer system image, and the hidden date after a first sync.
+4. On the PC: existing guest tasks at a first start, add offline, cancel a
+   sign-in, see the reminder with the app open, and drag in the calendar.
+5. Set a real Site URL in the hosted project.
+6. Publication, only when the owner authorizes it.
+
+## Handoff — B5 device session (S5, R1), 30 December 2026
 
 The [two-device session](../runbooks/two-device-testing.md) with the files
 built from `881db79` (0.2.0+2) against the owner's hosted Supabase project.

@@ -53,7 +53,7 @@ release (3.6) remain. Only builds that name a backend have accounts and sync.**
   every command, conflict choices, the one-time copy of guest tasks, account
   status and sign-out.
 - 3.6, partly accepted: release builds sign in and sync with a hosted backend
-  on Windows. Most checks on a physical phone are open. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+  on Windows. The owner accepted an emulator for the phone's checks; most were not run on a physical phone. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
   [backlog](docs/backlog.md) and [verification](docs/verification/phase-3.md).
 
 | Platform | Status |
