@@ -9,8 +9,8 @@ and what was not verified. Sync tracks keep using the
 
 A fourth new copy of an account within a day now replaces the oldest snapshot
 instead of being refused, and the app names the real reason for a wait or a
-refused save. The hosted project does not have the migration yet. Results are
-in the [Phase 3 report](phase-3.md).
+refused save. The hosted project has the migration since the same day, and a
+fourth and fifth copy synced there. Results are in the [Phase 3 report](phase-3.md).
 
 ## B5 phone checks on the emulator — 30 December 2026
 
