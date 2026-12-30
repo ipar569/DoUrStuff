@@ -6,6 +6,10 @@ One session on the owner's phone and PC with the exact files of one
 latency study with the 20 changes in part 3. Synthetic tasks only. Write down
 what happened for every line; a step that was not done is "not run".
 
+Since 30 December 2026 the owner accepts an emulator for the phone's part. The
+signed APK is arm64 only, so an x86_64 emulator needs a build of its own;
+record it as such.
+
 **Prepare.** Note the build folder's `build.json`, the phone's model, Android
 version and time zone, and the Windows version. Export a backup of any tasks
 already in the Windows app: the package uses the same data folder. Turn

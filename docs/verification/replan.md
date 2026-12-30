@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 phone checks on the emulator — 30 December 2026
+
+The owner accepts the emulator for the phone's checks. The upgrade to 0.2.0+3
+passed there. A new fault is open: a fourth new copy of one account within 24
+hours cannot sync or save. Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 device session — 30 December 2026
 
 The signed MSIX passed its sync, sign-in and closed-app reminder checks. The
