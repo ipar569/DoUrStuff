@@ -76,7 +76,7 @@ A session signed out without a connection stays on the server, as
 2. On the phone, with USB debugging: the rows marked not run or not
    confirmed, starting with reminders, and the Android 13+ permission and
    TalkBack. The new build over 0.2.0+2 also gives the upgrade check.
-3. On the PC: add offline, cancel a sign-in, see the reminder with the app
+3. On the PC: existing guest tasks at a first start, add offline, cancel a sign-in, see the reminder with the app
    open, and drag in the calendar.
 4. Set a real Site URL in the hosted project (finding 3).
 5. Publication, only when the owner authorizes it.
