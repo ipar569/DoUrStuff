@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 signed 0.2.0+3 — 30 December 2026
+
+Built and signed once from `81aafa2` and installed on the PC over 0.2.0+2:
+data, sign-in and sync survived, and the open PC checks passed except adding
+offline and **Cancel** on GitHub's page, which were not run. Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 snapshot limit — 30 December 2026
 
 A fourth new copy of an account within a day now replaces the oldest snapshot

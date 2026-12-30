@@ -6,7 +6,50 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — the hosted project has the fix (S5), 30 December 2026
+## Current handoff — signed 0.2.0+3 on the PC (R1, S5), 30 December 2026
+
+Built once from `main` at `81aafa2` with the owner, signed with the same keys
+as 0.2.0+2, and installed on the owner's PC over it. Nothing was published.
+
+| File | SHA-256 |
+| --- | --- |
+| APK 0.2.0+3 | `8663e0f06fa6f05ab2c328f4ea49c97fe8ba8c35f470d431c7ff1815c61660ee` |
+| MSIX 0.2.0.3 | `9094fe7479c44435fa79a78c8daf1472a744a5a3f45a31a31ff821ecb5a0edc5` |
+
+File checks: hashes and signatures valid, APK for arm64-v8a only with
+versionCode 3, no credential files and no privileged key in either.
+
+| Check on the PC, signed MSIX | Result |
+| --- | --- |
+| Install over 0.2.0.2 with the app closed, data folder copied first | Installed. Row counts unchanged in both databases, and the same guest tasks |
+| First start | Still signed in, synced, the account task added before the update present |
+| Reminder at its due time with the app open | On time: Windows reported the notification on screen at 23:18:00. No picture of it was kept |
+| Drag a timed task to the next day in the week view, with the real mouse | Moved, the time kept, **Undo** offered and working |
+| Sign out, keeping the account's file | The PC's two existing guest tasks were shown again, unchanged |
+| Sign in, then leave the browser's question whether to open DoUrStuff unanswered | After ten minutes the app said that sign-in took too long and to try again. Both databases unchanged |
+| Sign in again, with the owner approving in the browser | Signed in and synced in the same window; row counts unchanged |
+
+The test task was deleted and the PC's reminders turned off again, as they
+were before.
+
+Not run:
+
+- The signed APK on any device: the emulator here cannot run arm64 files.
+- Adding offline on the PC: it needs the PC's internet cut. It passed in a
+  debug build on 22 December.
+- **Cancel** on GitHub's page: the app was already authorized, so GitHub
+  returned at once without showing a page to cancel.
+
+### Next
+
+1. On the emulator: the Android 13+ permission and TalkBack, which need a
+   newer system image; and cancelling a sign-in, which needs the owner to
+   revoke the app's GitHub authorization first or use another account.
+2. On the PC: add offline.
+3. Set a real Site URL in the hosted project.
+4. Publication, only when the owner authorizes it.
+
+## Handoff — the hosted project has the fix (S5), 30 December 2026
 
 With the owner's authorization, migration `20261230000100_snapshot_eviction.sql`
 ([what it does](#handoff--a-new-copy-is-no-longer-locked-out-s5-30-december-2026))
@@ -26,17 +69,6 @@ The test task was deleted and the emulator signed out. The app's new messages
 are newer than the tested build and were not seen on a device.
 
 Minor, open: the editor leaves an empty divider where the hidden dates were.
-
-### Next
-
-1. Build and sign from `main`, with the owner, and install it over 0.2.0+2 on
-   the PC. 0.2.0+3 was never signed, so it can keep that number.
-2. On the emulator: cancelling a sign-in, and the Android 13+ permission and
-   TalkBack, which need a newer system image.
-3. On the PC: existing guest tasks at a first start, add offline, cancel a
-   sign-in, see the reminder with the app open, and drag in the calendar.
-4. Set a real Site URL in the hosted project.
-5. Publication, only when the owner authorizes it.
 
 ## Handoff — a new copy is no longer locked out (S5), 30 December 2026
 
