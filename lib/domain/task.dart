@@ -110,7 +110,16 @@ final class Task {
   final String id, title, description;
   final TaskStatus status;
   final TaskPriority priority;
+
+  /// [unknownTime] when this device does not know it.
   final DateTime createdAt, updatedAt;
+
+  /// A task this device has only downloaded carries no creation time: the
+  /// protocol does not replicate one.
+  static final unknownTime = DateTime.fromMillisecondsSinceEpoch(
+    0,
+    isUtc: true,
+  );
   final DateTime? completedAt;
   final Due due;
   final int? estimateMinutes;

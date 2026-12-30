@@ -176,6 +176,50 @@ void main() {
     await dispose(t);
   });
 
+  testWidgets('a time this device does not know is not shown', (t) async {
+    Future<void> open(DateTime created, DateTime updated) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildDarkTheme(),
+          home: TaskEditor(
+            key: UniqueKey(),
+            repository: repo,
+            task: Task(
+              id: 'a',
+              title: 'Downloaded',
+              status: TaskStatus.todo,
+              priority: TaskPriority.none,
+              createdAt: created,
+              updatedAt: updated,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('More details'));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Add milestone'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -2000));
+      await t.pumpAndSettle();
+    }
+
+    final known = DateTime.utc(2026, 12, 30);
+    await open(known, known);
+    expect(find.textContaining('Created: 2026'), findsOneWidget);
+    expect(find.textContaining('Updated: 2026'), findsOneWidget);
+    await open(Task.unknownTime, known);
+    expect(find.textContaining('Created:'), findsNothing);
+    expect(find.textContaining('Updated: 2026'), findsOneWidget);
+    await open(Task.unknownTime, Task.unknownTime);
+    expect(find.textContaining('Created:'), findsNothing);
+    expect(find.textContaining('Updated:'), findsNothing);
+    await dispose(t);
+  });
+
   testWidgets('collapsed editor retains optional details on title-only save', (
     t,
   ) async {

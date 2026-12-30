@@ -27,6 +27,20 @@ if (signingFile.exists()) {
     throw GradleException("A signed build needs android/key.properties")
 }
 
+// The app is only in the APK for the platforms it is built for, while a plugin
+// can bring its library for others. Android would install the APK there too,
+// and it would crash at start, so the other libraries are left out. A build
+// split per ABI already does this, and Android refuses both settings together.
+val splitPerAbi = (findProperty("split-per-abi") as String?).toBoolean()
+val builtAbis = (findProperty("target-platform") as String?)?.split(",")?.map {
+    when (it) {
+        "android-arm" -> "armeabi-v7a"
+        "android-arm64" -> "arm64-v8a"
+        "android-x64" -> "x86_64"
+        else -> throw GradleException("Unknown target platform $it")
+    }
+}
+
 android {
     namespace = "app.dourstuff.dourstuff"
     // flutter_local_notifications needs compileSdk 37 or later.
@@ -56,6 +70,13 @@ android {
         // The scheme the browser returns to after sign-in; see SignInBuild in
         // lib/app/account_sign_in.dart.
         manifestPlaceholders["signInScheme"] = "app.dourstuff.dourstuff"
+        // Flutter has set all its platforms here by now.
+        if (builtAbis != null && !splitPerAbi) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(builtAbis)
+            }
+        }
     }
 
     signingConfigs {

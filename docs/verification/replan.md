@@ -10,7 +10,7 @@ and what was not verified. Sync tracks keep using the
 The signed MSIX passed its sync, sign-in and closed-app reminder checks. The
 signed APK was used only for the first steps on the owner's phone; the other
 Android checks ran on an emulator with another build of the same commit. Three
-findings are open, one of which needs a new APK. Results are in the
+faults were found; two are fixed in 0.2.0+3, which needs a new signed build. Results are in the
 [Phase 3 report](phase-3.md).
 
 ## B5 preparation — 29 December 2026
