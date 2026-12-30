@@ -213,7 +213,7 @@ def main():
         f.apply(f.set_status(3,status(),observed(2,status('completed',9))))
         require(rpc(f,'snapshot_begin',request(f))['code']=='rateLimited','Shared legacy/history quota')
         require(page(f,fresh)['history'][0]['revision']==1 and legacy_page(f,old)['records'],'Quota preserves all versions')
-        check('expired history tokens restart capture only; legacy and history share quota without eviction')
+        check('expired history tokens restart capture only; legacy and history share quota, and new captures stay')
 
         f=TaskFixture(backend,epoch); f.apply(f.create()); before=f.state(),f.history()
         sql("create function sync_private.test_history_fail() returns trigger language plpgsql as $$ begin "

@@ -10,6 +10,7 @@ import 'package:dourstuff/data/sync/account_sync_worker.dart';
 import 'package:dourstuff/domain/account_sync_rpc.dart';
 import 'package:dourstuff/domain/ports.dart';
 import 'package:dourstuff/domain/sign_in.dart';
+import 'package:dourstuff/domain/task.dart' show FirstSyncPending;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'account_sync_worker_test.dart' show FakeServer, epoch, id;
@@ -560,7 +561,7 @@ void main() {
         // No server snapshot was ever installed, so no command is accepted.
         await expectLater(
           profile.tasks.createTask('Synthetic'),
-          throwsStateError,
+          throwsA(isA<FirstSyncPending>()),
         );
       },
     );

@@ -257,6 +257,14 @@ final class DeleteReceipt {
   final Map<String, String> operations;
 }
 
+/// An account's file on this device takes no edits before its first sync.
+final class FirstSyncPending implements Exception {
+  const FirstSyncPending();
+  static const message =
+      'This account has not finished its first sync on this device. '
+      'Tasks can be saved here after that.';
+}
+
 abstract interface class TaskRepository {
   Stream<List<Task>> watchTasks();
   Stream<Workspace> watchWorkspace();

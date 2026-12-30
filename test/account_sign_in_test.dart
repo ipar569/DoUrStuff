@@ -15,6 +15,7 @@ import 'package:dourstuff/data/local/reminder_reconciler.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/local/task_repository.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
+import 'package:dourstuff/domain/account_sync_rpc.dart' show SyncFailureCode;
 import 'package:dourstuff/domain/ports.dart' show Clock;
 import 'package:dourstuff/domain/sign_in.dart';
 import 'package:dourstuff/domain/task.dart';
@@ -194,6 +195,31 @@ void main() {
     tearDown(() async {
       await session.close();
       await directory.delete(recursive: true);
+    });
+
+    test('a server that asks a new device to wait is not called unreachable, '
+        'and a task is refused with the reason until it answers', () async {
+      server.refuse = (_) => SyncFailureCode.rateLimited;
+      await session.signIn();
+      await session.handleLink('${launched.last}&code=synthetic');
+      await until(
+        () => session.accountNotice.value.contains('asked this device to wait'),
+        'the wait is shown',
+      );
+      expect(
+        session.accountNotice.value,
+        isNot(contains('could not be reached')),
+      );
+      final tasks = session.profile!.tasks;
+      await expectLater(
+        tasks.createTask('Too early'),
+        throwsA(isA<FirstSyncPending>()),
+      );
+      server.refuse = null;
+      session.syncNow();
+      await synced();
+      await tasks.createTask('In time');
+      expect((await tasks.readWorkspace()).tasks.single.title, 'In time');
     });
 
     test('sign-in opens the browser, and its callback opens the account '

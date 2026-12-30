@@ -5,6 +5,13 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 snapshot limit — 30 December 2026
+
+A fourth new copy of an account within a day now replaces the oldest snapshot
+instead of being refused, and the app names the real reason for a wait or a
+refused save. The hosted project does not have the migration yet. Results are
+in the [Phase 3 report](phase-3.md).
+
 ## B5 phone checks on the emulator — 30 December 2026
 
 The owner accepts the emulator for the phone's checks. The upgrade to 0.2.0+3

@@ -308,6 +308,8 @@ class _TaskEditorState extends State<TaskEditor> {
           () => error = 'Task or tags changed. Your draft is kept. Reopen the task to use its latest values.',
         );
       }
+    } on FirstSyncPending {
+      if (mounted) setState(() => error = FirstSyncPending.message);
     } catch (failure, stack) {
       reportFailure('task editor', failure, stack);
       if (mounted) {
@@ -1074,6 +1076,8 @@ class _NameDialogState extends State<_NameDialog> {
       if (mounted) setState(() => error = e.message.toString());
     } on UnsupportedError catch (e) {
       if (mounted) setState(() => error = e.message ?? 'Not available.');
+    } on FirstSyncPending {
+      if (mounted) setState(() => error = FirstSyncPending.message);
     } catch (failure, stack) {
       reportFailure('name editor', failure, stack);
       if (mounted) {

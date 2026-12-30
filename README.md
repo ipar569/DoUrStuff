@@ -45,7 +45,7 @@ release (3.6) remain. Only builds that name a backend have accounts and sync.**
 
 - 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
   with its [v3 extension](docs/architecture/account-protocol-v3.md)
-  and 28 local Supabase migrations covering every command, receipts,
+  and 29 local Supabase migrations covering every command, receipts,
   snapshots, history transport, bounded retention and explicit recovery, with
   real PostgreSQL ownership tests. Representation-parity and backend CI gates
   remain open.

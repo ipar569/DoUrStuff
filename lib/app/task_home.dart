@@ -329,9 +329,14 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       await _saveParsed(QuickAdd.parse(text, DateTime.now()));
       message('Task saved on this device.');
     } catch (error, stack) {
-      reportFailure('palette add', error, stack);
+      final early = error is FirstSyncPending;
+      if (!early) reportFailure('palette add', error, stack);
       if (!mounted) return;
-      message('Could not save. Your text is kept here. Try again.');
+      message(
+        early
+            ? FirstSyncPending.message
+            : 'Could not save. Your text is kept here. Try again.',
+      );
       await edit(null, draft: TaskDraft(title: text));
     }
   }
@@ -361,6 +366,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       }
     } on ArgumentError catch (failure) {
       if (mounted) setState(() => error = '${failure.message}');
+    } on FirstSyncPending {
+      if (mounted) setState(() => error = FirstSyncPending.message);
     } catch (failure, stack) {
       reportFailure('quick add', failure, stack);
       if (mounted) {

@@ -13,6 +13,7 @@ import '../data/local/reminder_reconciler.dart';
 import '../data/local/sign_in_coordinator.dart';
 import '../data/sync/account_sync_worker.dart';
 import '../data/sync/sync_build_config.dart';
+import '../domain/account_sync_rpc.dart' show SyncFailureCode;
 import 'account_dialogs.dart';
 import 'diagnostics.dart';
 
@@ -541,6 +542,10 @@ final class AccountSession extends ChangeNotifier {
                         'for your choice.'
                   : 'Last sync completed.',
             SyncPhase.syncing => 'Syncing.',
+            SyncPhase.retrying
+                when status.failure == SyncFailureCode.rateLimited =>
+              'The server asked this device to wait. Changes are kept on this '
+                  'device; retrying.',
             SyncPhase.retrying =>
               'The backend could not be reached. Changes are kept on this '
                   'device; retrying.',

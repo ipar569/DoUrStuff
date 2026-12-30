@@ -106,7 +106,10 @@ void main() {
   test('a profile without a snapshot is empty and refuses a task', () async {
     final (a, tasks) = await client('a');
     expect((await tasks.readWorkspace()).tasks, isEmpty);
-    await expectLater(tasks.createTask('Too early'), throwsStateError);
+    await expectLater(
+      tasks.createTask('Too early'),
+      throwsA(isA<FirstSyncPending>()),
+    );
     expect(await operations(a), isEmpty);
   });
 
