@@ -11,7 +11,8 @@ is in the [Phase 3 archive](phase-3-archive.md).
 **The owner accepts the emulator for the phone's checks**; the S22 is no
 longer part of S5. This is a relaxed gate, not a passed one: the signed APK
 is arm64 only and cannot run on this PC's emulator, so nothing below tests
-the signed file. Checks on the physical phone stay as the
+the signed file, and no run of the corrected signed APK is planned. This also
+replaces the physical-device evidence that older status rows leave to B5. Checks on the physical phone stay as the
 [device session](#handoff--b5-device-session-s5-r1-30-december-2026) recorded
 them.
 
@@ -29,7 +30,8 @@ Android 11 emulator, x86_64 release builds with the same debug key:
 
 Found: **a new copy of an account can be locked out for up to a day.**
 `sync_snapshot_begin` keeps each account's snapshots for 24 hours and answers
-`rateLimited` when three exist at other revisions
+`rateLimited` when three unexpired ones exist and none matches the current
+revision and device list, which a newly registered device always changes
 ([recorded design](../architecture/account-recovery-audit.md)). Three first
 syncs on 30 December (phone, PC, emulator) used them up. The emulator then
 removed the account and signed in again: its device was registered, no fourth
@@ -42,8 +44,9 @@ hosted project. The app then:
 - refuses to add a task ("Could not save. Your draft is kept. Try again."),
   because an account's file takes no edits before its first sync.
 
-It ends when the oldest snapshot expires (31 December, 17:30 NZDT here).
-Devices that finished a first sync are not affected: the PC kept syncing.
+It should end when the oldest snapshot expires (31 December, 04:30 UTC here).
+Normal syncing on other devices is not affected: the PC kept syncing. A device
+that must download everything again needs a snapshot too.
 
 ### Next
 
@@ -53,7 +56,7 @@ Devices that finished a first sync are not affected: the PC kept syncing.
 2. Build and sign 0.2.0+3 or later from `main`, with the owner, and install
    it over 0.2.0+2 on the PC.
 3. On the emulator: the Android 13+ permission and TalkBack, which need a
-   newer system image, and the hidden date after a first sync.
+   newer system image, cancelling a sign-in, and the hidden date after a first sync.
 4. On the PC: existing guest tasks at a first start, add offline, cancel a
    sign-in, see the reminder with the app open, and drag in the calendar.
 5. Set a real Site URL in the hosted project.

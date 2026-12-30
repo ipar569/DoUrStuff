@@ -39,8 +39,8 @@ tested with a hosted project on Windows and an Android emulator. No signed
 release is published.
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
-The user accepted this evidence for local Phase 3 work, retaining physical-device
-testing. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance and
+The user accepted this evidence for local Phase 3 work and, on 30 December 2026,
+an emulator in place of the physical phone. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance and
 release (3.6) remain. Only builds that name a backend have accounts and sync.**
 
 - 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
@@ -59,7 +59,7 @@ release (3.6) remain. Only builds that name a backend have accounts and sync.**
 | Platform | Status |
 | --- | --- |
 | Android arm64 | Native compilation evidence and installed-device gaps in the Phase 2 report |
-| Android x86_64 emulator | Fresh offline launch, editing, delete/undo and saved-default persistence after force-stop verified; physical-device acceptance remains open |
+| Android x86_64 emulator | Fresh offline launch, editing, delete/undo and saved-default persistence after force-stop verified; the owner accepts the emulator in place of a physical phone |
 | Windows x64 | Local release build and unpackaged launch verified; user confirmed offline editing and restart persistence on 9 October. Packaged-install checks remain open |
 | iOS, macOS, Linux | Planned; native projects and runtime support unverified |
 

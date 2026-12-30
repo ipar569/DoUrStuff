@@ -34,6 +34,10 @@ physical-device evidence is in B5), B2 is S3, B3 is S4,
 B4 is L5, D2, D3 and the open local items of L1 to L4, and B5 is S5 and R1
 with all installed-device checks.
 
+**Physical phone:** on 30 December 2026 the owner accepted the emulator for
+the phone's checks. That replaces the physical-device evidence the rows above
+leave to B5 and the physical Android checks listed under Phase 2 below; it was not run and is not claimed as passed.
+
 **Next:** B1 (27 December 2026), B2, B3 and B4 (29 December 2026) are done. B5's device session ran on 30 December 2026 on the PC and an emulator. Its two app faults are fixed in 0.2.0+3. The owner accepts the emulator for the phone's checks. What remains: fix the server's snapshot limit, which can keep a new copy of an account from syncing or saving for a day; build and sign; and run the few checks left on the emulator and the PC.
 
 ## Phase 1: foundation
