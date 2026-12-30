@@ -10,14 +10,16 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 On a new Android 13 emulator (`google_apis_playstore`, x86_64, TalkBack
 14.2), with the 0.2.0+3 x86_64 build of `d13408f` signed with the debug key,
-as a guest. It is not the signed file.
+as a guest. It is not the signed file, which is built from the later
+`81aafa2`; the code added in between does not touch reminders.
 
 **One check failed:** after a refused permission the app does not say that
 notifications are blocked. The message is set, but closing Android's question
 resumes the app, and the recheck in `ReminderReconciler._reconcile` replaces
 it with "Off. No notifications are shown on this device." After a second
 refusal Android no longer asks, so the switch does nothing and gives no
-reason. Not fixed yet.
+reason. Opening the dialog again also rechecks, so a fix must cover that too.
+Not fixed yet.
 
 | Check | Result |
 | --- | --- |
@@ -25,11 +27,11 @@ reason. Not fixed yet.
 | Refuse | Reminders stay off. **Failed:** no reason given |
 | Refuse twice, then turn on again | Android does not ask. **Failed:** no reason given |
 | Allow in Android's settings, turn on again | Stays on |
-| Reminder at 00:08 with the app in the background | Posted at 00:09:21, within the delay Android gave the alarm (80 s) |
+| Reminder at 00:08 with the app in the background | Shown: first seen at 00:09:22 by a check every few seconds. Android's window for the alarm ended at 00:09:20 |
 | TalkBack: main screen | Every control has a spoken name, in reading order |
 | TalkBack: add a task | Added; "Task saved on this device" is spoken |
 | TalkBack: complete a task, then **Undo** | Undo is reached and works. This settles the bar that was sometimes missing from the screen dumps |
-| TalkBack: task editor with **More details** closed | Every control has a name. **More details** has two stops, and the first says only "Collapsed" (minor) |
+| TalkBack: task editor with **More details** closed | Every control has a name, but **More details** has two stops, and the first says only "Collapsed" (minor) |
 
 In a first attempt, Android recorded the permission as granted although
 **Don't allow** was tapped by script. The cause is not known; it did not
