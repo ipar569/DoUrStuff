@@ -108,7 +108,7 @@ notification centre.
 
 | Platform | What the code does | Known limits |
 | --- | --- | --- |
-| Android | Asks for notification permission when reminders are turned on (Android 13+). Inexact alarms that may fire in idle mode; no exact-alarm permission is requested. Receivers re-register alarms after a restart or app update | Delivery can be minutes late and later still under battery saving; force-stopped apps get nothing until opened; vendor restrictions vary |
+| Android | Asks for notification permission when reminders are turned on (Android 13+); after a refusal the settings say that notifications are blocked until they are allowed. Inexact alarms that may fire in idle mode; no exact-alarm permission is requested. Receivers re-register alarms after a restart or app update | Delivery can be minutes late and later still under battery saving; force-stopped apps get nothing until opened; vendor restrictions vary |
 | Windows | One-shot scheduled toasts with a fixed app ID. A notification group lets an unpackaged build remove single notifications | The OS gives no permission answer, so blocked notifications cannot be detected; behaviour of an installed MSIX is a separate check |
 | Others | No notifier: the Reminders entry is not shown. Rules and snoozes are still stored | |
 

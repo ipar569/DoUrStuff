@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 refused permission — 31 December 2026
+
+The app now keeps saying that notifications are blocked after a refusal
+(0.2.0+4, not signed yet), checked by tests and on the Android 13 emulator.
+Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 Android 13 and TalkBack — 31 December 2026
 
 On an Android 13 emulator with a debug-key build: a task was added, completed

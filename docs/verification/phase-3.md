@@ -6,7 +6,38 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — Android 13 permission and TalkBack (S5, L3), 31 December 2026
+## Current handoff — a refused notification permission is explained (L3, S5), 31 December 2026
+
+Branch `claude/blocked-reminders` from `main` at `1df0c4e`, version 0.2.0+4.
+Fixes the failed check of the
+[Android 13 session](#handoff--android-13-permission-and-talkback-s5-l3-31-december-2026).
+`ReminderReconciler` now remembers a refusal, and its later runs keep
+reporting it until notifications are allowed. It is kept in memory only:
+after a restart the dialog says "Off" until reminders are turned on again.
+
+| Check | Result |
+| --- | --- |
+| The new reconciler test and the extended widget test, on the old code | Failed as on the emulator |
+| `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
+| `flutter test --no-pub` | 725 passed, 1 skipped |
+| Android 13 emulator, x86_64 release build without sync, debug key: refuse; open the dialog again; refuse a second time; turn on when Android no longer asks | "Notifications are blocked for DoUrStuff…" each time |
+| Allow in Android's settings and return | "Off", no longer blocked; turning on stays on |
+
+Not run: a signed 0.2.0+4. The PC keeps 0.2.0+3, and Windows gives no
+permission answer, so nothing changes there.
+
+### Next
+
+1. Two minor editor items: the double stop for TalkBack at **More details**
+   and the empty divider where unknown dates are hidden.
+2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+3. On the PC: add offline.
+4. Build and sign 0.2.0+4 with the owner.
+5. Set a real Site URL in the hosted project.
+6. Publication, only when the owner authorizes it.
+
+## Handoff — Android 13 permission and TalkBack (S5, L3), 31 December 2026
 
 On a new Android 13 emulator (`google_apis_playstore`, x86_64, TalkBack
 14.2), with the 0.2.0+3 x86_64 build of `d13408f` signed with the debug key,
@@ -39,17 +70,6 @@ happen again in the two later refusals, and the app followed Android's answer.
 
 Not run with TalkBack: the fields inside **More details**, the calendar and
 the dialogs.
-
-### Next
-
-1. Say why reminders stay off after a refusal, and check it again on this
-   emulator. With it, the two minor editor items: the double stop at **More
-   details** and the empty divider where unknown dates are hidden.
-2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-3. On the PC: add offline.
-4. Set a real Site URL in the hosted project.
-5. Publication, only when the owner authorizes it.
 
 ## Handoff — signed 0.2.0+3 on the PC (R1, S5), 30 December 2026
 

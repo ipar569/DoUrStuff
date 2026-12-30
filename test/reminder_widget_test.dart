@@ -262,6 +262,17 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Notifications are blocked'), findsOneWidget);
     expect(t.widget<Switch>(find.byType(Switch)).value, isFalse);
+    // Closing Android's question resumes the app; the reason stays, also
+    // when the dialog is opened again.
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Notifications are blocked'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Reminders'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Notifications are blocked'), findsOneWidget);
     os.grantOnRequest = true;
     await t.tap(find.byType(Switch));
     await t.pumpAndSettle();

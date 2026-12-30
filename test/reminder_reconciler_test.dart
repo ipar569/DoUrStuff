@@ -95,6 +95,36 @@ void main() {
     expect(await reminders.enabled, isTrue);
   });
 
+  test('a refusal is still reported by later runs until allowed', () async {
+    os.grantOnRequest = false;
+    await reminders.setEnabled(true);
+    // The app resumes when the permission question closes, and rechecks.
+    var status = await reminders.reconcile();
+    expect((status.enabled, status.permitted), (false, false));
+    await reminders.setEnabled(true);
+    status = await reminders.reconcile();
+    expect((status.enabled, status.permitted), (false, false));
+
+    // Allowed in the device's settings: no longer blocked, still off.
+    os.allowed = true;
+    status = await reminders.reconcile();
+    expect((status.enabled, status.permitted), (false, true));
+    // Blocked again while off by choice is nothing to report.
+    os.allowed = false;
+    status = await reminders.reconcile();
+    expect((status.enabled, status.permitted), (false, true));
+  });
+
+  test('turning reminders off ends the report of an earlier refusal', () async {
+    os.grantOnRequest = false;
+    await reminders.setEnabled(true);
+    os.grantOnRequest = true;
+    await reminders.setEnabled(true);
+    os.allowed = false;
+    final status = await reminders.setEnabled(false);
+    expect((status.enabled, status.permitted), (false, true));
+  });
+
   test('schedules the plan once and is idempotent', () async {
     final a = await add('Soon', 2);
     final b = await add('Later', 5);
