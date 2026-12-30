@@ -6,12 +6,43 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — a new copy is no longer locked out (S5), 30 December 2026
+## Current handoff — the hosted project has the fix (S5), 30 December 2026
+
+With the owner's authorization, migration `20261230000100_snapshot_eviction.sql`
+([what it does](#handoff--a-new-copy-is-no-longer-locked-out-s5-30-december-2026))
+was applied to the hosted project from `main` at `9080093`.
+
+| Step | Result |
+| --- | --- |
+| `db push --linked --dry-run` | Only this migration |
+| `db dump --data-only`, schemas `auth` and `sync_private` | Complete; the rows of the main tables match the live counts. Kept outside the repository. Not restored as a test |
+| `db push --linked` | Applied; 29 migrations. Epoch, revision, tasks, devices and the function's owner and grants unchanged |
+| Emulator, 0.2.0+3 (`d13408f`, debug key): fourth new copy of the account within a day | First sync done 10 s after choosing **Sign in**; a task was saved |
+| **Sign out and remove**, then sign in as a fifth copy | First sync after 8 s; the task arrived. The server removed the oldest snapshots and kept three |
+| That task's editor | No creation or change date shown, no 1970 |
+| PC, signed 0.2.0+2 | Still syncing |
+
+The test task was deleted and the emulator signed out. The app's new messages
+are newer than the tested build and were not seen on a device.
+
+Minor, open: the editor leaves an empty divider where the hidden dates were.
+
+### Next
+
+1. Build and sign from `main`, with the owner, and install it over 0.2.0+2 on
+   the PC. 0.2.0+3 was never signed, so it can keep that number.
+2. On the emulator: cancelling a sign-in, and the Android 13+ permission and
+   TalkBack, which need a newer system image.
+3. On the PC: existing guest tasks at a first start, add offline, cancel a
+   sign-in, see the reminder with the app open, and drag in the calendar.
+4. Set a real Site URL in the hosted project.
+5. Publication, only when the owner authorizes it.
+
+## Handoff — a new copy is no longer locked out (S5), 30 December 2026
 
 Branch `claude/snapshot-limit` from `main` at `d13cadd`. Fixes the lockout
 found in the [emulator checks](#handoff--b5-phone-checks-on-the-emulator-s5-r1-30-december-2026).
-**The hosted project does not have the migration yet**, so the fault still
-exists there.
+The hosted project did not have the migration at this point.
 
 - Server, migration `20261230000100_snapshot_eviction.sql`: when three
   unexpired snapshots exist, the oldest makes room for a new one. One begun in
@@ -32,20 +63,6 @@ exists there.
 
 Not run: the fixed app or the migration against the hosted project, and any
 device.
-
-### Next
-
-1. With the owner's authorization, back up the hosted project and apply the
-   migration ([how](../runbooks/backend.md)). The current app works with it.
-2. Build and sign from `main`, with the owner, and install it over 0.2.0+2 on
-   the PC. 0.2.0+3 was never signed, so it can keep that number.
-3. On the emulator: a fourth new copy, the hidden date after a first sync,
-   cancelling a sign-in, and the Android 13+ permission and TalkBack, which
-   need a newer system image.
-4. On the PC: existing guest tasks at a first start, add offline, cancel a
-   sign-in, see the reminder with the app open, and drag in the calendar.
-5. Set a real Site URL in the hosted project.
-6. Publication, only when the owner authorizes it.
 
 ## Handoff — B5 phone checks on the emulator (S5, R1), 30 December 2026
 
