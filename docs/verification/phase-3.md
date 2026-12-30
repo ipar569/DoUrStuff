@@ -37,13 +37,14 @@ Not run:
 - The signed APK on any device: the emulator here cannot run arm64 files.
 - Adding offline on the PC: it needs the PC's internet cut. It passed in a
   debug build on 22 December.
-- **Cancel** on GitHub's page: GitHub does not show it once the app is
-  authorized.
+- **Cancel** on GitHub's page: the app was already authorized, so GitHub
+  returned at once without showing a page to cancel.
 
 ### Next
 
-1. On the emulator: cancelling a sign-in, and the Android 13+ permission and
-   TalkBack, which need a newer system image.
+1. On the emulator: the Android 13+ permission and TalkBack, which need a
+   newer system image; and cancelling a sign-in, which needs the owner to
+   revoke the app's GitHub authorization first or use another account.
 2. On the PC: add offline.
 3. Set a real Site URL in the hosted project.
 4. Publication, only when the owner authorizes it.
