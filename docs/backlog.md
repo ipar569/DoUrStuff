@@ -34,7 +34,7 @@ physical-device evidence is in B5), B2 is S3, B3 is S4,
 B4 is L5, D2, D3 and the open local items of L1 to L4, and B5 is S5 and R1
 with all installed-device checks.
 
-**Next:** B1 (27 December 2026), B2, B3 and B4 (29 December 2026) are done. B5's device session ran on 30 December 2026 on the PC and an emulator. What remains: fix the APK's ABI filter and the 1970 creation date, build and sign again, and run the physical phone's checks.
+**Next:** B1 (27 December 2026), B2, B3 and B4 (29 December 2026) are done. B5's device session ran on 30 December 2026 on the PC and an emulator. What remains: fix the APK's ABI filter and the 1970 creation date, build and sign again, and run the physical phone's checks and the few left on the PC.
 
 ## Phase 1: foundation
 

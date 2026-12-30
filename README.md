@@ -51,8 +51,8 @@ release (3.6) remain. Accounts and sync are not enabled in release builds.**
 - 3.2 to 3.5, done locally: account storage, GitHub sign-in, a sync worker for
   every command, conflict choices, the one-time copy of guest tasks, account
   status and sign-out.
-- Not done yet: physical-device and two-device acceptance, sign-in in release
-  builds, a hosted backend. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
+- 3.6, partly accepted: release builds sign in and sync with a hosted backend
+  on Windows. Most checks on a physical phone are open. See the [milestone status](docs/proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
   [backlog](docs/backlog.md) and [verification](docs/verification/phase-3.md).
 
 | Platform | Status |
