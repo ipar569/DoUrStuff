@@ -54,25 +54,32 @@ Not run or not confirmed anywhere: cancelling on GitHub's page, the Android
 version). The **Undo** bar was visible but sometimes
 missing from Android's accessibility tree; check it with TalkBack.
 
-Found, not fixed:
+Found:
 
 1. **The signed APK installs on phones it cannot run on.** It holds the app
    for arm64 only, but a plugin adds a small library for x86_64 and
    32-bit ARM, so Android accepts it there and it crashes at start (seen on
    x86_64; 32-bit ARM has the same gap in the file). arm64 phones are not
-   affected. It needs an ABI filter and a check in CI, and so
-   a new build, before anyone else gets the file.
+   affected. **Fixed in the source on 30 December** (0.2.0+3): the APK has only
+   the platform it is built for, checked in CI and by
+   `tool/build_release.py`. The signed file of 0.2.0+2 still has the fault.
 2. A task made on another device shows "Created: 1970-01-01": the unknown
    time is printed instead of hidden. "Updated" has the same fallback.
+   **Fixed** (0.2.0+3): an unknown time is not shown.
 3. When a sign-in attempt has expired at the server, the browser ends on
    `http://localhost:3000`, the hosted project's default Site URL.
+
+Checks of the fixes: format and `flutter analyze --no-pub` clean,
+`flutter test --no-pub` 720 passed, 1 skipped; unsigned release builds for
+arm64 and x64 each name only their own platform. The fixed APK was not
+installed.
 
 A session signed out without a connection stays on the server, as
 [documented](../architecture/phase-3-sync.md). The test tasks were deleted.
 
 ### Next
 
-1. Fix findings 1 and 2, and build and sign again.
+1. Build and sign 0.2.0+3 from `main`, with the owner.
 2. On the phone, with USB debugging: the rows marked not run or not
    confirmed, starting with reminders, and the Android 13+ permission and
    TalkBack. The new build over 0.2.0+2 also gives the upgrade check.
