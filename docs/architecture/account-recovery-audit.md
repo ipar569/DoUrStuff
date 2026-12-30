@@ -73,8 +73,12 @@ Three unexpired captures per owner and 64 MiB of serialized record content per
 capture are provisional local server safeguards, not measured free-tier capacity
 or production sizing. Repeated begin at the same epoch/revision/watermarks reuses
 the existing capture of the same history version. Both versions share the quota.
-A fourth distinct active capture or oversized capture
-returns `rateLimited`; it never evicts an active download or leaves partial pages.
+Since migration 20261230000100 a fourth distinct capture removes the oldest
+one, which then reads as `snapshotExpired`; before, it was refused for up to
+24 hours, which kept a new device from its first sync. A capture begun in the
+last five minutes is never removed: when all three are that new, begin returns
+`rateLimited`, as it does for an oversized capture. A failed begin removes
+nothing and leaves no partial pages.
 Begin removes that owner's expired captures and cascades only their pages.
 Global scheduled cleanup and storage/lock-duration measurements remain open.
 Future retention/resolution writers must use the account lock and invalidate or

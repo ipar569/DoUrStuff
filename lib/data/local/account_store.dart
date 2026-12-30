@@ -10,6 +10,7 @@ import '../../domain/account_sync_codec.dart';
 import '../../domain/account_sync_policy.dart';
 import '../../domain/account_sync_rpc.dart';
 import '../../domain/account_task_validation.dart';
+import '../../domain/task.dart' show FirstSyncPending;
 import 'account_bulk.dart';
 import 'account_command_validation.dart';
 import 'database.dart' hide AccountOperation;
@@ -1207,8 +1208,8 @@ final class AccountStore {
     final profile = await db
         .customSelect('SELECT * FROM profile_metadata')
         .getSingle();
-    if (epoch == null ||
-        state.read<int>('requires_recovery') != 0 ||
+    if (epoch == null) throw const FirstSyncPending();
+    if (state.read<int>('requires_recovery') != 0 ||
         operation.deviceEpoch != profile.read<String>('device_epoch') ||
         operation.sequence != profile.read<int>('next_sequence') ||
         operation.sequence <= (waters[operation.deviceEpoch] as int? ?? 0)) {

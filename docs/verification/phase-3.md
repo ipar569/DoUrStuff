@@ -6,7 +6,48 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — B5 phone checks on the emulator (S5, R1), 30 December 2026
+## Current handoff — a new copy is no longer locked out (S5), 30 December 2026
+
+Branch `claude/snapshot-limit` from `main` at `d13cadd`. Fixes the lockout
+found in the [emulator checks](#handoff--b5-phone-checks-on-the-emulator-s5-r1-30-december-2026).
+**The hosted project does not have the migration yet**, so the fault still
+exists there.
+
+- Server, migration `20261230000100_snapshot_eviction.sql`: when three
+  unexpired snapshots exist, the oldest makes room for a new one. One begun in
+  the last five minutes may still be downloading and is kept: a fourth device
+  within that time waits minutes, not a day. A slower download that loses its
+  snapshot begins again by itself. The size limits are unchanged.
+- App: a server that asks the device to wait is no longer called unreachable,
+  and a save before the first sync says that this is the reason and keeps the
+  draft.
+
+| Check | Result |
+| --- | --- |
+| The new case in `test_backend_snapshots.py` on the old schema | Failed as in the emulator checks: the fourth snapshot was refused |
+| Migration on the preserved local stack, after a dump | Applied; epoch unchanged |
+| `test_backend_` `foundation`, `snapshots`, `history`, `retention`, `resolved_content`, `recurrence`, each with the Dart wire rules, and `worker` | Passed |
+| `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
+| `flutter test --no-pub` | 722 passed, 1 skipped |
+
+Not run: the fixed app or the migration against the hosted project, and any
+device.
+
+### Next
+
+1. With the owner's authorization, back up the hosted project and apply the
+   migration ([how](../runbooks/backend.md)). The current app works with it.
+2. Build and sign from `main`, with the owner, and install it over 0.2.0+2 on
+   the PC. 0.2.0+3 was never signed, so it can keep that number.
+3. On the emulator: a fourth new copy, the hidden date after a first sync,
+   cancelling a sign-in, and the Android 13+ permission and TalkBack, which
+   need a newer system image.
+4. On the PC: existing guest tasks at a first start, add offline, cancel a
+   sign-in, see the reminder with the app open, and drag in the calendar.
+5. Set a real Site URL in the hosted project.
+6. Publication, only when the owner authorizes it.
+
+## Handoff — B5 phone checks on the emulator (S5, R1), 30 December 2026
 
 **The owner accepts the emulator for the phone's checks**; the S22 is no
 longer part of S5. This is a relaxed gate, not a passed one: the signed APK
@@ -47,20 +88,6 @@ hosted project. The app then:
 It should end when the oldest snapshot expires (31 December, 04:30 UTC here).
 Normal syncing on other devices is not affected: the PC kept syncing. A device
 that must download everything again needs a snapshot too.
-
-### Next
-
-1. Fix the snapshot limit: a server migration, so that a new copy is not
-   refused, and an honest message in the app. Applying it to the hosted
-   project needs the owner's authorization.
-2. Build and sign 0.2.0+3 or later from `main`, with the owner, and install
-   it over 0.2.0+2 on the PC.
-3. On the emulator: the Android 13+ permission and TalkBack, which need a
-   newer system image, cancelling a sign-in, and the hidden date after a first sync.
-4. On the PC: existing guest tasks at a first start, add offline, cancel a
-   sign-in, see the reminder with the app open, and drag in the calendar.
-5. Set a real Site URL in the hosted project.
-6. Publication, only when the owner authorizes it.
 
 ## Handoff — B5 device session (S5, R1), 30 December 2026
 

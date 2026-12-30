@@ -250,13 +250,38 @@ def main():
             captures.append(begin(f))
         f.apply(f.op(4,'4',observed(3,'3')))
         require(snapshot_rpc(f,'snapshot_begin',begin_request(f))['code']=='rateLimited' and stored(f)=='3,3','Active capture quota')
-        require(page(f,captures[0])['records'][0]['fields']['title']['value']=='X','Quota never evicts unexpired pages')
-        sql(f"update sync_private.snapshots set expires_at=clock_timestamp()-interval '1 second' where owner_id='{f.owner}' "
-            f"and token='{captures[0]['token']}';")
-        require(snapshot_rpc(f,'snapshot_page',page_request(f,captures[0]))['code']=='snapshotExpired','Expired token denied')
+        require(page(f,captures[0])['records'][0]['fields']['title']['value']=='X','Quota never evicts new pages')
+        def age(capture,minutes):
+            sql(f"update sync_private.snapshots set expires_at=clock_timestamp()+interval '24 hours'-interval '{minutes} minutes' "
+                f"where owner_id='{f.owner}' and token='{capture['token']}';")
+        age(captures[0],4)
+        require(snapshot_rpc(f,'snapshot_begin',begin_request(f))['code']=='rateLimited' and stored(f)=='3,3','A download begun minutes ago is kept')
+        # All old: a fourth new copy of the account is served at once and only the oldest capture goes.
+        for capture,minutes in zip(captures,(30,20,10)): age(capture,minutes)
+        # The RPC role itself can remove neither another owner's captures nor new ones.
+        other = TaskFixture(backend,epoch); other.apply(other.create()); kept=begin(other)
+        require(sql(f"begin; set local role dourstuff_rpc; select set_config('request.jwt.claim.sub','{other.owner}',true) is not null; "
+                    'with gone as (delete from sync_private.snapshots returning 1) select count(*) from gone; rollback;').splitlines()==['t','0'],
+                'Delete policy covers own, old captures only')
         fresh=begin(f)
-        require(fresh['at']['revision']==4 and stored(f)=='3,3','Begin removes only expired captures and their pages')
-        check('active capture quota, expiration and owner-scoped cascading capture cleanup')
+        require(fresh['at']['revision']==4 and stored(f)=='3,3' and stored(other)=='1,1','The oldest capture makes room')
+        require(snapshot_rpc(f,'snapshot_page',page_request(f,captures[0]))['code']=='snapshotExpired','Removed capture reads as expired')
+        require([page(f,c)['records'][0]['fields']['title']['value'] for c in (*captures[1:],fresh)]==['2','3','4']
+                and page(other,kept)['records'],'Other captures stay readable')
+        require(begin(f)==fresh,'A lost begin reply still finds its capture')
+        check('a fourth copy replaces the oldest capture; new downloads and other owners are protected')
+
+        sql(f"update sync_private.snapshots set expires_at=clock_timestamp()-interval '1 second' where owner_id='{f.owner}' "
+            f"and token='{captures[2]['token']}';")
+        require(snapshot_rpc(f,'snapshot_page',page_request(f,captures[2]))['code']=='snapshotExpired','Expired token denied')
+        f.apply(f.op(5,'5',observed(4,'4')))
+        require(begin(f)['at']['revision']==5 and stored(f)=='3,3' and page(f,captures[1])['records'],
+                'An expired capture goes first, so an old one stays')
+        f.apply(f.op(6,'6',observed(5,'5')))
+        sql(f"update sync_private.task_shadow set fields=jsonb_build_object('description',jsonb_build_object('revision',6,'value',repeat('x',3145728))) where owner_id='{f.owner}';")
+        require(snapshot_rpc(f,'snapshot_begin',begin_request(f))['code']=='rateLimited' and stored(f)=='3,3'
+                and page(f,captures[1])['records'],'A failed capture removes nothing')
+        check('expiration, owner-scoped cascading capture cleanup and rollback of a removal')
 
         f = TaskFixture(backend,epoch); f.apply(f.create()); before=f.state(),f.history()
         sql("create function sync_private.test_snapshot_fail() returns trigger language plpgsql as $$ "

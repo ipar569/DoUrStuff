@@ -331,7 +331,11 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
     } catch (error, stack) {
       reportFailure('palette add', error, stack);
       if (!mounted) return;
-      message('Could not save. Your text is kept here. Try again.');
+      message(
+        error is FirstSyncPending
+            ? FirstSyncPending.message
+            : 'Could not save. Your text is kept here. Try again.',
+      );
       await edit(null, draft: TaskDraft(title: text));
     }
   }
@@ -361,6 +365,8 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
       }
     } on ArgumentError catch (failure) {
       if (mounted) setState(() => error = '${failure.message}');
+    } on FirstSyncPending {
+      if (mounted) setState(() => error = FirstSyncPending.message);
     } catch (failure, stack) {
       reportFailure('quick add', failure, stack);
       if (mounted) {

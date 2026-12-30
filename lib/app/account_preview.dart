@@ -187,6 +187,10 @@ final class AccountPreview {
                         'for your choice.'
                   : 'Last sync completed.',
             SyncPhase.syncing => 'Syncing.',
+            SyncPhase.retrying
+                when status.failure == SyncFailureCode.rateLimited =>
+              'The server asked this device to wait. Changes are kept on this '
+                  'device; retrying.',
             SyncPhase.retrying =>
               'The backend could not be reached. Changes are kept on this '
                   'device; retrying.',

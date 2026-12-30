@@ -267,6 +267,11 @@ written under an earlier device identity. The worker does not send or alter
 them. It reports them as `unreconciled` on the `idle` status so a screen
 never shows such a profile as fully synced.
 
+A file without a completed first sync takes no edits: a save fails with
+`FirstSyncPending`, which the screens explain. The server keeps three
+snapshots per account and replaces the oldest, so a new device waits at most
+minutes for its first one ([limits](account-recovery-audit.md)).
+
 First sync depends on the device clock: a snapshot capture lasts 24 hours by
 the server's clock, and a device set more than that ahead treats every
 capture as expired. The worker then stays in `retrying` and installs
