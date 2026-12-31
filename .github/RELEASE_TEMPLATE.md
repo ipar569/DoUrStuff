@@ -45,8 +45,8 @@ apps when asked.
 - **The Android file has not been run on a phone.** The same code was tested
   on an Android emulator with a build for the emulator's processor.
 - **A new sign-in has not been completed with exactly these files.** A Google
-  sign-in on Windows was finished by the version before, and this one kept it
-  and synced. Without signing in, everything except sync works.
+  sign-in on Windows was finished by an earlier test version, and this one kept
+  it and synced. Without signing in, everything except sync works.
 - This is an early version. Keep a copy of your tasks with **Backup**.
 - Sync uses a small free server without automatic backups. It can pause or
   reach its limits; your tasks stay usable on the device.

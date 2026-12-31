@@ -6,7 +6,45 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — an icon of its own, 1 January 2027
+## Current handoff — signed 0.2.0+7 (R1), 1 January 2027
+
+Built once from `main` at `e3d2a7a` (PR 83), signed with the same keys as
+0.2.0+6, which it replaces for publication. Nothing was published.
+
+| File | SHA-256 |
+| --- | --- |
+| Windows ZIP | `4bc0c798e4425056c783d112044ac865ea6aa4b518024c683774d35fda56633a` |
+| APK 0.2.0+7 | `52724ff8c96ba9de382c7e015c7e680537652e7b7972cd3b88e1d3b3e0e9aa20` |
+| MSIX 0.2.0.7 | `b4af244b51dd1015703a54b0a8473b25b647441ef65f492f51bb9a33915938a7` |
+| `DoUrStuff.cer` | `76bd42b1969fc768a8025bf74de9da315886444e77c2c938b9f10034ac14c89f` |
+
+File checks: hashes and signatures valid, APK for arm64-v8a only with
+versionCode 7, no credential files and no privileged key in any, no private
+key in the certificate file.
+
+| Check | Result |
+| --- | --- |
+| MSIX 0.2.0.7 installed over 0.2.0.6 on the PC | Record counts of all three databases and the guest tasks unchanged, still signed in with Google, sync completed |
+| Taskbar at 125% scaling, dark | The new icon, sharp, full size and without a plate |
+
+**Not run:** any new sign-in completed by 0.2.0+6 or 0.2.0+7, a sign-in that
+returns to a ZIP copy (skipped by the owner), a complete Google sign-in on
+Android, the 0.2.0+7 ZIP started from its folder, and the signed APK on any
+device. The emulator ran the first commit of PR 83 in a build of its own; the
+second changed only Windows icon sizes and documents.
+
+### Next
+
+1. Publication (R1): the owner allowed publishing 0.2.0 on GitHub without the
+   sign-in from an extracted ZIP, then asked for the icon first. Ask once more
+   before publishing these files. The
+   [runbook](../runbooks/releases.md#publishing) also asks for a device session
+   on them and an emulator build of the same commit; neither has run, so
+   publishing means going without both.
+2. Left to the owner: a real Site URL in the hosted project, and publishing
+   Google's consent screen.
+
+## Handoff — an icon of its own, 1 January 2027
 
 Branch `claude/logo`, version 0.2.0+7, not signed yet. The app still had
 Flutter's stock icon. The owner asked for a better one before publication and
