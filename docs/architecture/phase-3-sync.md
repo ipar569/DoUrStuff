@@ -731,8 +731,9 @@ because a second process would reopen the account's file and so close the
 account in the first; if that window is closing, the new process takes its
 place. Two installations in different folders do not see each other. The
 installed package
-registers the release scheme; for an unpackaged build it is registered by
-hand, as in the [receiver procedure](../verification/native-callback-routing.md).
+declares the release scheme. An unpackaged release build registers itself for
+the current user when a sign-in starts (`lib/app/windows_sign_in_link.dart`);
+for a debug build it is done by hand, as in the [receiver procedure](../verification/native-callback-routing.md).
 
 The guest profile is read on this device to see whether a
 [copy](#account-features-b3) can be offered. It is copied only when the user

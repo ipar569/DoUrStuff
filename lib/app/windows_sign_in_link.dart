@@ -1,12 +1,18 @@
 import 'dart:io';
 
+/// Windows did not let this copy register the sign-in link, for example
+/// because a policy blocks it.
+final class SignInLinkRefused implements Exception {
+  const SignInLinkRefused();
+}
+
 /// Tells Windows to open sign-in links with this copy of the app, for the
 /// current user. The installed package declares the link itself; a copy
 /// extracted from the ZIP has to ask, and does so only when the user signs
 /// in. The copy that signed in last receives the links. Deleting the folder
 /// leaves the entry behind, under `HKCU\Software\Classes`.
 ///
-/// Throws when Windows refuses, so that no browser page is opened whose
+/// Throws [SignInLinkRefused] when Windows refuses, so that no browser page is opened whose
 /// answer could not come back.
 Future<void> registerSignInLink(
   Uri redirect, {
@@ -23,7 +29,7 @@ Future<void> registerSignInLink(
   ]) {
     final result = await run(_reg, ['add', ...entry, '/f']);
     if (result.exitCode != 0) {
-      throw StateError('The sign-in link could not be registered.');
+      throw const SignInLinkRefused();
     }
   }
 }

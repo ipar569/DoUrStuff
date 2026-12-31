@@ -13,8 +13,8 @@ several devices.
 
 **Windows ZIP.** Extract the whole ZIP, then start `dourstuff.exe` in the
 folder. Windows may warn that the publisher is unknown, because the program is
-not signed. Signing in adds an entry to your Windows user account so that the
-browser can return to this copy of the app.
+not signed. The app adds entries to your Windows user account for reminders
+and, when you sign in, so that the browser can return to this copy.
 
 **Windows installer.** The package is signed with the developer's own
 certificate, which Windows does not know. In PowerShell **as administrator**,
@@ -27,7 +27,13 @@ Import-Certificate -FilePath .\DoUrStuff.cer -CertStoreLocation Cert:\LocalMachi
 Then open the `.msix` file. Importing means that this PC trusts everything
 signed with that certificate. If you would rather not do that, use the ZIP.
 Use one of the two, not both: they share their tasks, and the browser may
-return to the wrong one.
+return to the wrong one. To change from the ZIP to the installer, first turn
+reminders off in the ZIP copy, close it and delete its folder. If you had
+signed in with it, also run this in PowerShell:
+
+```powershell
+reg delete HKCU\Software\Classes\app.dourstuff.dourstuff /f
+```
 
 **Android.** Open the APK and allow your browser or file manager to install
 apps when asked.

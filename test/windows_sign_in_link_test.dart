@@ -19,7 +19,7 @@ void main() {
         executable: r'D:\Tools\DoUrStuff\dourstuff.exe',
         run: (_, _) async => ProcessResult(0, 1, '', ''),
       ),
-      throwsStateError,
+      throwsA(isA<SignInLinkRefused>()),
     );
   });
 

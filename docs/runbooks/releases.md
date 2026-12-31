@@ -63,7 +63,7 @@ and remove the certificate when the app is gone.
    refuse an older one, and the MSIX version is `MAJOR.MINOR.PATCH.BUILD`.
    Then run `flutter pub get` in `development/callback_receiver` and commit
    its lockfile, which names the app's version.
-2. Put the backend's three public values in `config/local.json`
+2. Put the backend's public values in `config/local.json`
    ([setup](setup.md#sync-backend-values)), or build with `--guest-only`.
 3. From a clean checkout of the commit:
 
@@ -94,7 +94,10 @@ Only with the owner's authorization for that release, after the
 
 1. Check `dart run tool/verify_release.dart vMAJOR.MINOR.PATCH`, and that
    `.github/RELEASE_TEMPLATE.md` (the release notes) and the
-   [privacy page](../privacy.md) are still true for these files.
+   [privacy page](../privacy.md) are still true for these files: the emulator
+   build of the same commit was tested, and a sign-in from an extracted ZIP.
+   Remove "Not released yet" from `CHANGELOG.md` and say in `README.md` where
+   the release is.
 2. Push the tag. Its workflow runs every check and makes a **draft** with the
    unsigned files.
 3. Replace the draft's files with the APK, the MSIX, the ZIP, `DoUrStuff.cer`

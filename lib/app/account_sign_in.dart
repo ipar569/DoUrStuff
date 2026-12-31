@@ -17,6 +17,7 @@ import '../domain/account_sync_rpc.dart' show SyncFailureCode;
 import '../domain/sign_in.dart' show SignInMethod;
 import 'account_dialogs.dart';
 import 'diagnostics.dart';
+import 'windows_sign_in_link.dart' show SignInLinkRefused;
 
 /// The address the browser returns to after sign-in, and the folder for the
 /// sign-in record and the account profiles. A build offers sign-in when it
@@ -358,8 +359,11 @@ final class AccountSession extends ChangeNotifier {
       // Preparing seals a secret with the platform's credential store,
       // which needs a screen lock, and asks the sign-in server first.
       _say(
-        'Sign-in could not be started. It needs a screen lock on this '
-        'device and a connection to the sign-in server.',
+        error is SignInLinkRefused
+            ? 'Sign-in could not be started: Windows did not allow this copy '
+                  'of the app to receive the answer from the browser.'
+            : 'Sign-in could not be started. It needs a screen lock on this '
+                  'device and a connection to the sign-in server.',
       );
     }
   });
