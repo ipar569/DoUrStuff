@@ -36,9 +36,11 @@ second changed only Windows icon sizes and documents.
 ### Next
 
 1. Publication (R1): the owner allowed publishing 0.2.0 on GitHub without the
-   sign-in from an extracted ZIP and the device session that the
-   [runbook](../runbooks/releases.md#publishing) asks for, then asked for the
-   icon first. Ask once more before publishing these files.
+   sign-in from an extracted ZIP, then asked for the icon first. Ask once more
+   before publishing these files. The
+   [runbook](../runbooks/releases.md#publishing) also asks for a device session
+   on them and an emulator build of the same commit; neither has run, so
+   publishing means going without both.
 2. Left to the owner: a real Site URL in the hosted project, and publishing
    Google's consent screen.
 
