@@ -1,8 +1,9 @@
 import 'dart:convert';
 
-import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/auth/supabase_sign_in.dart';
 import 'package:dourstuff/data/sync/supabase_sync_transport.dart';
 import 'package:dourstuff/data/sync/sync_build_config.dart';
+import 'package:dourstuff/domain/sign_in.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _url = 'https://project.example';
@@ -36,7 +37,7 @@ void main() {
     expect(sync.serverEpoch, _epoch);
     expect(sync.pollInterval, isNull);
     (sync.transport(() async => null) as SupabaseSyncTransport).close();
-    expect(config.signIn(), isA<GithubSignIn>());
+    expect(config.signIn(), isA<SupabaseSignIn>());
     expect(config.signIn().backend, config.backend);
   });
 
@@ -65,6 +66,25 @@ void main() {
       expect(config, isNotNull, reason: url);
       config!.transport(() async => null).close();
       config.signIn();
+    }
+  });
+
+  test('a build offers every sign-in method, or the ones it names', () {
+    SyncBuildRead read(String methods) => SyncBuildConfig.read(
+      url: _url,
+      key: _key,
+      epoch: _epoch,
+      methods: methods,
+    );
+    expect(read('').config!.methods, SignInMethod.values);
+    expect(read('github').config!.methods, [SignInMethod.github]);
+    expect(read('github, google').config!.methods, [
+      SignInMethod.github,
+      SignInMethod.google,
+    ]);
+    for (final wrong in ['gogle', 'google,', 'google,google', 'Google', ' ']) {
+      expect(read(wrong).config, isNull, reason: wrong);
+      expect(read(wrong).problem, contains('DOURSTUFF_SIGN_IN'));
     }
   });
 

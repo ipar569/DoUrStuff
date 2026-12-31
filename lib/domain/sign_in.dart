@@ -1,11 +1,23 @@
 import 'dart:typed_data';
 
+/// Whose sign-in page the browser opens. The Auth server behind it, the
+/// session and everything after it are the same for each.
+enum SignInMethod {
+  google('Google'),
+  github('GitHub');
+
+  const SignInMethod(this.label);
+
+  /// The name shown to the user.
+  final String label;
+}
+
 /// The SDK adapter must use an isolated, memory-only client for each call.
 /// Only the exchange/refresh result is authoritative. SDK events cannot write
 /// credentials, select a profile or start a worker.
 abstract interface class SignInProvider {
   Uri get backend;
-  Future<PreparedSignIn> prepareGithub(Uri redirect);
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri redirect);
   Future<VerifiedSession> exchange(String code, String verifier);
   Future<VerifiedSession> refresh(String refreshToken);
 
@@ -23,7 +35,7 @@ final class PreparedSignIn {
 }
 
 /// Constructed from the configured Auth server's response. Deliberately has
-/// no fields for the GitHub access token or other provider credentials.
+/// no fields for the access token or other credentials of a [SignInMethod].
 final class VerifiedSession {
   const VerifiedSession(
     this.backend,

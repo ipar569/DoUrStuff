@@ -69,7 +69,7 @@ class _Provider implements SignInProvider {
   }
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri target) async =>
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async =>
       PreparedSignIn(target, 'synthetic-verifier');
 
   Completer<void>? exchangeHold;
@@ -193,7 +193,10 @@ void main() {
 
   Future<SignedInOwner> signIn([String? owner]) async {
     provider.owner = owner ?? x;
-    final launch = (await profiles.begin(expectedOwner: provider.owner))!;
+    final launch = (await profiles.begin(
+      SignInMethod.google,
+      expectedOwner: provider.owner,
+    ))!;
     expect(
       await profiles.callback('${launch.browserUrl}&code=synthetic'),
       SignInResult.committed,
@@ -243,7 +246,7 @@ void main() {
     tearDown(() => auth.close());
 
     Future<SignedInOwner> login() async {
-      final launch = (await auth.begin(expectedOwner: x))!;
+      final launch = (await auth.begin(SignInMethod.google, expectedOwner: x))!;
       expect(
         await auth.callback('${launch.browserUrl}&code=synthetic'),
         SignInResult.committed,
@@ -424,7 +427,7 @@ void main() {
         authTimeout: const Duration(milliseconds: 50),
       );
       provider.exchangeHold = Completer();
-      final launch = (await auth.begin(expectedOwner: x))!;
+      final launch = (await auth.begin(SignInMethod.google, expectedOwner: x))!;
       expect(
         await auth.callback('${launch.browserUrl}&code=synthetic'),
         SignInResult.reauthenticate,
@@ -471,13 +474,13 @@ void main() {
       expect(auth.signOut(lease.generation), isTrue);
       expect(auth.accessToken(lease), isNull);
       final next = await login();
-      await auth.begin();
+      await auth.begin(SignInMethod.google);
       expect(auth.accessToken(next), isNull);
     });
 
     test('a session without an access token is not accepted', () async {
       provider.accessOverride = '';
-      final launch = (await auth.begin(expectedOwner: x))!;
+      final launch = (await auth.begin(SignInMethod.google, expectedOwner: x))!;
       expect(
         await auth.callback('${launch.browserUrl}&code=synthetic'),
         SignInResult.reauthenticate,
@@ -487,7 +490,7 @@ void main() {
       provider
         ..accessOverride = null
         ..lifetime = SignInCoordinator.accessMargin;
-      final again = (await auth.begin(expectedOwner: x))!;
+      final again = (await auth.begin(SignInMethod.google, expectedOwner: x))!;
       expect(
         await auth.callback('${again.browserUrl}&code=synthetic'),
         SignInResult.reauthenticate,
@@ -698,7 +701,7 @@ void main() {
       profile.worker!.resume();
       await until(() => provider.refreshes == 1, 'renewal started');
       final launch = (await profiles
-          .begin(expectedOwner: x)
+          .begin(SignInMethod.google, expectedOwner: x)
           .timeout(const Duration(seconds: 5)))!;
       expect(profile.worker!.status.phase, SyncPhase.closed);
       expect(transports.single.closed, isTrue);
@@ -732,7 +735,7 @@ void main() {
         clock: clock,
       );
       addTearDown(other.close);
-      await other.begin();
+      await other.begin(SignInMethod.google);
       final calls = server.calls.length;
       profile.worker!.resume();
       await until(

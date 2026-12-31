@@ -52,7 +52,10 @@ void main() {
     await t.scrollUntilVisible(
       finder,
       200,
-      scrollable: find.byType(Scrollable).last,
+      // The page, not the view switch, which scrolls sideways when narrow.
+      scrollable: find
+          .byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical)
+          .last,
     );
     await t.pumpAndSettle();
   }

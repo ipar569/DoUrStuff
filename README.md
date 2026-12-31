@@ -49,7 +49,7 @@ release (3.6) remain. Only builds that name a backend have accounts and sync.**
   snapshots, history transport, bounded retention and explicit recovery, with
   real PostgreSQL ownership tests. Representation-parity and backend CI gates
   remain open.
-- 3.2 to 3.5, done locally: account storage, GitHub sign-in, a sync worker for
+- 3.2 to 3.5, done locally: account storage, Google or GitHub sign-in, a sync worker for
   every command, conflict choices, the one-time copy of guest tasks, account
   status and sign-out.
 - 3.6, partly accepted: release builds sign in and sync with a hosted backend

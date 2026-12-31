@@ -61,7 +61,7 @@ the three sync values
 Uninstall the receiver package first, or Android offers a chooser for the
 scheme. On an emulator against the local stack,
 `python tool/run_development_sign_in.py start --device SERIAL` builds,
-installs and launches it; after **Sign in with GitHub (development)**,
+installs and launches it; after **Sign in** and **Continue with GitHub**,
 `complete <session>` stands in for the GitHub page with a magic link for
 the same PKCE challenge (`--replay SECONDS` delivers the callback again),
 and `stop <session>` deletes the synthetic users. Android needs a screen
@@ -170,9 +170,10 @@ records only PIDs, counts through appended events, and outcomes.
 import 'dart:io';
 
 import 'package:app_links/app_links.dart';
-import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/auth/supabase_sign_in.dart';
 import 'package:dourstuff/data/auth/native_credential_protection.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
+import 'package:dourstuff/domain/sign_in.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -214,14 +215,14 @@ Future<void> main() async {
   if (Platform.isWindows && file('provider').existsSync()) {
     auth = SignInCoordinator.open(
       dir,
-      GithubSignIn(
+      SupabaseSignIn(
         Uri.parse('http://127.0.0.1:54321'),
         file('public-client-key').readAsStringSync().trim(),
       ),
       const NativeCredentialProtection(),
       Uri.parse('app.dourstuff.probe://auth/callback'),
     );
-    final launch = await auth.begin();
+    final launch = await auth.begin(SignInMethod.github);
     if (launch == null) {
       mark('prepare failed');
       return;

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/auth/supabase_sign_in.dart';
 import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/account_store.dart';
 import 'package:dourstuff/data/local/database.dart';
@@ -70,7 +70,7 @@ class _Provider implements SignInProvider {
   bool prepareFails = false;
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri target) async {
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async {
     if (prepareFails) throw const SocketException('offline');
     return PreparedSignIn(target, 'synthetic-verifier');
   }
@@ -132,7 +132,7 @@ void main() {
   );
   String callback(SignInLaunch launch) => '${launch.browserUrl}&code=synthetic';
   Future<SignInLaunch> begin([String? owner]) async =>
-      (await auth.begin(expectedOwner: owner))!;
+      (await auth.begin(SignInMethod.google, expectedOwner: owner))!;
   Future<SignedInOwner> login(String owner) async {
     provider.owner = owner;
     final launch = await begin(owner);
@@ -163,7 +163,10 @@ void main() {
 
     Future<SignedInOwner> authenticate(String owner) async {
       provider.owner = owner;
-      final launch = (await profiles.begin(expectedOwner: owner))!;
+      final launch = (await profiles.begin(
+        SignInMethod.google,
+        expectedOwner: owner,
+      ))!;
       expect(await profiles.callback(callback(launch)), SignInResult.committed);
       return profiles.retainedSession!;
     }
@@ -386,7 +389,7 @@ void main() {
       final first = await profiles.open(await authenticate(x));
       provider.prepareFails = true;
       await expectLater(
-        profiles.begin(expectedOwner: y),
+        profiles.begin(SignInMethod.google, expectedOwner: y),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -410,7 +413,10 @@ void main() {
         await closing;
         expect(profiles.retainedSession, isNull);
         expect(profiles.pendingGeneration, isNull);
-        await expectLater(profiles.begin(), throwsStateError);
+        await expectLater(
+          profiles.begin(SignInMethod.google),
+          throwsStateError,
+        );
         expect(() => profiles.cancel(lease.generation), throwsStateError);
         await expectLater(profiles.callback('synthetic'), throwsStateError);
         await expectLater(profiles.refresh(lease), throwsStateError);
@@ -526,7 +532,10 @@ void main() {
         final out = profiles.signOut(lease.generation);
         await expectLater(pending, throwsStateError);
         expect(await out, isTrue);
-        final next = (await profiles.begin(expectedOwner: y))!;
+        final next = (await profiles.begin(
+          SignInMethod.google,
+          expectedOwner: y,
+        ))!;
         expect(profiles.cancel(next.generation), isTrue);
         expect(await profiles.callback(callback(next)), SignInResult.ignored);
         expect(profiles.retainedSession, isNull);
@@ -579,19 +588,25 @@ void main() {
   });
 
   test(
-    'SDK GitHub request carries the correlated redirect and S256 challenge',
+    'SDK request names the method, correlated redirect and S256 challenge',
     () async {
-      final sdk = GithubSignIn(endpoint, 'synthetic-public-key');
-      final target = redirect.replace(queryParameters: {'attempt': id(7)});
-      final result = await sdk.prepareGithub(target);
-      final params = result.browserUrl.queryParameters;
-      expect(result.browserUrl.origin, endpoint.origin);
-      expect(result.browserUrl.path, '/auth/v1/authorize');
-      expect(params['provider'], 'github');
-      expect(params['redirect_to'], target.toString());
-      expect(params['code_challenge_method'], 's256');
-      expect(params['code_challenge'], hasLength(43));
-      expect(result.browserUrl.toString().contains(result.verifier), isFalse);
+      for (final (method, provider) in [
+        (SignInMethod.google, 'google'),
+        (SignInMethod.github, 'github'),
+      ]) {
+        final sdk = SupabaseSignIn(endpoint, 'synthetic-public-key');
+        final target = redirect.replace(queryParameters: {'attempt': id(7)});
+        final result = await sdk.prepare(method, target);
+        final params = result.browserUrl.queryParameters;
+        expect(result.browserUrl.origin, endpoint.origin);
+        expect(result.browserUrl.path, '/auth/v1/authorize');
+        expect(params['provider'], provider);
+        expect(params['prompt'], 'select_account');
+        expect(params['redirect_to'], target.toString());
+        expect(params['code_challenge_method'], 's256');
+        expect(params['code_challenge'], hasLength(43));
+        expect(result.browserUrl.toString().contains(result.verifier), isFalse);
+      }
     },
   );
 
@@ -612,7 +627,7 @@ void main() {
         request.response.statusCode = 204;
         await request.response.close();
       });
-      final sdk = GithubSignIn(
+      final sdk = SupabaseSignIn(
         Uri.parse('http://127.0.0.1:${server.port}'),
         'synthetic-key',
       );
@@ -645,7 +660,7 @@ void main() {
       );
       await request.response.close();
     });
-    final sdk = GithubSignIn(origin, 'synthetic-key');
+    final sdk = SupabaseSignIn(origin, 'synthetic-key');
     await expectLater(sdk.refresh('synthetic-refresh'), throwsStateError);
     // Asked to wait is not a refusal either.
     status = 429;
@@ -663,7 +678,7 @@ void main() {
   test('SDK exchanges with the retained verifier and rotates only the Supabase refresh token', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
-    final sdk = GithubSignIn(
+    final sdk = SupabaseSignIn(
       Uri.parse('http://127.0.0.1:${server.port}'),
       'synthetic-key',
     );
@@ -690,7 +705,10 @@ void main() {
         .create();
     final sdkAuth = SignInCoordinator.open(otherDir, sdk, vault, redirect);
     try {
-      final launch = (await sdkAuth.begin(expectedOwner: x))!;
+      final launch = (await sdkAuth.begin(
+        SignInMethod.google,
+        expectedOwner: x,
+      ))!;
       final target = launch.browserUrl.queryParameters['redirect_to']!;
       expect(
         await sdkAuth.callback('$target&code=synthetic'),
@@ -822,7 +840,7 @@ void main() {
     }
 
     vault.beforeSeal = (_) async => rewind();
-    expect(await auth.begin(), isNull);
+    expect(await auth.begin(SignInMethod.google), isNull);
     expect(auth.pendingGeneration, isNull);
 
     vault.beforeSeal = null;
@@ -889,7 +907,10 @@ void main() {
                 : other.callback(callback(attempt))),
             SignInResult.ignored,
           );
-          final next = (await other.begin(expectedOwner: y))!;
+          final next = (await other.begin(
+            SignInMethod.google,
+            expectedOwner: y,
+          ))!;
           provider.owner = y;
           expect(await other.callback(callback(next)), SignInResult.committed);
           release.complete();

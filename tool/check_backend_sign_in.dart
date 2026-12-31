@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/auth/supabase_sign_in.dart';
 import 'package:dourstuff/data/local/account_profiles.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
 import 'package:dourstuff/data/sync/account_sync_worker.dart';
@@ -25,16 +25,16 @@ final redirect = Uri.parse('app.dourstuff.probe://auth/callback');
 /// The exchange is a password login against the real Auth server; refresh
 /// is the app's own adapter, unchanged.
 final class LocalSignIn implements SignInProvider {
-  LocalSignIn(this.backend, this._key) : _real = GithubSignIn(backend, _key);
+  LocalSignIn(this.backend, this._key) : _real = SupabaseSignIn(backend, _key);
   @override
   final Uri backend;
   final String _key;
-  final GithubSignIn _real;
+  final SupabaseSignIn _real;
   var refreshes = 0;
   final accessTokens = <String>{};
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri target) async =>
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async =>
       PreparedSignIn(target, 'local-verifier');
 
   @override
@@ -145,7 +145,7 @@ final class Installation {
   );
 
   Future<AccountProfile> signIn() async {
-    final launch = (await profiles.begin())!;
+    final launch = (await profiles.begin(SignInMethod.google))!;
     check(
       await profiles.callback('${launch.browserUrl}&code=local') ==
           SignInResult.committed,
@@ -279,7 +279,10 @@ Future<void> main(List<String> args) async {
     await a.provider.revocations.single;
     var revoked = false;
     try {
-      await GithubSignIn(config.backend, config.publishableKey).refresh(spent);
+      await SupabaseSignIn(
+        config.backend,
+        config.publishableKey,
+      ).refresh(spent);
     } on StateError {
       revoked = true; // Refused, not unanswered.
     }
@@ -326,7 +329,7 @@ Future<void> main(List<String> args) async {
     await a.provider.revocations.last;
     var ended = false;
     try {
-      await GithubSignIn(
+      await SupabaseSignIn(
         config.backend,
         config.publishableKey,
       ).refresh(a.provider.lastRenewed!);

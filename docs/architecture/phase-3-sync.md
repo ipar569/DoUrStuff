@@ -101,7 +101,7 @@ flowchart TB
   end
 
   subgraph CLOUD["Optional Supabase backend"]
-    AUTH["Supabase Auth<br/>GitHub OAuth"]
+    AUTH["Supabase Auth<br/>Google or GitHub OAuth"]
     RPC["Authenticated protocol RPCs<br/>Apply, pull, snapshots, resolve<br/>Owner checks + restricted grants"]
     PG[("PostgreSQL with RLS<br/>Canonical entities + field revisions<br/>Change log, receipts, tombstones<br/>Conflicts, snapshots, device watermarks")]
     HINT["Realtime<br/>Account revision hints only"]
@@ -671,7 +671,8 @@ so both always address the same backend.
 | Origin not `https` (or not `http` on 127.0.0.1), or with a path, query, fragment or user | No backend; guest |
 | Key with characters a header cannot carry, a secret key, or a signed key whose role is not `anon` | No backend; guest |
 | Epoch not a lowercase UUID | No backend; guest |
-| All three usable | A configuration |
+| `DOURSTUFF_SIGN_IN` given, and naming a method twice or one the app does not know | No backend; guest |
+| All three usable, and `DOURSTUFF_SIGN_IN` usable or absent | A configuration |
 
 The epoch is build configuration because the server refuses device
 registration under any other epoch and no client call reveals it. A build
@@ -745,11 +746,19 @@ asks for sign-in. Only when the kept record cannot be opened does the
 guest profile stay, with **Try again** in the account menu. Sign-out also
 asks the Auth server to end the session, without waiting.
 
+**Sign in** asks which method to use: Google or GitHub, or those that
+`DOURSTUFF_SIGN_IN` names (`SignInMethod`); with one there is no question.
+Only the page the browser opens differs. Supabase Auth decides which account
+the answer belongs to: methods with the same verified email address open the
+same account, and different addresses open different accounts (or are refused
+where the project takes no new sign-ups). The method is
+not stored, so **Sign in again** asks too.
+
 The credential store needs a screen lock on Android: without one, sign-in
 cannot start and says so.
 
 While a sign-in waits for the browser the guest profile says "Finish
-signing in with GitHub in the browser." A sign-in has ten minutes
+signing in with Google in the browser." (or GitHub). A sign-in has ten minutes
 (`SignInCoordinator.attemptLifetime`). If the browser step stops without
 a callback, the notice changes to say that sign-in took too long or was
 replaced (a sign-in started in another window replaces it too). This is

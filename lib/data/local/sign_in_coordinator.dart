@@ -282,7 +282,10 @@ final class SignInCoordinator {
 
   /// An explicit new sign-in signs out the previous generation immediately.
   /// The browser URL is released only after its verifier commits.
-  Future<SignInLaunch?> begin({String? expectedOwner}) async {
+  Future<SignInLaunch?> begin(
+    SignInMethod method, {
+    String? expectedOwner,
+  }) async {
     if (expectedOwner != null && !isAccountUuid(expectedOwner)) {
       throw ArgumentError('Invalid expected account.');
     }
@@ -297,7 +300,7 @@ final class SignInCoordinator {
     final target = _redirect.replace(queryParameters: {'attempt': generation});
     try {
       final prepared = await _provider
-          .prepareGithub(target)
+          .prepare(method, target)
           .timeout(_authTimeout);
       if (!_current(generation, 'preparing')) return null;
       if (prepared.verifier.isEmpty) throw StateError('Missing verifier.');

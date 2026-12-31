@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/local/guest_copy.dart';
 import '../data/sync/account_sync_worker.dart' show SyncPhase;
+import '../domain/sign_in.dart' show SignInMethod;
 import 'account_sign_in.dart';
 import 'reminder_dialogs.dart' show localStamp;
 import 'theme.dart';
@@ -118,6 +119,55 @@ class _AccountStatusDialogState extends State<_AccountStatusDialog> {
       ],
     );
   }
+}
+
+/// Asks which of the offered methods to sign in with, then starts it.
+Future<void> chooseSignIn(BuildContext context, AccountSession session) async {
+  final method = await askSignInMethod(context, session.methods);
+  if (method != null) await session.signIn(method);
+}
+
+/// Null when cancelled. With only one of [methods] there is nothing to ask.
+Future<SignInMethod?> askSignInMethod(
+  BuildContext context,
+  List<SignInMethod> methods,
+) async {
+  return methods.length == 1
+      ? methods.single
+      : await showDialog<SignInMethod>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Sign in'),
+            content: _limited(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Your browser opens to sign in. Use the same account on '
+                    'every device: a different one has its own tasks.',
+                  ),
+                  const SizedBox(height: 16),
+                  for (final method in methods)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: OutlinedButton(
+                        key: ValueKey('sign-in-${method.name}'),
+                        onPressed: () => Navigator.pop(context, method),
+                        child: Text('Continue with ${method.label}'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        );
 }
 
 /// Asks whether the account's tasks stay on this device, then signs out.
