@@ -6,7 +6,24 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — signed 0.2.0+5 on the PC (R1, S5), 31 December 2026
+## Current handoff — GitHub Cancel skipped (S5), 1 January 2027
+
+The owner chose to skip the last open check of the device session: pressing
+**Cancel** on GitHub's page. It was **not run and is not claimed as passed**.
+What covers it instead: a test in which the sign-in is refused, and on
+22 December a simulated refusal sent through the Windows link handler to a
+debug build. Nothing was built, installed or run for this entry.
+
+No check of the device session is waiting any more. Those that never ran are
+listed under "Not run" in the entries below, the signed APK on a device among
+them; signed 0.2.0+5 runs on the owner's PC.
+
+### Next
+
+1. The owner sets a real Site URL in the hosted project.
+2. Publication (R1), only when the owner authorizes it.
+
+## Handoff — signed 0.2.0+5 on the PC (R1, S5), 31 December 2026
 
 Built once from `main` at `1ae6a7a` with the owner, signed with the same keys
 as 0.2.0+4, and installed on the owner's PC over it. Nothing was published.
@@ -31,13 +48,6 @@ Not run: the signed APK on any device, **Cancel** on GitHub's page, a second
 start from a notification, as administrator or from another Windows session,
 the missing divider on a task from another device, a screen reader on Windows,
 and TalkBack after the last colour and animation change of **More details**.
-
-### Next
-
-1. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-2. Set a real Site URL in the hosted project.
-3. Publication, only when the owner authorizes it.
 
 ## Handoff — one window and an honest sidebar (S5), 31 December 2026
 
