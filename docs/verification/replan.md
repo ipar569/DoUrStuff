@@ -14,7 +14,7 @@ built or published. See the [Phase 3 report](phase-3.md).
 ## Sign-in with Google — 1 January 2027
 
 The account menu offers Google and GitHub, checked by tests only. No sign-in
-through Google has run: the owner has yet to make its OAuth client. See the
+through Google has run yet; the owner has turned it on. See the
 [Phase 3 report](phase-3.md).
 
 ## B5 GitHub Cancel skipped — 1 January 2027

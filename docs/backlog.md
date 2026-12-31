@@ -38,7 +38,7 @@ with all installed-device checks.
 the phone's checks. That replaces the physical-device evidence the rows above
 leave to B5 and the physical Android checks listed under Phase 2 below; it was not run and is not claimed as passed.
 
-**Next:** the owner makes a Google OAuth client and turns Google on in the hosted project, then a sign-in through it is checked. The release files follow: MSIX and ZIP for Windows, an APK checked on the emulator only (owner's decision, 1 January 2027).
+**Next:** a sign-in through Google is checked; the owner turned it on in the hosted project on 1 January 2027. The release files follow: MSIX and ZIP for Windows, an APK checked on the emulator only (owner's decision, 1 January 2027).
 
 **State:** B1 (27 December 2026), B2, B3 and B4 (29 December 2026) are done. B5's device session ran on 30 December 2026 on the PC and an emulator. Its two app faults are fixed in 0.2.0+3. The owner accepts the emulator for the phone's checks. The Android 13 and TalkBack checks ran on 31 December. The fault they found is fixed in 0.2.0+4. Adding offline on the PC passed. The two flaws found there are fixed in 0.2.0+5, which is signed and runs on the PC. On 1 January 2027 the owner skipped the last open check, cancelling a sign-in on GitHub's page (not run, not claimed as passed). What remains: the owner sets a real Site URL in the hosted project, and publication (R1), which needs the owner's authorization and a decision: the release runbook asks for a device session on the published files, which 0.2.0+5 has not had.
 

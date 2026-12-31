@@ -8,7 +8,8 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 ## Current handoff — sign-in with Google (S4), 1 January 2027
 
-Branch `claude/social-sign-in` from `main` at `76845f8`. The owner wants the
+PR 80, merged on 1 January 2027 (branch `claude/social-sign-in` from `main` at
+`76845f8`). The owner wants the
 release to sync with the hosted project, with everyday sign-in instead of only
 GitHub.
 
@@ -26,8 +27,9 @@ GitHub.
 Checked by tests only: 729 passed, 1 skipped, and that calendar test failed;
 it passes since its fix, with the other calendar tests. The hosted project
 passes the account question on to GitHub and reports Google as not enabled.
-**Not run:** a sign-in through Google anywhere, since its OAuth client does not
-exist yet, and one through GitHub with this change.
+The owner has since turned Google on, and the project now sends the browser to
+Google's page. **Not run:** a complete sign-in through Google, and one through
+GitHub with this change.
 
 The owner also decided for the release: the Windows files are the MSIX and a
 ZIP, and the emulator is accepted in place of a phone for the published
@@ -45,11 +47,8 @@ are drafts for the owner to approve.
 
 ### Next
 
-1. The owner makes the Google client and turns Google on in the hosted
-   project ([steps](../runbooks/backend.md#google-sign-in)); then sign in with
-   it on the PC and the emulator. Until then a build for that project needs
-   `DOURSTUFF_SIGN_IN` set to `github`, or its Google choice ends in an error
-   page.
+1. Sign in with Google on the PC, also from an extracted ZIP, and on the
+   emulator.
 2. The owner sets a real Site URL in the hosted project.
 3. Release files and notes. Publication (R1) only when the owner authorizes it.
 
