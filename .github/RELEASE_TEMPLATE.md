@@ -47,6 +47,8 @@ apps when asked.
 - **A new sign-in has not been completed with exactly these files.** A Google
   sign-in on Windows was finished by an earlier test version, and this one kept
   it and synced. Without signing in, everything except sync works.
+- **Google may refuse your sign-in for now**, because sign-in through Google
+  may not be open to everyone yet. Use GitHub in that case.
 - This is an early version. Keep a copy of your tasks with **Backup**.
 - Sync uses a small free server without automatic backups. It can pause or
   reach its limits; your tasks stay usable on the device.
