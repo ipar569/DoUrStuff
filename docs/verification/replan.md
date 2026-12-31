@@ -8,8 +8,9 @@ and what was not verified. Sync tracks keep using the
 ## B5 signed 0.2.0+4 — 31 December 2026
 
 Built and signed once from `95a018d` and installed on the PC over 0.2.0+3:
-data, sign-in and sync survived, and the changed editor works. The APK has not
-run on a device. Results are in the [Phase 3 report](phase-3.md).
+data, sign-in and sync survived, and **More details** opens, closes and
+saves an edit. The APK has not run on a device. Results are in the
+[Phase 3 report](phase-3.md).
 
 ## B5 editor flaws — 31 December 2026
 
@@ -20,8 +21,8 @@ Results are in the [Phase 3 report](phase-3.md).
 ## B5 refused permission — 31 December 2026
 
 The app now keeps saying that notifications are blocked after a refusal
-(0.2.0+4), checked by tests and on the Android 13 emulator.
-Results are in the [Phase 3 report](phase-3.md).
+(0.2.0+4, not signed at that time), checked by tests and on the Android 13
+emulator. Results are in the [Phase 3 report](phase-3.md).
 
 ## B5 Android 13 and TalkBack — 31 December 2026
 

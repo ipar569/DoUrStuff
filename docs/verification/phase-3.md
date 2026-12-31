@@ -22,9 +22,10 @@ versionCode 4, no credential files and no privileged key in either.
 | Check on the PC, signed MSIX | Result |
 | --- | --- |
 | Install over 0.2.0.3 with the app closed, data folder copied first | Row counts and the guest tasks' hash unchanged after the install and the first start; still signed in |
-| Add a test task, edit its description under **More details**, delete it | The server acknowledged each change |
-| **More details** opens and closes, seen in two pictures and the accessibility tree | Header, summary and arrow as before; the summary names the notes once there are some |
+| Add a test task, edit its description under **More details** | The server acknowledged each change |
+| **More details** opens and closes, seen in two pictures and the accessibility tree | Header, summary and arrow shown; the summary names the notes once there are some |
 | Close and start again | Signed in; the description was kept |
+| Delete the test task afterwards | Acknowledged by the server |
 
 Not run: the signed APK on any device, adding offline on the PC, **Cancel** on
 GitHub's page, the refused-permission message on Windows (it gives no
@@ -43,7 +44,7 @@ change.
 ## Handoff — two editor flaws fixed (D2, S5), 31 December 2026
 
 Branch `claude/editor-details` from `main` at `57cb438`, still version
-0.2.0+4, which was not signed yet.
+0.2.0+4, which is not signed yet.
 
 - **More details** is one stop for TalkBack. Flutter's `ExpansionTile` adds a
   node on Android that only says "Collapsed" or "Expanded"; the editor now
