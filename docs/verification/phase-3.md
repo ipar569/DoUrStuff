@@ -15,17 +15,18 @@ chose a D that is a checkbox with its check.
 - `lib/app/logo.dart` draws it for the app bar; `tool/render_logo.dart` writes
   the Windows icon and Android's images from the same shapes. Android's
   adaptive, themed and notification icons are vectors of the same shapes.
-- The MSIX now holds the icon for every taskbar size, without the small plate
+- The MSIX now holds the icon for taskbars at 100, 125, 150 and 200% scaling, without the small plate
   Windows puts behind it otherwise, and the index Windows needs to find them.
 
 | Check | Result |
 | --- | --- |
 | `flutter test`, `flutter analyze` | 735 passed, 1 skipped; no issues |
-| Windows release build, unsigned test package | All 29 images are in the package's index, each size with its form for light and dark taskbars |
-| Android 13 emulator, release build for its processor with a debug key, installed over 0.2.0+6 | Tasks kept; the icon shows in the app list and the app bar, and a reminder arrived with the notification icon |
+| Windows release build, unsigned test package | All 35 images are in the package's index, each size with its form for light and dark taskbars |
+| Android 13 emulator, release build for its processor with a debug key, installed over 0.2.0+6 | Tasks kept; the icon shows in the app list and the app bar, and a reminder set there arrived with the notification icon |
 
 **Not run:** the icon on the Windows taskbar from an installed package, the
-themed icon on Android, and any signed 0.2.0+7 file.
+themed icon on Android, a reminder set by an older version that comes due before
+the updated app is opened (it uses the launcher icon), and any signed 0.2.0+7 file.
 
 ### Next
 

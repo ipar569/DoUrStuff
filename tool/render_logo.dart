@@ -47,7 +47,8 @@ Future<Uint8List> _bitmap(int size) async {
 
 void main() => test('draws the icon files', () async {
   final frames = {
-    for (final size in [16, 20, 24, 32, 40, 48, 64]) size: await _bitmap(size),
+    for (final size in [16, 20, 24, 30, 32, 36, 40, 48, 64])
+      size: await _bitmap(size),
     256: await _draw(256, ui.ImageByteFormat.png),
   };
   final header = ByteData(6 + 16 * frames.length)

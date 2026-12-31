@@ -8,8 +8,9 @@ and what was not verified. Sync tracks keep using the
 ## App icon — 1 January 2027
 
 The app had Flutter's stock icon. The owner chose a D that is a checkbox with
-its check. It is on the Windows taskbar and in the package, on Android's
-launcher, in notifications and in the app bar. `tool/render_logo.dart` writes
+its check. It shows in Android's app list, in notifications and in the app
+bar. The Windows program and package carry it; it has not been seen on the
+taskbar yet. `tool/render_logo.dart` writes
 the image files from `lib/app/logo.dart`. Results are in the
 [Phase 3 report](phase-3.md).
 

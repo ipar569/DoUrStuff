@@ -66,7 +66,7 @@ try {
     $images = @{ 'StoreLogo' = 50, 50; 'Square44x44Logo' = 44, 44; 'Square44x44Logo.scale-200' = 88, 88
         'Square150x150Logo' = 150, 96; 'Square150x150Logo.scale-200' = 300, 192 }
     # Without the unplated ones the taskbar shows the icon small, on a plate.
-    foreach ($size in 16, 20, 24, 32, 40, 48, 64, 256) {
+    foreach ($size in 16, 20, 24, 30, 32, 36, 40, 48, 64, 256) {
         foreach ($form in '', '_altform-unplated', '_altform-lightunplated') {
             $images["Square44x44Logo.targetsize-$size$form"] = $size, $size
         }
@@ -74,7 +74,7 @@ try {
     foreach ($logo in $images.GetEnumerator()) {
         $size, $drawn = $logo.Value
         # The frame of that size when the icon has one, else the largest.
-        $frame = if ($drawn -in 16, 20, 24, 32, 40, 48, 64) { $drawn } else { 256 }
+        $frame = if ($drawn -in 16, 20, 24, 30, 32, 36, 40, 48, 64) { $drawn } else { 256 }
         $source = if ($frame -eq 256) { New-Object System.Drawing.Bitmap($large) }
             else { (New-Object System.Drawing.Icon($iconFile, $frame, $frame)).ToBitmap() }
         if ($source.Width -ne $frame) { throw "The icon has no frame of $frame pixels" }
