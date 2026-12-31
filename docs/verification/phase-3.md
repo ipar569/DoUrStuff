@@ -9,7 +9,7 @@ is in the [Phase 3 archive](phase-3-archive.md).
 ## Current handoff — signed 0.2.0+7 (R1), 1 January 2027
 
 Built once from `main` at `e3d2a7a` (PR 83), signed with the same keys as
-0.2.0+6, which it replaces for publication. Not published when built; see Next.
+0.2.0+6, and published the same day as 0.2.0.
 
 | File | SHA-256 |
 | --- | --- |
@@ -33,15 +33,27 @@ Android, the 0.2.0+7 ZIP started from its folder, and the signed APK on any
 device. The emulator ran the first commit of PR 83 in a build of its own; the
 second changed only Windows icon sizes and documents.
 
+### Published
+
+[DoUrStuff 0.2.0](https://github.com/ipar569/DoUrStuff/releases/tag/v0.2.0),
+marked as a pre-release, on 1 January 2027 with the owner's authorization. Tag
+`v0.2.0` is on `4c5d722`; since `e3d2a7a` only documents changed. The tag's
+[workflow](https://github.com/ipar569/DoUrStuff/actions/runs/53043823903) passed
+every check and made the draft. Its unsigned files were replaced by the files
+above and `SHA256SUMS.txt`. Downloaded again without an account after
+publication, all four match these hashes.
+
+The owner published without three things the
+[runbook](../runbooks/releases.md#publishing) asks for: a sign-in from an
+extracted ZIP, a device session on these files and an emulator build of the same
+commit. None is claimed as passed.
+
 ### Next
 
-1. Publication (R1): on 1 January 2027 the owner authorized publishing these
-   files as 0.2.0 on GitHub without three things the
-   [runbook](../runbooks/releases.md#publishing) asks for: a sign-in from an
-   extracted ZIP, a device session on these files and an emulator build of the
-   same commit. None is claimed as passed.
-2. Left to the owner: a real Site URL in the hosted project, and publishing
-   Google's consent screen.
+1. The owner publishes Google's consent screen, so that people other than its
+   test users can sign in with Google, and sets a real Site URL in the hosted
+   project. Then remove the note on Google from the release.
+2. The first new sign-in with the published files, and the APK on a phone.
 
 ## Handoff — an icon of its own, 1 January 2027
 
