@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -14,6 +15,7 @@ import 'app/app.dart';
 import 'app/app_requests.dart';
 import 'app/appearance.dart';
 import 'app/reminder_dialogs.dart' show localStamp;
+import 'app/windows_sign_in_link.dart';
 import 'data/local/reminder_reconciler.dart';
 import 'data/os_reminder_notifier.dart';
 import 'data/time_policy.dart';
@@ -110,7 +112,13 @@ Future<void> main() async {
         account = AccountSession.open(
           directory,
           signIn,
-          launch: (url) => launchUrl(url, mode: LaunchMode.externalApplication),
+          launch: (url) async {
+            // Development builds register their own link by hand.
+            if (Platform.isWindows && !kDebugMode) {
+              await registerSignInLink(SignInBuild.current.redirect);
+            }
+            return launchUrl(url, mode: LaunchMode.externalApplication);
+          },
           guest: () => GuestSource.read(guest, repository.readWorkspace),
           guestReminders: reminders,
         );

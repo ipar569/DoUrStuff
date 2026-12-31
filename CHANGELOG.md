@@ -2,7 +2,8 @@
 
 ## 0.2.0
 
-The first version meant to be installed: a signed Android APK and Windows MSIX.
+The first version meant to be installed: a signed Android APK, and for Windows
+a signed MSIX or a ZIP that needs no installation.
 Not released yet.
 
 - Task editing with tags, steps, deadlines, estimates, filters and saved views.
@@ -10,8 +11,8 @@ Not released yet.
 - Quick add, a command palette, sharing text into a task (Android), light and
   dark themes, swipes.
 - Backup to a file and restore with a preview.
-- Optional account and sync in builds made for a backend of your own, with
-  sign-in through Google or GitHub.
+- Optional account and sync between devices, with sign-in through Google or
+  GitHub. Builds can also be made for a backend of your own, or without one.
 
 ## 0.1.0
 

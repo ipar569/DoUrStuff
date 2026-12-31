@@ -1,4 +1,4 @@
-"""Builds the signed APK and MSIX of one commit, once, on Windows.
+"""Builds the signed APK and MSIX and the Windows ZIP of one commit, once, on Windows.
 
 Needs android/key.properties and a code-signing certificate in the user's
 certificate store (docs/runbooks/releases.md). Nothing here creates, reads or
@@ -53,7 +53,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--thumbprint', required=True, help='the code-signing certificate')
     backend = parser.add_mutually_exclusive_group(required=True)
-    backend.add_argument('--sync', type=Path, help='file with the three DOURSTUFF_SYNC_ values')
+    backend.add_argument('--sync', type=Path, help='file with the DOURSTUFF_ sync values')
     backend.add_argument('--guest-only', action='store_true', help='a build without a backend')
     parser.add_argument('--flutter', default='flutter')
     args = parser.parse_args()
@@ -101,6 +101,18 @@ def main():
     run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tool/package_windows.ps1',
          '-Output', work / f'{name}.msix', '-Thumbprint', args.thumbprint])
     shutil.copyfile(APK, work / f'{name}.apk')
+    # The same build without installation. The program in it is not signed.
+    folder = ROOT / 'build/windows/x64/runner/Release'
+    with zipfile.ZipFile(work / f'{name}-windows.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+        for file in sorted(p for p in folder.rglob('*') if p.is_file()):
+            # Leftovers of the linker are not part of the app.
+            if file.suffix not in {'.pdb', '.lib', '.exp', '.ilk'}:
+                archive.write(file, Path('DoUrStuff') / file.relative_to(folder))
+    # The public half only: what a PC must trust before it installs the MSIX.
+    run(['powershell', '-NoProfile', '-Command',
+         f"Export-Certificate -Cert 'Cert:\\CurrentUser\\My\\{args.thumbprint}' "
+         f"-FilePath '{work / 'DoUrStuff.cer'}' -Type CERT | Out-Null"])
+    require((work / 'DoUrStuff.cer').exists(), 'The public certificate was not exported')
 
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(work.iterdir())}
     (work / 'SHA256SUMS.txt').write_text(
