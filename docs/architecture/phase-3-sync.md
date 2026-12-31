@@ -725,7 +725,11 @@ one allows the debug address only. On Android each build declares only its
 own scheme (`signInScheme` in `android/app/build.gradle.kts`).
 On Windows a launch whose only argument is that callback goes to the
 window already open (the first instance signals readiness through a named
-event) and exits; every other launch starts as before. The installed package
+event) and exits. Every other launch shows the window already open and exits,
+because a second process would reopen the account's file and so close the
+account in the first; if that window is closing, the new process takes its
+place. Two installations in different folders do not see each other. The
+installed package
 registers the release scheme; for an unpackaged build it is registered by
 hand, as in the [receiver procedure](../verification/native-callback-routing.md).
 

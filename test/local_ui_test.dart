@@ -704,9 +704,9 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Saved on this device'), findsOneWidget);
       for (final (count, end) in [
-        (1, '1 change not sent yet'),
-        (2, '2 changes not sent yet'),
-        (0, 'All changes sent'),
+        (1, '1 change not synced yet'),
+        (2, '2 changes not synced yet'),
+        (0, 'All changes synced'),
       ]) {
         unsent.value = count;
         await t.pump();

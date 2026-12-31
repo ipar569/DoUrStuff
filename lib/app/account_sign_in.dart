@@ -186,8 +186,9 @@ final class AccountSession extends ChangeNotifier {
   /// task content or tokens.
   final accountNotice = ValueNotifier<String>('');
 
-  /// How many changes of the open account only this device has. Null while
-  /// that is not known.
+  /// How many changes of the open account the server has not confirmed, or
+  /// still wait for a keep mine / keep theirs choice. Null while that is not
+  /// known.
   final unsent = ValueNotifier<int?>(null);
   StreamSubscription<void>? _changes;
   var _counting = false, _countAgain = false;

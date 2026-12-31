@@ -16,7 +16,8 @@ not signed yet. Fixes both flaws of the
   window is closing, the new process waits and takes its place. Sign-in links
   still go to the open window. Copies in different folders, such as a
   development build next to the installed app, still count as different apps.
-- The sidebar says how many changes are not sent yet, or "All changes sent".
+- The sidebar says how many changes are not synced yet, or "All changes synced".
+  A change that waits for a keep mine / keep theirs choice counts too.
 - The message after an account is closed by another process no longer says only
   that it was signed out.
 
@@ -25,17 +26,23 @@ not signed yet. Fixes both flaws of the
 | `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
 | `flutter test --no-pub` | 729 passed, 1 skipped |
 | Release build with sync on the owner's PC, unpackaged and unsigned: start again with the window minimized | The window came to the front, the second process ended, the account stayed open |
-| Start again 0 to 200 ms after closing, eight times | One app running each time. In one of them the first app had no window yet, so nothing was closed |
-| Add a task and watch the sidebar | "1 change not sent yet", then "All changes sent" about 0.3 seconds later; the test task was deleted |
+| Start again through a folder link (junction) | The open window was shown, also when the first start used the link |
+| Start again 0, 10, 20, 30, 60 and 150 ms after closing | The first process ended and one new window opened each time |
+| Add a task and watch the sidebar | One waiting change, then none about 0.3 seconds later; the test task was deleted. Run before the wording changed from "sent" to "synced" |
 
 Three earlier versions of the second start left no app running when it came
-just after closing; the steps above found that.
+just after closing; the steps above found that. The review of `b34ff0b` found
+the folder link, a remaining race while closing, the wording for a change that
+waits for a choice, and a first start as administrator.
 
 `tool/test_windows_package.ps1` now checks both kinds of second start on the
 installed package in CI.
 
-Not run: a second start of the signed package on the PC, and one from a
-notification.
+Not run: a second start of the signed package on the PC, one from a
+notification, one while the first runs as administrator, and one by the same
+user in another Windows session, which is not covered. If the first process
+hangs after its window is gone, a second start ends after about ten seconds
+without a message. The CI check of a start during closing may come after it.
 
 ### Next
 
