@@ -1,9 +1,10 @@
 # DoUrStuff
 
 An offline-first personal task manager for everyday progress, built with Flutter
-and SQLite. Start without an account; cloud sync will be optional.
+and SQLite. Start without an account; signing in to sync between devices is
+optional. See [privacy](docs/privacy.md).
 
-**Current delivery: Phase 2 offline task application.** Capture, edit, complete,
+Capture, edit, complete,
 reopen, cancel and delete tasks with local undo. Add descriptions, labelled
 priorities, date-only or timed deadlines, effort estimates, reusable tags and
 ordered independent milestones. Search, filter, group and sort tasks; use
@@ -96,10 +97,9 @@ flutter run -d DEVICE_ID
 ```
 
 No backend or configuration file is required. config/sync.example.json lists
-the three values a build can name a sync backend with (see the
-[setup runbook](docs/runbooks/setup.md#sync-backend-values)). Every build still
-runs as a guest: sign-in is not offered in the app yet. The only exception is
-the debug-only development preview against the local test backend.
+the values a build can name a sync backend with (see the
+[setup runbook](docs/runbooks/setup.md#sync-backend-values)). A build without them
+has no sign-in and keeps everything on the device.
 
 ```sh
 dart run build_runner build

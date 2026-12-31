@@ -33,6 +33,16 @@ The owner also decided for the release: the Windows files are the MSIX and a
 ZIP, and the emulator is accepted in place of a phone for the published
 Android file, which the release notes must say.
 
+### Release files (branch `claude/release-files`)
+
+Version 0.2.0+6, not built yet. The release script also makes the Windows ZIP
+and exports the public certificate. A copy from the ZIP could not have
+finished a sign-in, because only the package tells Windows who opens the
+link; such a copy now registers itself when a sign-in starts. Checked by a
+test that writes and reads a synthetic registry entry on Windows. **Not run:**
+a sign-in from a ZIP copy. The release notes and a [privacy page](../privacy.md)
+are drafts for the owner to approve.
+
 ### Next
 
 1. The owner makes the Google client and turns Google on in the hosted

@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Debug APK | CI, `flutter build apk --debug` | Developer build with the debug key |
 | Unsigned release APK, unpackaged Windows ZIP | A `v*` tag's workflow | Review files. The APK cannot be installed |
-| Signed APK and MSIX | `tool/build_release.py`, on the owner's PC | The files that are installed, tested and, when authorized, published |
+| Signed APK and MSIX, Windows ZIP, public certificate | `tool/build_release.py`, on the owner's PC | The files that are installed, tested and, when authorized, published |
 | AAB, store packages | Not made | Store distribution is a separate decision |
 
 CI holds no signing key and no store or production secret. It signs only with
@@ -71,14 +71,20 @@ and remove the certificate when the app is gone.
    python tool/build_release.py --thumbprint <thumbprint> --sync config/local.json --flutter .tools/flutter/bin/flutter.bat
    ```
 
-The files land in `build/release/<version>-<commit>/` with `SHA256SUMS.txt`
-and `build.json` (commit, versions, last migration, backend origin, signers).
+The files land in `build/release/<version>-<commit>/`: the APK, the MSIX, the
+same Windows build as a ZIP, `DoUrStuff.cer` (the certificate without its
+private key), `SHA256SUMS.txt` and `build.json` (commit, versions, last migration, backend origin, signers).
 The script stops on uncommitted changes, unusable backend values, a missing
 key, the debug key, or a certificate with another subject. It never builds
 the same commit twice: test and publish those exact files.
 
 The Windows package keeps its data in `%APPDATA%\app.dourstuff`, like the
-unpackaged build. **Removing the app leaves the tasks there**; delete that
+unpackaged build. The program in the ZIP is
+not signed. It has no manifest to claim the sign-in link, so it registers
+itself for the current user when a sign-in starts; the copy that signed in
+last gets the link, and the entry stays after the folder is deleted
+(`HKCU\Software\Classes\app.dourstuff.dourstuff`).
+**Removing the app leaves the tasks there**; delete that
 folder by hand to remove them.
 
 ## Publishing
@@ -86,12 +92,13 @@ folder by hand to remove them.
 Only with the owner's authorization for that release, after the
 [device session](two-device-testing.md) passed on those files.
 
-1. Check `dart run tool/verify_release.dart vMAJOR.MINOR.PATCH` and update
-   `.github/RELEASE_TEMPLATE.md`, which still describes the first preview.
+1. Check `dart run tool/verify_release.dart vMAJOR.MINOR.PATCH`, and that
+   `.github/RELEASE_TEMPLATE.md` (the release notes) and the
+   [privacy page](../privacy.md) are still true for these files.
 2. Push the tag. Its workflow runs every check and makes a **draft** with the
    unsigned files.
-3. Replace the draft's files with the APK, the MSIX and `SHA256SUMS.txt` from
-   `build/release/…`, correct the title, and compare the hashes after upload.
+3. Replace the draft's files with the APK, the MSIX, the ZIP, `DoUrStuff.cer`
+   and `SHA256SUMS.txt` from `build/release/…` (not `build.json`), correct the title, and compare the hashes after upload.
 4. Publish the draft. The files contain the backend's public values, so a
    build for a personal backend lets anyone reach its sign-in page.
 

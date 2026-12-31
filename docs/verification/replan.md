@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## Release files prepared — 1 January 2027
+
+A Windows ZIP next to the MSIX, able to receive the sign-in link, the exported
+public certificate, release notes and a privacy page as drafts. Nothing is
+built or published. See the [Phase 3 report](phase-3.md).
+
 ## Sign-in with Google — 1 January 2027
 
 The account menu offers Google and GitHub, checked by tests only. No sign-in
