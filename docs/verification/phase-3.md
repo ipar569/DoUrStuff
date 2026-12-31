@@ -6,7 +6,49 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — sign-in with Google (S4), 1 January 2027
+## Current handoff — signed 0.2.0+6 (R1), 1 January 2027
+
+Built once from `main` at `6b41a35` (PR 81) with the owner, signed with the
+same keys as 0.2.0+5. Nothing was published.
+
+| File | SHA-256 |
+| --- | --- |
+| Windows ZIP | `7e20a3882686e3afe4d9f9498d77251eaa4bc959227fdc707019ef0a8c3cde9d` |
+| APK 0.2.0+6 | `61d8d75c6cfeeab7bfa8c5817268f3ae20f23720d92b4d2f97748f158a630715` |
+| MSIX 0.2.0.6 | `5246057c3313564245b7725a6bf971085a08be76830022ee607509a53f46f22d` |
+| `DoUrStuff.cer` | `76bd42b1969fc768a8025bf74de9da315886444e77c2c938b9f10034ac14c89f` |
+
+File checks: hashes and signatures valid, APK for arm64-v8a only with
+versionCode 6, no credential files and no privileged key in any, no private
+key in the certificate file.
+
+| Check | Result |
+| --- | --- |
+| Google sign-in on the PC, started from an unsigned test copy extracted from a ZIP | The owner signed in. It opened a new, empty account next to the GitHub one, which was unchanged. The owner chose not to move its tasks |
+| Which app got that sign-in | The installed 0.2.0+5, although the test copy had registered itself. With both on one PC the installed app gets the link |
+| 0.2.0+5 removed, the final ZIP extracted and started | Data unchanged, still signed in with Google |
+| MSIX 0.2.0.6 installed after that | Data unchanged, still signed in |
+| Add and delete a test task in the installed app | Both synced, the addition in about 0.6 seconds |
+| Second start | The same process and one window |
+| Android 13 emulator, build of the same code for its processor with a debug key, over 0.2.0+4 | The task was kept; a new task survived a restart; **Sign in** offers Google and GitHub and opens the browser |
+
+**Not run:** a new sign-in whose answer returns to a ZIP copy on a PC without
+the installed app (skipped by the owner), a complete Google sign-in on
+Android (the browser's first-run terms were not accepted), a GitHub sign-in
+with this version, the MSIX as an upgrade over 0.2.0+5 (that one was removed
+first), and the signed APK on any device.
+
+### Next
+
+1. The owner approves the [privacy page](../privacy.md) and the release notes,
+   sets a real Site URL in the hosted project, and publishes Google's consent
+   screen, which asks for a homepage and a privacy policy.
+2. Publication (R1) only when the owner authorizes it, with these files. The
+   [runbook](../runbooks/releases.md#publishing) asks for a sign-in from an
+   extracted ZIP and a device session on the published files first; the owner
+   decides to run them or to publish without.
+
+## Handoff — sign-in with Google (S4), 1 January 2027
 
 PR 80, merged on 1 January 2027 (branch `claude/social-sign-in` from `main` at
 `76845f8`). The owner wants the
