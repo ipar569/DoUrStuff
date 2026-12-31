@@ -6,7 +6,42 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — two editor flaws fixed (D2, S5), 31 December 2026
+## Current handoff — signed 0.2.0+4 on the PC (R1, S5), 31 December 2026
+
+Built once from `main` at `95a018d` with the owner, signed with the same keys
+as 0.2.0+3, and installed on the owner's PC over it. Nothing was published.
+
+| File | SHA-256 |
+| --- | --- |
+| APK 0.2.0+4 | `fdefa62764220514c7b320a7e0927f6188ee6caae1fb6ac70db6d774cad0c064` |
+| MSIX 0.2.0.4 | `c6c429a96e931f78859d959449d885cebf5eae7b199e8d3bae36e0f4f454f836` |
+
+File checks: hashes and signatures valid, APK for arm64-v8a only with
+versionCode 4, no credential files and no privileged key in either.
+
+| Check on the PC, signed MSIX | Result |
+| --- | --- |
+| Install over 0.2.0.3 with the app closed, data folder copied first | Row counts and the guest tasks' hash unchanged after the install and the first start; still signed in |
+| Add a test task, edit its description under **More details** | The server acknowledged each change |
+| **More details** opens and closes, seen in two pictures and the accessibility tree | Header, summary and arrow shown; the summary names the notes once there are some |
+| Close and start again | Signed in; the description was kept |
+| Delete the test task afterwards | Acknowledged by the server |
+
+Not run: the signed APK on any device, adding offline on the PC, **Cancel** on
+GitHub's page, the refused-permission message on Windows (it gives no
+permission answer), the missing divider on a task from another device, a screen
+reader on Windows, and TalkBack after the header's last colour and animation
+change.
+
+### Next
+
+1. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+2. On the PC: add offline.
+3. Set a real Site URL in the hosted project.
+4. Publication, only when the owner authorizes it.
+
+## Handoff — two editor flaws fixed (D2, S5), 31 December 2026
 
 Branch `claude/editor-details` from `main` at `57cb438`, still version
 0.2.0+4, which is not signed yet.
@@ -34,15 +69,6 @@ those of `ExpansionTile`.
 
 Not run: the divider on a device, which needs a task synced from another one,
 and a screen reader on Windows.
-
-### Next
-
-1. Build and sign 0.2.0+4 with the owner, and install it on the PC.
-2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-3. On the PC: add offline.
-4. Set a real Site URL in the hosted project.
-5. Publication, only when the owner authorizes it.
 
 ## Handoff — a refused notification permission is explained (L3, S5), 31 December 2026
 

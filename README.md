@@ -126,8 +126,8 @@ without a recovery policy. Portable in-app export is phase 5 work.
 - [Optional backend](docs/runbooks/backend.md) and [costs](docs/runbooks/costs.md)
 - [Repository conventions](AGENTS.md)
 
-No cloud deployment, signed installer, store publication or notification support
-exists yet. Phase 1 hosted quality and native builds passed. Phase 2 local checks
+Nothing is published: there is no store listing or public release. Signed builds
+and the hosted sync project are the owner's own, used for testing. Phase 1 hosted quality and native builds passed. Phase 2 local checks
 are recorded in the verification report; see [GitHub Actions](https://github.com/ipar569/DoUrStuff/actions)
 for current hosted run results.
 Platform support requires installed-device evidence, not only passing widget tests.
