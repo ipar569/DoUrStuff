@@ -29,6 +29,9 @@ Two earlier versions of this change passed their tests but not TalkBack: in one
 the focus moved to the whole card on opening, and in both the state was not
 spoken.
 
+After the emulator run only the header's colours and animation were changed, back to
+those of `ExpansionTile`.
+
 Not run: the divider on a device, which needs a task synced from another one,
 and a screen reader on Windows.
 

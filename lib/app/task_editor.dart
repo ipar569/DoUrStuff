@@ -524,6 +524,9 @@ class _TaskEditorState extends State<TaskEditor> {
                       child: Expansible(
                         controller: _more,
                         maintainState: true,
+                        animationStyle: const AnimationStyle(
+                          curve: Curves.easeIn,
+                        ),
                         headerBuilder: _moreHeader,
                         bodyBuilder: (_, _) => Padding(
                           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -565,6 +568,7 @@ class _TaskEditorState extends State<TaskEditor> {
     final open = _more.isExpanded;
     final colors = Theme.of(context).colorScheme;
     final words = MaterialLocalizations.of(context);
+    final turning = animation.drive(CurveTween(curve: Curves.easeIn));
     return Semantics(
       // A node of its own: without it the header shares one with the card
       // while closed, and focus lands on the whole card when it opens.
@@ -577,11 +581,14 @@ class _TaskEditorState extends State<TaskEditor> {
       child: ListTile(
         title: const Text('More details'),
         subtitle: Text(_detailSummary),
-        iconColor: open ? colors.primary : colors.onSurfaceVariant,
+        textColor: colors.onSurface,
+        iconColor: Color.lerp(
+          colors.onSurfaceVariant,
+          colors.primary,
+          turning.value,
+        ),
         trailing: RotationTransition(
-          turns: animation.drive(
-            Tween(begin: 0.0, end: 0.5).chain(CurveTween(curve: Curves.easeIn)),
-          ),
+          turns: turning.drive(Tween(begin: 0.0, end: 0.5)),
           child: const Icon(Icons.expand_more),
         ),
         onTap: _toggleMore,
