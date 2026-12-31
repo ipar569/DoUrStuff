@@ -6,7 +6,42 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — a refused notification permission is explained (L3, S5), 31 December 2026
+## Current handoff — two editor flaws fixed (D2, S5), 31 December 2026
+
+Branch `claude/editor-details` from `main` at `57cb438`, still version
+0.2.0+4, which is not signed yet.
+
+- **More details** is one stop for TalkBack. Flutter's `ExpansionTile` adds a
+  node on Android that only says "Collapsed" or "Expanded"; the editor now
+  builds the header on `Expansible`. The header says its state after its
+  name, and a tap announces the new one.
+- The divider above the dates is left out when no date is known, as for a task
+  from another device.
+
+| Check | Result |
+| --- | --- |
+| The new header test and the extended date test, on the old code | Failed |
+| `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
+| `flutter test --no-pub` | 726 passed, 1 skipped |
+| Android 13 emulator with TalkBack 14.2, x86_64 release build without sync, debug key | One stop: "More details, Notes, priority, tags & milestones, Collapsed". Opening says "Expanded", closing "Collapsed"; focus stays on the header |
+
+Two earlier versions of this change passed their tests but not TalkBack: in one
+the focus moved to the whole card on opening, and in both the state was not
+spoken.
+
+Not run: the divider on a device, which needs a task synced from another one,
+and a screen reader on Windows.
+
+### Next
+
+1. Build and sign 0.2.0+4 with the owner, and install it on the PC.
+2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+3. On the PC: add offline.
+4. Set a real Site URL in the hosted project.
+5. Publication, only when the owner authorizes it.
+
+## Handoff — a refused notification permission is explained (L3, S5), 31 December 2026
 
 Branch `claude/blocked-reminders` from `main` at `1df0c4e`, version 0.2.0+4.
 Fixes the failed check of the
@@ -26,17 +61,6 @@ after a restart or a change of profile (sign-in, sign-out) the dialog says
 
 Not run: a signed 0.2.0+4. The PC keeps 0.2.0+3, and Windows gives no
 permission answer, so nothing changes there.
-
-### Next
-
-1. Two minor editor items: the double stop for TalkBack at **More details**
-   and the empty divider where unknown dates are hidden.
-2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-3. On the PC: add offline.
-4. Build and sign 0.2.0+4 with the owner.
-5. Set a real Site URL in the hosted project.
-6. Publication, only when the owner authorizes it.
 
 ## Handoff — Android 13 permission and TalkBack (S5, L3), 31 December 2026
 

@@ -211,12 +211,60 @@ void main() {
     await open(known, known);
     expect(find.textContaining('Created: 2026'), findsOneWidget);
     expect(find.textContaining('Updated: 2026'), findsOneWidget);
+    expect(find.byType(Divider), findsOneWidget);
     await open(Task.unknownTime, known);
     expect(find.textContaining('Created:'), findsNothing);
     expect(find.textContaining('Updated: 2026'), findsOneWidget);
     await open(Task.unknownTime, Task.unknownTime);
     expect(find.textContaining('Created:'), findsNothing);
     expect(find.textContaining('Updated:'), findsNothing);
+    // No line above a list of dates that is empty.
+    expect(find.byType(Divider), findsNothing);
+    await dispose(t);
+  });
+
+  testWidgets('More details is one stop for a screen reader', (t) async {
+    final handle = t.ensureSemantics();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        home: TaskEditor(repository: repo),
+      ),
+    );
+    await t.pumpAndSettle();
+    // The header says itself whether it is open; no separate node does.
+    final header = find.semantics.byLabel(RegExp('More details'));
+    void expectHeader({required bool open}) {
+      expect(
+        header,
+        isSemantics(
+          isButton: true,
+          hint: open ? 'Expanded' : 'Collapsed',
+          hasTapAction: true,
+        ),
+      );
+      expect(
+        find.semantics.byLabel(RegExp('^(Collapsed|Expanded)')),
+        findsNothing,
+      );
+    }
+
+    expectHeader(open: false);
+    // Opening keeps the same node, so focus stays on the header.
+    final node = header.evaluate().single;
+    expect(find.text('Add milestone').hitTestable(), findsNothing);
+    t.semantics.tap(header);
+    await t.pumpAndSettle();
+    expectHeader(open: true);
+    expect(t.takeAnnouncements().map((a) => a.message), ['Expanded']);
+    expect(header.evaluate().single, same(node));
+    expect(node.rect.height, lessThan(100));
+    expect(find.text('Add milestone'), findsOneWidget);
+    t.semantics.tap(header);
+    await t.pumpAndSettle();
+    expectHeader(open: false);
+    expect(t.takeAnnouncements().map((a) => a.message), ['Collapsed']);
+    handle.dispose();
     await dispose(t);
   });
 

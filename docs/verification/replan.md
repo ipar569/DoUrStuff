@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 editor flaws — 31 December 2026
+
+**More details** is one stop for TalkBack, checked on the Android 13 emulator,
+and no empty divider is left where dates are unknown, checked by a test only.
+Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 refused permission — 31 December 2026
 
 The app now keeps saying that notifications are blocked after a refusal
