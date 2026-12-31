@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/task.dart';
@@ -171,6 +172,7 @@ class _TaskEditorState extends State<TaskEditor> {
       c.dispose();
     }
     _zoneFocus.dispose();
+    _more.dispose();
     super.dispose();
   }
 
@@ -519,19 +521,20 @@ class _TaskEditorState extends State<TaskEditor> {
                     Card(
                       margin: EdgeInsets.zero,
                       clipBehavior: Clip.antiAlias,
-                      child: ExpansionTile(
-                        title: const Text('More details'),
-                        subtitle: Text(_detailSummary),
-                        shape: const Border(),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          16,
-                          8,
-                          16,
-                          16,
-                        ),
-                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                      child: Expansible(
+                        controller: _more,
                         maintainState: true,
-                        children: _details(),
+                        animationStyle: const AnimationStyle(
+                          curve: Curves.easeIn,
+                        ),
+                        headerBuilder: _moreHeader,
+                        bodyBuilder: (_, _) => Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: _details(),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -543,6 +546,55 @@ class _TaskEditorState extends State<TaskEditor> {
       ),
     ),
   );
+
+  /// "Expanded" or "Collapsed": the names of these texts say what a tap did
+  /// last, not what is shown.
+  String _moreState(MaterialLocalizations words) =>
+      _more.isExpanded ? words.collapsedHint : words.expandedHint;
+
+  void _toggleMore() {
+    _more.isExpanded ? _more.collapse() : _more.expand();
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      _moreState(MaterialLocalizations.of(context)),
+      Directionality.of(context),
+    ).ignore();
+  }
+
+  /// Opens and closes the less used fields. `ExpansionTile` adds a node on
+  /// Android that TalkBack stops at and reads as only "Collapsed"; here the
+  /// header itself says whether it is open.
+  Widget _moreHeader(BuildContext context, Animation<double> animation) {
+    final open = _more.isExpanded;
+    final colors = Theme.of(context).colorScheme;
+    final words = MaterialLocalizations.of(context);
+    final turning = animation.drive(CurveTween(curve: Curves.easeIn));
+    return Semantics(
+      // A node of its own: without it the header shares one with the card
+      // while closed, and focus lands on the whole card when it opens.
+      container: true,
+      // In words: Android 13 did not speak the `expanded` state.
+      hint: _moreState(words),
+      onTapHint: open
+          ? words.expansionTileExpandedTapHint
+          : words.expansionTileCollapsedTapHint,
+      child: ListTile(
+        title: const Text('More details'),
+        subtitle: Text(_detailSummary),
+        textColor: colors.onSurface,
+        iconColor: Color.lerp(
+          colors.onSurfaceVariant,
+          colors.primary,
+          turning.value,
+        ),
+        trailing: RotationTransition(
+          turns: turning.drive(Tween(begin: 0.0, end: 0.5)),
+          child: const Icon(Icons.expand_more),
+        ),
+        onTap: _toggleMore,
+      ),
+    );
+  }
 
   List<Widget> _timeControls() => [
     _field(
@@ -687,7 +739,11 @@ class _TaskEditorState extends State<TaskEditor> {
       label: const Text('Add milestone'),
     ),
     if (widget.task != null) ...[
-      const Divider(),
+      // A copy from another device can have none of these.
+      if (widget.task!.createdAt != Task.unknownTime ||
+          widget.task!.updatedAt != Task.unknownTime ||
+          widget.task!.completedAt != null)
+        const Divider(),
       if (widget.task!.createdAt != Task.unknownTime)
         Text('Created: ${widget.task!.createdAt.toLocal()}'),
       if (widget.task!.updatedAt != Task.unknownTime)
@@ -697,6 +753,7 @@ class _TaskEditorState extends State<TaskEditor> {
     ],
   ];
   final _zoneFocus = FocusNode();
+  final _more = ExpansibleController();
 
   void _addReminder(ReminderRule rule) {
     if (reminders.any((r) => r.key == rule.key)) return;
