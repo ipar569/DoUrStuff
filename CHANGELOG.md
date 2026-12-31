@@ -4,7 +4,7 @@
 
 The first version meant to be installed: a signed Android APK, and for Windows
 a signed MSIX or a ZIP that needs no installation.
-Not released yet.
+Released on 1 January 2027.
 
 - Task editing with tags, steps, deadlines, estimates, filters and saved views.
 - Repeating tasks, reminders with snooze, and a calendar.

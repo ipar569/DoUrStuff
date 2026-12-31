@@ -36,8 +36,8 @@ occurrences of repeating tasks; see
 
 Accounts and sync, including repeating tasks and reminders, exist in builds
 made for a [backend of your own](docs/runbooks/backend.md). They were
-tested with a hosted project on Windows and an Android emulator. No signed
-release is published.
+tested with a hosted project on Windows and an Android emulator. Signed files are
+on the [releases page](https://github.com/ipar569/DoUrStuff/releases).
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work and, on 30 December 2026,
@@ -126,8 +126,8 @@ without a recovery policy. Portable in-app export is phase 5 work.
 - [Optional backend](docs/runbooks/backend.md) and [costs](docs/runbooks/costs.md)
 - [Repository conventions](AGENTS.md)
 
-Nothing is published: there is no store listing or public release. Signed builds
-and the hosted sync project are the owner's own, used for testing. Phase 1 hosted quality and native builds passed. Phase 2 local checks
+Version 0.2.0 is on the [releases page](https://github.com/ipar569/DoUrStuff/releases);
+there is no store listing. Its builds sync with the owner's hosted project. Phase 1 hosted quality and native builds passed. Phase 2 local checks
 are recorded in the verification report; see [GitHub Actions](https://github.com/ipar569/DoUrStuff/actions)
 for current hosted run results.
 Platform support requires installed-device evidence, not only passing widget tests.

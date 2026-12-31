@@ -1,7 +1,6 @@
 # Privacy
 
-Draft for DoUrStuff 0.2.0. It takes effect when the owner publishes that
-release.
+For DoUrStuff 0.2.0, released on 1 January 2027.
 
 ## Without an account
 
