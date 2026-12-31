@@ -5,6 +5,13 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## 0.2.0 published (R1) — 1 January 2027
+
+The signed 0.2.0+7 files are on the
+[releases page](https://github.com/ipar569/DoUrStuff/releases/tag/v0.2.0); the
+public downloads match the local files. Details, and the checks it went
+without, are in the [Phase 3 report](phase-3.md).
+
 ## Signed 0.2.0+7 — 1 January 2027
 
 Built and signed once from `e3d2a7a` and installed over 0.2.0+6 on the PC with
