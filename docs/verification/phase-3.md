@@ -6,7 +6,40 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — signed 0.2.0+6 (R1), 1 January 2027
+## Current handoff — an icon of its own, 1 January 2027
+
+Branch `claude/logo`, version 0.2.0+7, not signed yet. The app still had
+Flutter's stock icon. The owner asked for a better one before publication and
+chose a D that is a checkbox with its check.
+
+- `lib/app/logo.dart` draws it for the app bar; `tool/render_logo.dart` writes
+  the Windows icon and Android's images from the same shapes. Android's
+  adaptive, themed and notification icons are vectors of the same shapes.
+- The MSIX now holds the icon for taskbars at 100, 125, 150 and 200% scaling, without the small plate
+  Windows puts behind it otherwise, and the index Windows needs to find them.
+
+| Check | Result |
+| --- | --- |
+| `flutter test`, `flutter analyze` | 735 passed, 1 skipped; no issues |
+| Windows release build, unsigned test package | All 35 images are in the package's index, each size with its form for light and dark taskbars |
+| Android 13 emulator, release build for its processor with a debug key, installed over 0.2.0+6 | Tasks kept; the icon shows in the app list and the app bar, and a reminder set there arrived with the notification icon |
+
+**Not run:** the icon on the Windows taskbar from an installed package, the
+themed icon on Android, a reminder set by an older version that comes due before
+the updated app is opened (it uses the launcher icon), and any signed 0.2.0+7 file.
+
+### Next
+
+1. Build the signed files as 0.2.0+7, which replace 0.2.0+6 for publication,
+   and install them on the PC.
+2. Publication (R1): the owner allowed publishing 0.2.0 on GitHub without the
+   sign-in from an extracted ZIP that the
+   [runbook](../runbooks/releases.md#publishing) asks for, then asked for the
+   icon first. Ask once more when the new files are ready.
+3. Left to the owner: a real Site URL in the hosted project, and publishing
+   Google's consent screen.
+
+## Handoff — signed 0.2.0+6 (R1), 1 January 2027
 
 Built once from `main` at `6b41a35` (PR 81) with the owner, signed with the
 same keys as 0.2.0+5. Nothing was published.

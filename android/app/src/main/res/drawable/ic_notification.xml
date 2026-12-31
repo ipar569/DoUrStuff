@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the status bar, which uses only the shape.
+     The paths are those of lib/app/logo.dart. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.32"
+        android:scaleY="0.32"
+        android:translateX="-5.12"
+        android:translateY="-4.0">
+        <path
+            android:pathData="M62,27C57.5,25 53,24 48,24L27,24L27,76L48,76C64,76 75,65 75,50"
+            android:strokeWidth="10.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M43,47L53,57L80,28"
+            android:strokeWidth="10.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

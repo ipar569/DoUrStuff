@@ -55,17 +55,57 @@ try {
     $manifest.Save((Join-Path $stage 'AppxManifest.xml'))
 
     Add-Type -AssemblyName System.Drawing
-    $icon = New-Object System.Drawing.Icon((Join-Path $root 'windows/runner/resources/app_icon.ico'), 256, 256)
-    $source = $icon.ToBitmap()
-    foreach ($logo in @{ StoreLogo = 50; Square150x150Logo = 150; Square44x44Logo = 44 }.GetEnumerator()) {
-        $image = New-Object System.Drawing.Bitmap($logo.Value, $logo.Value)
+    # The frame of 256 pixels is a PNG, which System.Drawing.Icon does not
+    # find; it is the last one in the file.
+    $iconFile = Join-Path $root 'windows/runner/resources/app_icon.ico'
+    $bytes = [IO.File]::ReadAllBytes($iconFile)
+    $entry = 6 + 16 * ([BitConverter]::ToUInt16($bytes, 4) - 1)
+    $large = New-Object System.IO.MemoryStream(
+        $bytes, [BitConverter]::ToInt32($bytes, $entry + 12), [BitConverter]::ToInt32($bytes, $entry + 8))
+    # File name to size of the image and of the icon in it.
+    $images = @{ 'StoreLogo' = 50, 50; 'Square44x44Logo' = 44, 44; 'Square44x44Logo.scale-200' = 88, 88
+        'Square150x150Logo' = 150, 96; 'Square150x150Logo.scale-200' = 300, 192 }
+    # Without the unplated ones the taskbar shows the icon small, on a plate.
+    foreach ($size in 16, 20, 24, 30, 32, 36, 40, 48, 64, 256) {
+        foreach ($form in '', '_altform-unplated', '_altform-lightunplated') {
+            $images["Square44x44Logo.targetsize-$size$form"] = $size, $size
+        }
+    }
+    foreach ($logo in $images.GetEnumerator()) {
+        $size, $drawn = $logo.Value
+        # The frame of that size when the icon has one, else the largest.
+        $frame = if ($drawn -in 16, 20, 24, 30, 32, 36, 40, 48, 64) { $drawn } else { 256 }
+        $source = if ($frame -eq 256) { New-Object System.Drawing.Bitmap($large) }
+            else { (New-Object System.Drawing.Icon($iconFile, $frame, $frame)).ToBitmap() }
+        if ($source.Width -ne $frame) { throw "The icon has no frame of $frame pixels" }
+        $image = New-Object System.Drawing.Bitmap($size, $size)
         $canvas = [System.Drawing.Graphics]::FromImage($image)
         $canvas.InterpolationMode = 'HighQualityBicubic'
-        $canvas.DrawImage($source, 0, 0, $logo.Value, $logo.Value)
+        $canvas.PixelOffsetMode = 'HighQuality'
+        $margin = ($size - $drawn) / 2
+        $canvas.DrawImage($source, $margin, $margin, $drawn, $drawn)
         $image.Save((Join-Path $stage "Assets/$($logo.Key).png"), [System.Drawing.Imaging.ImageFormat]::Png)
-        $canvas.Dispose(); $image.Dispose()
+        $canvas.Dispose(); $image.Dispose(); $source.Dispose()
     }
-    $source.Dispose(); $icon.Dispose()
+
+    # The index by which Windows finds the image for a size and a theme.
+    $index = Join-Path $stage 'index'
+    New-Item -ItemType Directory $index | Out-Null
+    Copy-Item (Join-Path $stage 'Assets') $index -Recurse
+    $settings = Join-Path $stage 'priconfig.xml'
+    $makepri = Find-SdkTool makepri.exe
+    & $makepri createconfig /cf $settings /dq en-US /o | Out-Null
+    if ($LASTEXITCODE) { throw 'makepri has no settings' }
+    # One index for everything instead of one for each language and scale.
+    $config = New-Object System.Xml.XmlDocument
+    $config.Load($settings)
+    $packaging = $config.SelectSingleNode('//packaging')
+    if ($packaging) { $packaging.ParentNode.RemoveChild($packaging) | Out-Null }
+    $config.Save($settings)
+    & $makepri new /pr $index /cf $settings /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
+    if ($LASTEXITCODE) { throw 'makepri failed' }
+    Remove-Item $index -Recurse
+    Remove-Item $settings
 
     New-Item -ItemType Directory (Split-Path $Output) -Force | Out-Null
     if (Test-Path $Output) { Remove-Item $Output }
