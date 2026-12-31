@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## Signed 0.2.0+7 — 1 January 2027
+
+Built and signed once from `e3d2a7a` and installed over 0.2.0+6 on the PC with
+its data and session kept. The new icon shows on the taskbar. The APK has not
+run on a device. Results are in the [Phase 3 report](phase-3.md).
+
 ## App icon — 1 January 2027
 
 The app had Flutter's stock icon. The owner chose a D that is a checkbox with
