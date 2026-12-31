@@ -55,8 +55,9 @@ flutter build apk --debug --dart-define-from-file=config/local.json
 | `DOURSTUFF_SYNC_URL` | The project origin: `https`, no path. `http://127.0.0.1:<port>` is accepted for the local test stack |
 | `DOURSTUFF_SYNC_KEY` | The publishable client key. A secret key or a signed key with any role but `anon` is refused |
 | `DOURSTUFF_SYNC_EPOCH` | The backend's server epoch, a lowercase UUID. An operator reads it with `select server_epoch from sync_private.backend_state`; no client call reveals it |
+| `DOURSTUFF_SIGN_IN` | Optional: the sign-in methods the backend has turned on, in the order offered, such as `google` or `google,github`. Without it all are offered |
 
-All three are public values compiled into the app. A build with none of them,
+All are public values compiled into the app. A build with none of the first three,
 only some, or an unusable one has no backend and runs as a guest; a debug log
 line names the value at fault without repeating it. After a restore that
 [increments the server epoch](backend.md), builds carrying the old one are

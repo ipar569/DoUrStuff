@@ -34,8 +34,8 @@ and the local Auth server must allow the release address.
 
 | Step | Expect |
 | --- | --- |
-| Start a sign-in on the phone and cancel it on the GitHub page | The app says so and stays usable |
-| Sign in on the phone through GitHub | The browser returns to the app; the guest task was not uploaded |
+| Start a sign-in on the phone and cancel it on the Google or GitHub page | The app says so and stays usable |
+| Sign in on the phone through Google or GitHub | The browser returns to the app; the guest task was not uploaded |
 | Close the app, turn the internet off, open it | The account opens (the record was read back from the phone's Keystore) |
 | Sign in on the PC, with the app open | The browser returns to the same window, not a second one |
 

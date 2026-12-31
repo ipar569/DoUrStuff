@@ -7,7 +7,8 @@ local stack's history.
 
 ## Deploy
 
-Needs a Supabase account and a GitHub OAuth app, both the owner's.
+Needs a Supabase account and an OAuth client at Google, GitHub or both, all
+the owner's.
 [Costs and limits](costs.md): a free project pauses after a week without use
 and has no automatic backups.
 
@@ -33,13 +34,16 @@ and has no automatic backups.
 
    Never use `supabase config push`: `config.toml` describes the local stack.
    Never edit an applied migration; fix forward with a new one.
-3. GitHub, Settings, Developer settings, OAuth Apps: the callback URL is
-   `https://<ref>.supabase.co/auth/v1/callback`.
-4. In the project's Auth settings: turn on GitHub with that app's ID and
-   secret, turn off every other provider, and add the redirect URL
+3. Make the OAuth client: [Google](#google-sign-in), or at GitHub under
+   Settings, Developer settings, OAuth Apps. The callback URL is
+   `https://<ref>.supabase.co/auth/v1/callback` for both.
+4. In the project's Auth settings: turn on each of the two with its client
+   ID and secret, turn off every other provider (email and password too), and add the redirect URL
    `app.dourstuff.dourstuff://auth/callback?attempt=*`. The app accepts only
    the attempt it started itself. After the owner has signed in once, turn
-   off new sign-ups if nobody else should have an account.
+   off new sign-ups if nobody else should have an account. If only one of
+   the two is on, name it in `DOURSTUFF_SIGN_IN`
+   ([build values](setup.md#sync-backend-values)); the app cannot tell.
 5. Data API settings: `public` is the only exposed schema. Run the security
    advisor; it should report nothing for `sync_private`.
 6. Read the server epoch in the SQL editor:
@@ -51,6 +55,30 @@ and has no automatic backups.
 7. Put the project URL, the **publishable** key and the epoch in
    `config/local.json` and [build](releases.md#building). The app refuses a
    secret key.
+
+### Google sign-in
+
+Free, and basic sign-in needs no app review. Checked against Google's and
+Supabase's pages on 1 January 2027.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/overview)
+   make a project and set up the consent screen for **External** users.
+   Scopes: `openid`, email and profile only; any other can require a review.
+2. Clients, Create client, type **Web application** (the client is the Auth
+   server, not the app). Authorized redirect URI:
+   `https://<ref>.supabase.co/auth/v1/callback`.
+3. Enter the client ID and secret in Supabase, Authentication, Providers,
+   Google. The secret goes nowhere else.
+4. Audience, **Publish app**, so that any Google account can sign in. Google
+   asks for a homepage and a privacy policy for a public app.
+
+Google's page then names `<ref>.supabase.co`, not DoUrStuff: showing the name
+needs Google's brand verification, and an address of your own needs a paid
+Supabase plan.
+
+Someone who used GitHub before and now chooses Google gets the same account
+only if both have the same verified email address. Otherwise a new, empty
+account opens, and the first one stays reachable through GitHub.
 
 Later migrations: back up first, `db push --dry-run`, `db push`. The server
 must have a migration before a build that needs it is installed.
@@ -109,7 +137,7 @@ differs: the default keeps the older one from the dump.
 
 **A leaked key or lost device.** The publishable key is public. For a lost
 device, end its sessions in Auth, Users. Rotate the database password or the
-GitHub secret where it was made; builds need no change.
+Google or GitHub secret where it was made; builds need no change.
 
 **Deleting an account** is described in the
 [backend README](../../supabase/README.md#deleting-an-account-by-hand).

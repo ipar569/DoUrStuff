@@ -6,7 +6,40 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — GitHub Cancel skipped (S5), 1 January 2027
+## Current handoff — sign-in with Google (S4), 1 January 2027
+
+Branch `claude/social-sign-in` from `main` at `76845f8`. The owner wants the
+release to sync with the hosted project, with everyday sign-in instead of only
+GitHub.
+
+- **Sign in** in the account menu asks: Google or GitHub. A build can name the
+  ones its backend has turned on (`DOURSTUFF_SIGN_IN`).
+- The browser asks which account to use, also after signing out in the app.
+- The callback, the sign-in record, the server and its migrations are
+  unchanged. An installed app stays signed in.
+- A calendar test failed from 1 January, on `main` too: in a month of six
+  weeks it scrolled the view switch instead of the page. The test is fixed; the
+  calendar was right.
+
+Checked by tests only: 729 passed, 1 skipped, and that calendar test failed;
+it passes since its fix, with the other calendar tests. The hosted project
+passes the account question on to GitHub and reports Google as not enabled.
+**Not run:** a sign-in through Google anywhere, since its OAuth client does not
+exist yet, and one through GitHub with this change.
+
+The owner also decided for the release: the Windows files are the MSIX and a
+ZIP, and the emulator is accepted in place of a phone for the published
+Android file, which the release notes must say.
+
+### Next
+
+1. The owner makes the Google client and turns Google on in the hosted
+   project ([steps](../runbooks/backend.md#google-sign-in)); then sign in with
+   it on the PC and the emulator.
+2. The owner sets a real Site URL in the hosted project.
+3. Release files and notes. Publication (R1) only when the owner authorizes it.
+
+## Handoff — GitHub Cancel skipped (S5), 1 January 2027
 
 The owner chose to skip the last open check of the device session: pressing
 **Cancel** on GitHub's page. It was **not run and is not claimed as passed**.

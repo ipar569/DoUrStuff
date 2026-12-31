@@ -6,8 +6,8 @@ import '../../domain/sign_in.dart';
 
 /// The dormant native adapter has no link observer, session storage, SDK
 /// event subscription or automatic refresh. Each call owns its verifier.
-final class GithubSignIn implements SignInProvider {
-  GithubSignIn(this.backend, this._publishableKey) {
+final class SupabaseSignIn implements SignInProvider {
+  SupabaseSignIn(this.backend, this._publishableKey) {
     if ((backend.scheme != 'https' &&
             !(backend.scheme == 'http' && backend.host == '127.0.0.1')) ||
         backend.host.isEmpty ||
@@ -43,21 +43,27 @@ final class GithubSignIn implements SignInProvider {
     } on AuthException catch (error) {
       // Rate limited: asked to wait, not refused.
       if (error.statusCode == '429') throw const SignInUnavailable();
-      throw StateError('GitHub authentication request failed.');
+      throw StateError('Authentication request failed.');
     } catch (_) {
-      throw StateError('GitHub authentication request failed.');
+      throw StateError('Authentication request failed.');
     } finally {
       auth.dispose();
     }
   });
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri redirect) {
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri redirect) {
     final memory = _Verifier();
     return _withClient(memory, (auth) async {
       final result = await auth.getOAuthSignInUrl(
-        provider: OAuthProvider.github,
+        provider: switch (method) {
+          SignInMethod.google => OAuthProvider.google,
+          SignInMethod.github => OAuthProvider.github,
+        },
         redirectTo: redirect.toString(),
+        // The browser may be signed in to several accounts: ask which one,
+        // also after signing out here.
+        queryParams: const {'prompt': 'select_account'},
       );
       return PreparedSignIn(Uri.parse(result.url), memory.value!);
     });

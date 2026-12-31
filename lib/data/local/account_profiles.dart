@@ -150,12 +150,15 @@ final class AccountProfiles {
     });
   }
 
-  Future<SignInLaunch?> begin({String? expectedOwner}) async {
+  Future<SignInLaunch?> begin(
+    SignInMethod method, {
+    String? expectedOwner,
+  }) async {
     if (expectedOwner != null && !isAccountUuid(expectedOwner)) {
       throw ArgumentError('Invalid expected account.');
     }
     _open();
-    final launch = _auth.begin(expectedOwner: expectedOwner);
+    final launch = _auth.begin(method, expectedOwner: expectedOwner);
     final retiring = _retire();
     // The caller sees the start's own error, not a combined one.
     final SignInLaunch? attempt;

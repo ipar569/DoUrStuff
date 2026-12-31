@@ -67,7 +67,7 @@ class _Provider implements SignInProvider {
   );
 
   @override
-  Future<PreparedSignIn> prepareGithub(Uri target) async =>
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async =>
       PreparedSignIn(target, 'synthetic-verifier');
 
   @override
@@ -176,7 +176,7 @@ void main() {
     );
 
     Future<void> signIn() async {
-      await session.signIn();
+      await session.signIn(SignInMethod.google);
       await session.handleLink('${launched.last}&code=synthetic');
       await synced();
     }
@@ -201,7 +201,7 @@ void main() {
     test('a server that asks a new device to wait is not called unreachable, '
         'and a task is refused with the reason until it answers', () async {
       server.refuse = (_) => SyncFailureCode.rateLimited;
-      await session.signIn();
+      await session.signIn(SignInMethod.google);
       await session.handleLink('${launched.last}&code=synthetic');
       await until(
         () => session.accountNotice.value.contains('asked this device to wait'),
@@ -225,7 +225,7 @@ void main() {
 
     test('sign-in opens the browser, and its callback opens the account '
         'profile and syncs it', () async {
-      await session.signIn();
+      await session.signIn(SignInMethod.google);
       expect(launched, hasLength(1));
       expect(
         launched.single.toString(),
@@ -255,7 +255,7 @@ void main() {
       test('is reported when its time is up, and a late callback is not '
           'used', () async {
         await replace(check: const Duration(milliseconds: 50));
-        await session.signIn();
+        await session.signIn(SignInMethod.google);
         expect(session.guestNotice.value, contains('in the browser'));
         clock.time = clock.time.add(
           SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
@@ -271,7 +271,7 @@ void main() {
 
       test('is reported when the app is shown again', () async {
         await replace(check: const Duration(hours: 1));
-        await session.signIn();
+        await session.signIn(SignInMethod.google);
         session.shown(true);
         // An unused link waits for the check queued before it, and checks
         // again itself: the attempt is still pending.
@@ -290,7 +290,7 @@ void main() {
 
       test('is reported when a late callback arrives', () async {
         await replace(check: const Duration(hours: 1));
-        await session.signIn();
+        await session.signIn(SignInMethod.google);
         clock.time = clock.time.add(
           SignInCoordinator.attemptLifetime + const Duration(seconds: 1),
         );
@@ -320,7 +320,7 @@ void main() {
     });
 
     test('a refused sign-in leaves the guest profile shown', () async {
-      await session.signIn();
+      await session.signIn(SignInMethod.google);
       await session.handleLink('${launched.single}&error=access_denied');
       expect(session.profile, isNull);
       expect(session.guestNotice.value, contains('cancelled or refused'));
@@ -332,7 +332,7 @@ void main() {
 
     test('without a browser the attempt is withdrawn', () async {
       browser = false;
-      await session.signIn();
+      await session.signIn(SignInMethod.google);
       expect(session.guestNotice.value, contains('No browser'));
       await session.handleLink('${launched.single}&code=synthetic');
       expect(session.profile, isNull);
@@ -797,9 +797,16 @@ void main() {
       // The menu offers the step; the step itself does real file work, so
       // it runs outside the test's fake time.
       await openMenu();
-      expect(find.text('Sign in with GitHub'), findsOneWidget);
       expect(find.text('Sign out'), findsNothing);
-      await dismissMenu();
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.text('Continue with GitHub'), findsOneWidget);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(launched, isEmpty);
       // The account's tasks arrive through real file work: let real time
       // pass between frames until the screen shows them.
       Future<void> show(Finder what) async {

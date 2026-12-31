@@ -12,12 +12,14 @@ void main(List<String> args) {
     SyncBuildConfig.urlName,
     SyncBuildConfig.keyName,
     SyncBuildConfig.epochName,
+    SyncBuildConfig.methodsName,
   };
   final unknown = values.keys.toSet().difference(names);
   final sync = SyncBuildConfig.read(
     url: '${values[SyncBuildConfig.urlName] ?? ''}',
     key: '${values[SyncBuildConfig.keyName] ?? ''}',
     epoch: '${values[SyncBuildConfig.epochName] ?? ''}',
+    methods: '${values[SyncBuildConfig.methodsName] ?? ''}',
   );
   if (unknown.isNotEmpty || sync.config == null) {
     stderr.writeln(

@@ -29,8 +29,8 @@ MAU, two active projects, two million realtime messages and 200 peak connections
 Projects may pause after a week inactive; oversized databases can become
 read-only when disk capacity is exhausted (see the 24 October correction below).
 No automatic backups. Local task use must survive those conditions.
-Default SMTP is restricted (currently two messages/hour); GitHub OAuth avoids
-production mail as a dependency. Pro starts at US$25/month; resources/add-ons
+Default SMTP is restricted (currently two messages/hour); browser sign-in
+(Google, GitHub) avoids production mail as a dependency. Pro starts at US$25/month; resources/add-ons
 can add cost. Retained history, tombstones, conflicts and snapshots count too.
 
 13 October implementation status: protocol work used only existing local tools

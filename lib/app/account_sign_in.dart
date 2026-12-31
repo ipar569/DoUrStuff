@@ -14,6 +14,7 @@ import '../data/local/sign_in_coordinator.dart';
 import '../data/sync/account_sync_worker.dart';
 import '../data/sync/sync_build_config.dart';
 import '../domain/account_sync_rpc.dart' show SyncFailureCode;
+import '../domain/sign_in.dart' show SignInMethod;
 import 'account_dialogs.dart';
 import 'diagnostics.dart';
 
@@ -67,6 +68,7 @@ final class AccountSession extends ChangeNotifier {
     required this._backend,
     this._guest,
     this._guestReminders,
+    this.methods = SignInMethod.values,
     Future<void> Function()? afterSwap,
     Duration? expiryCheck,
   }) : _afterSwap = afterSwap ?? _nextFrame,
@@ -116,8 +118,12 @@ final class AccountSession extends ChangeNotifier {
       backend: config.backend.host,
       guest: guest,
       guestReminders: guestReminders,
+      methods: config.methods,
     );
   }
+
+  /// The ways to sign in this build offers, first choice first.
+  final List<SignInMethod> methods;
 
   /// Reads the guest profile, for the copy only. Null: no copy is offered.
   final Future<GuestSource> Function()? _guest;
@@ -258,8 +264,8 @@ final class AccountSession extends ChangeNotifier {
 
   /// Shows that [generation] waits for the browser, until it completes,
   /// ends or runs out.
-  void _waitForBrowser(String generation) {
-    _say('Finish signing in with GitHub in the browser.');
+  void _waitForBrowser(String generation, SignInMethod method) {
+    _say('Finish signing in with ${method.label} in the browser.');
     _waitingFor = generation;
     _expiry = Timer(_expiryCheck, () => _checkExpired().ignore());
   }
@@ -321,19 +327,19 @@ final class AccountSession extends ChangeNotifier {
   bool get canRetry => _profile == null && _profiles.retainedSession != null;
 
   /// Starts a new sign-in in the browser. Closes an opened profile first.
-  Future<void> signIn() => _step('sign-in', () async {
+  Future<void> signIn(SignInMethod method) => _step('sign-in', () async {
     // The earlier attempt is replaced, whatever this one shows.
     _stopWaiting();
     await _detach();
     SignInLaunch? attempt;
     try {
-      attempt = await _profiles.begin();
+      attempt = await _profiles.begin(method);
       if (attempt == null) {
         _say('Sign-in was replaced by a newer attempt.');
       } else if (await _launch(attempt.browserUrl)) {
         // A fast browser can already have returned.
         if (_profiles.pendingGeneration == attempt.generation) {
-          _waitForBrowser(attempt.generation);
+          _waitForBrowser(attempt.generation, method);
         }
       } else {
         _profiles.cancel(attempt.generation);
@@ -633,7 +639,7 @@ class AccountMenu extends StatelessWidget {
         signedIn ? Icons.account_circle : Icons.account_circle_outlined,
       ),
       onSelected: (choice) => switch (choice) {
-        'sign-in' => session.signIn(),
+        'sign-in' => chooseSignIn(context, session),
         'retry' => session.restore(),
         'status' => showAccountStatus(context, session),
         'copy' => showGuestCopy(context, session),
@@ -654,7 +660,7 @@ class AccountMenu extends StatelessWidget {
         if (signedIn ? session.needsSignIn : !session.canRetry)
           PopupMenuItem(
             value: 'sign-in',
-            child: Text(signedIn ? 'Sign in again' : 'Sign in with GitHub'),
+            child: Text(signedIn ? 'Sign in again' : 'Sign in'),
           ),
         if (signedIn || session.canRetry)
           const PopupMenuItem(value: 'sign-out', child: Text('Sign out')),

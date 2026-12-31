@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## Sign-in with Google — 1 January 2027
+
+The account menu offers Google and GitHub, checked by tests only. No sign-in
+through Google has run: the owner has yet to make its OAuth client. See the
+[Phase 3 report](phase-3.md).
+
 ## B5 GitHub Cancel skipped — 1 January 2027
 
 The owner skipped the last open check of the device session, **Cancel** on

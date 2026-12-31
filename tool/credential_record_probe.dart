@@ -31,7 +31,7 @@ class _Provider implements SignInProvider {
   final backend = Uri.parse('https://synthetic.invalid');
   int calls = 0;
   @override
-  Future<PreparedSignIn> prepareGithub(Uri redirect) async =>
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri redirect) async =>
       PreparedSignIn(redirect, 'synthetic-verifier');
   @override
   Future<VerifiedSession> exchange(String code, String verifier) async {
@@ -187,9 +187,12 @@ Future<void> exerciseProfile(Directory dir, bool seed) async {
   );
   try {
     if (seed) {
-      final cancelled = (await profiles.begin())!;
+      final cancelled = (await profiles.begin(SignInMethod.google))!;
       check(profiles.cancel(cancelled.generation));
-      final fresh = (await profiles.begin(expectedOwner: owner))!;
+      final fresh = (await profiles.begin(
+        SignInMethod.google,
+        expectedOwner: owner,
+      ))!;
       check(
         await profiles.callback('${cancelled.browserUrl}&code=fixture') ==
             SignInResult.ignored,
@@ -248,7 +251,10 @@ Future<void> run(Directory dir, String mode) async {
     redirect,
   );
   Future<void> login() async {
-    final attempt = (await auth.begin(expectedOwner: owner))!;
+    final attempt = (await auth.begin(
+      SignInMethod.google,
+      expectedOwner: owner,
+    ))!;
     check(
       await auth.callback('${attempt.browserUrl}&code=fixture') ==
           SignInResult.committed,

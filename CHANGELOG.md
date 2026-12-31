@@ -10,7 +10,8 @@ Not released yet.
 - Quick add, a command palette, sharing text into a task (Android), light and
   dark themes, swipes.
 - Backup to a file and restore with a preview.
-- Optional account and sync in builds made for a backend of your own.
+- Optional account and sync in builds made for a backend of your own, with
+  sign-in through Google or GitHub.
 
 ## 0.1.0
 
