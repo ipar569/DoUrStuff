@@ -671,7 +671,8 @@ so both always address the same backend.
 | Origin not `https` (or not `http` on 127.0.0.1), or with a path, query, fragment or user | No backend; guest |
 | Key with characters a header cannot carry, a secret key, or a signed key whose role is not `anon` | No backend; guest |
 | Epoch not a lowercase UUID | No backend; guest |
-| All three usable | A configuration |
+| `DOURSTUFF_SIGN_IN` given, and naming a method twice or one the app does not know | No backend; guest |
+| All three usable, and `DOURSTUFF_SIGN_IN` usable or absent | A configuration |
 
 The epoch is build configuration because the server refuses device
 registration under any other epoch and no client call reveals it. A build
@@ -749,7 +750,8 @@ asks the Auth server to end the session, without waiting.
 `DOURSTUFF_SIGN_IN` names (`SignInMethod`); with one there is no question.
 Only the page the browser opens differs. Supabase Auth decides which account
 the answer belongs to: methods with the same verified email address open the
-same account, and different addresses open different accounts. The method is
+same account, and different addresses open different accounts (or are refused
+where the project takes no new sign-ups). The method is
 not stored, so **Sign in again** asks too.
 
 The credential store needs a screen lock on Android: without one, sign-in

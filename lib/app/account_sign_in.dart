@@ -326,8 +326,15 @@ final class AccountSession extends ChangeNotifier {
   /// it at start did not succeed.
   bool get canRetry => _profile == null && _profiles.retainedSession != null;
 
+  /// Whether a new sign-in may start. A kept session is not offered for
+  /// replacement: a new sign-in while offline would end it. Sign out first to
+  /// sign in anew.
+  bool get offersSignIn => _profile == null ? !canRetry : _needsSignIn;
+
   /// Starts a new sign-in in the browser. Closes an opened profile first.
+  /// Does nothing when an earlier attempt signed in while the user chose.
   Future<void> signIn(SignInMethod method) => _step('sign-in', () async {
+    if (!offersSignIn) return;
     // The earlier attempt is replaced, whatever this one shows.
     _stopWaiting();
     await _detach();
@@ -655,9 +662,7 @@ class AccountMenu extends StatelessWidget {
           ),
         if (!signedIn && session.canRetry)
           const PopupMenuItem(value: 'retry', child: Text('Try again')),
-        // A kept session is not offered for replacement: a new sign-in
-        // while offline would end it. Sign out first to sign in anew.
-        if (signedIn ? session.needsSignIn : !session.canRetry)
+        if (session.offersSignIn)
           PopupMenuItem(
             value: 'sign-in',
             child: Text(signedIn ? 'Sign in again' : 'Sign in'),

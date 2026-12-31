@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:app_links/app_links.dart';
-import 'package:dourstuff/data/auth/github_sign_in.dart';
+import 'package:dourstuff/data/auth/supabase_sign_in.dart';
 import 'package:dourstuff/data/auth/native_credential_protection.dart';
 import 'package:dourstuff/data/local/sign_in_coordinator.dart';
+import 'package:dourstuff/domain/sign_in.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -25,7 +26,7 @@ Future<void> main() async {
     busy.value = true;
     SignInLaunch? attempt;
     try {
-      attempt = await auth.begin();
+      attempt = await auth.begin(SignInMethod.github);
       if (attempt == null) {
         report('Attempt superseded');
       } else if (await launchUrl(
@@ -88,7 +89,7 @@ Future<void> main() async {
         .readAsString();
     final auth = SignInCoordinator.open(
       dir,
-      GithubSignIn(Uri.parse('http://127.0.0.1:54321'), key.trim()),
+      SupabaseSignIn(Uri.parse('http://127.0.0.1:54321'), key.trim()),
       const NativeCredentialProtection(),
       Uri.parse('app.dourstuff.probe://auth/callback'),
     );

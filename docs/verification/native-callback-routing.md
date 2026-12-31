@@ -61,7 +61,7 @@ the three sync values
 Uninstall the receiver package first, or Android offers a chooser for the
 scheme. On an emulator against the local stack,
 `python tool/run_development_sign_in.py start --device SERIAL` builds,
-installs and launches it; after **Sign in with GitHub (development)**,
+installs and launches it; after **Sign in** and **Continue with GitHub**,
 `complete <session>` stands in for the GitHub page with a magic link for
 the same PKCE challenge (`--replay SECONDS` delivers the callback again),
 and `stop <session>` deletes the synthetic users. Android needs a screen

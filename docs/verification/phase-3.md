@@ -17,6 +17,8 @@ GitHub.
 - The browser asks which account to use, also after signing out in the app.
 - The callback, the sign-in record, the server and its migrations are
   unchanged. An installed app stays signed in.
+- A sign-in chosen after an earlier one has completed no longer replaces the
+  opened account.
 - A calendar test failed from 1 January, on `main` too: in a month of six
   weeks it scrolled the view switch instead of the page. The test is fixed; the
   calendar was right.
@@ -35,7 +37,9 @@ Android file, which the release notes must say.
 
 1. The owner makes the Google client and turns Google on in the hosted
    project ([steps](../runbooks/backend.md#google-sign-in)); then sign in with
-   it on the PC and the emulator.
+   it on the PC and the emulator. Until then a build for that project needs
+   `DOURSTUFF_SIGN_IN` set to `github`, or its Google choice ends in an error
+   page.
 2. The owner sets a real Site URL in the hosted project.
 3. Release files and notes. Publication (R1) only when the owner authorizes it.
 

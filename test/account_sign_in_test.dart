@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
+import 'package:dourstuff/app/account_dialogs.dart';
 import 'package:dourstuff/app/account_sign_in.dart';
 import 'package:dourstuff/app/app.dart';
 import 'package:dourstuff/data/local/account_profiles.dart';
@@ -57,6 +58,7 @@ class _Provider implements SignInProvider {
   final backend = _backend;
   var issued = 0;
   var unanswered = false;
+  final asked = <SignInMethod>[];
 
   VerifiedSession _issue() => VerifiedSession(
     backend,
@@ -67,8 +69,10 @@ class _Provider implements SignInProvider {
   );
 
   @override
-  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async =>
-      PreparedSignIn(target, 'synthetic-verifier');
+  Future<PreparedSignIn> prepare(SignInMethod method, Uri target) async {
+    asked.add(method);
+    return PreparedSignIn(target, 'synthetic-verifier');
+  }
 
   @override
   Future<VerifiedSession> exchange(String code, String verifier) async =>
@@ -126,6 +130,40 @@ void main() {
       expect(android, contains('android.permission.INTERNET'));
       expect(msix, contains('Protocol Name="${release.scheme}"'));
     });
+  });
+
+  testWidgets('the sign-in question answers with the chosen method, and is '
+      'not asked when there is only one', (tester) async {
+    var offered = SignInMethod.values;
+    SignInMethod? answer;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async =>
+                answer = await askSignInMethod(context, offered),
+            child: const Text('Ask'),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    for (final method in SignInMethod.values) {
+      await tap('Ask');
+      await tap('Continue with ${method.label}');
+      expect(answer, method);
+    }
+    await tap('Ask');
+    await tap('Cancel');
+    expect(answer, isNull);
+    offered = [SignInMethod.github];
+    await tap('Ask');
+    expect(answer, SignInMethod.github);
+    expect(find.text('Cancel'), findsNothing);
   });
 
   group('account session', () {
@@ -328,6 +366,16 @@ void main() {
       await session.handleLink('${launched.single}&code=synthetic');
       expect(session.profile, isNull);
       expect(provider.issued, 0);
+    });
+
+    test('a sign-in chosen after an earlier one completed leaves the account '
+        'open', () async {
+      await signIn();
+      expect(provider.asked, [SignInMethod.google]);
+      final opened = session.profile;
+      await session.signIn(SignInMethod.github);
+      expect(launched, hasLength(1));
+      expect(session.profile, same(opened));
     });
 
     test('without a browser the attempt is withdrawn', () async {
@@ -806,7 +854,7 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(launched, isEmpty);
+      expect(provider.asked, isEmpty);
       // The account's tasks arrive through real file work: let real time
       // pass between frames until the screen shows them.
       Future<void> show(Finder what) async {

@@ -30,7 +30,7 @@ PORT = 3000
 # send here. Any other code is shown as it is, if it looks like one.
 MESSAGES = {
     'bad_oauth_state': 'This sign-in ran out or was already used.',
-    'bad_oauth_callback': 'GitHub did not return a usable answer.',
+    'bad_oauth_callback': 'The sign-in provider did not return a usable answer.',
     'access_denied': 'Sign-in was cancelled or refused.',
 }
 CODE = re.compile(r'[a-z0-9_]{1,64}')

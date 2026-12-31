@@ -121,11 +121,18 @@ class _AccountStatusDialogState extends State<_AccountStatusDialog> {
   }
 }
 
-/// Asks which of the offered methods to sign in with, then starts it. With
-/// only one there is nothing to ask.
+/// Asks which of the offered methods to sign in with, then starts it.
 Future<void> chooseSignIn(BuildContext context, AccountSession session) async {
-  final methods = session.methods;
-  final method = methods.length == 1
+  final method = await askSignInMethod(context, session.methods);
+  if (method != null) await session.signIn(method);
+}
+
+/// Null when cancelled. With only one of [methods] there is nothing to ask.
+Future<SignInMethod?> askSignInMethod(
+  BuildContext context,
+  List<SignInMethod> methods,
+) async {
+  return methods.length == 1
       ? methods.single
       : await showDialog<SignInMethod>(
           context: context,
@@ -161,7 +168,6 @@ Future<void> chooseSignIn(BuildContext context, AccountSession session) async {
             ],
           ),
         );
-  if (method != null) await session.signIn(method);
 }
 
 /// Asks whether the account's tasks stay on this device, then signs out.

@@ -78,7 +78,8 @@ Supabase plan.
 
 Someone who used GitHub before and now chooses Google gets the same account
 only if both have the same verified email address. Otherwise a new, empty
-account opens, and the first one stays reachable through GitHub.
+account opens, and the first one stays reachable through GitHub. With new
+sign-ups turned off, that sign-in is refused instead.
 
 Later migrations: back up first, `db push --dry-run`, `db push`. The server
 must have a migration before a build that needs it is installed.
