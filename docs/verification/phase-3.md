@@ -40,9 +40,10 @@ first), and the signed APK on any device.
 
 ### Next
 
-1. The owner approves the [privacy page](../privacy.md) and the release notes,
-   sets a real Site URL in the hosted project, and publishes Google's consent
-   screen, which asks for a homepage and a privacy policy.
+1. The owner approved the [privacy page](../privacy.md) and the release notes
+   on 1 January 2027. Left to the owner: a real Site URL in the hosted project,
+   and publishing Google's consent screen, which asks for a homepage and a
+   privacy policy.
 2. Publication (R1) only when the owner authorizes it, with these files. The
    [runbook](../runbooks/releases.md#publishing) asks for a sign-in from an
    extracted ZIP and a device session on the published files first; the owner
