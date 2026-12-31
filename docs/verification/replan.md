@@ -5,11 +5,17 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 one window and an honest sidebar — 31 December 2026
+
+A second start on Windows shows the open window, and the sidebar counts the
+changes not synced yet (0.2.0+5, not signed yet). Checked by tests and in an
+unsigned build on the PC. Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 adding offline on the PC — 31 December 2026
 
 With signed 0.2.0+4 a task added offline survived a restart and synced when the
-connection came back. Two flaws were found and are open: a second start takes
-the account away from the open window, and the sidebar always says "synced".
+connection came back. Two flaws were found: a second start took the account
+away from the open window, and the sidebar always said "synced".
 Results are in the [Phase 3 report](phase-3.md).
 
 ## B5 signed 0.2.0+4 — 31 December 2026

@@ -103,6 +103,7 @@ class DoUrStuffApp extends StatelessWidget {
                   reminders: account.reminders,
                   deviceZone: deviceZone,
                   inAccount: true,
+                  unsent: account.unsent,
                   notice: account.accountNotice,
                   accountAction: menu,
                 );

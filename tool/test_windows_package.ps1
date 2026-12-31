@@ -65,6 +65,27 @@ Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!App"
 Wait-Until 'the upgraded app to start' { (Get-App).Count -eq 1 -and (Get-App)[0].MainWindowHandle -ne 0 }
 Start-Sleep -Seconds 3
 if ((Get-App).Count -ne 1) { throw 'The upgraded app did not keep running' }
+
+# An ordinary second start shows the window already open.
+Add-Type -Namespace Native -Name Window -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+'@
+$app = (Get-App)[0]
+$window = $app.MainWindowHandle
+[Native.Window]::ShowWindow($window, 6) | Out-Null
+Wait-Until 'the window to be minimized' { [Native.Window]::IsIconic($window) }
+Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!App"
+Wait-Until 'a second start to show the open window' { ![Native.Window]::IsIconic($window) }
+Wait-Until 'the second process to end' { (Get-App).Count -eq 1 }
+if ((Get-App)[0].Id -ne $app.Id) { throw 'A second start replaced the open app' }
+
+# Started while the first one closes, it takes its place.
+$app.CloseMainWindow() | Out-Null
+Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!App"
+Wait-Until 'a start during closing to open the app' {
+    (Get-App).Count -eq 1 -and (Get-App)[0].Id -ne $app.Id -and (Get-App)[0].MainWindowHandle -ne 0
+}
 Stop-App
 Get-AppxPackage App.DoUrStuff.DoUrStuff | Remove-AppxPackage
 if (!(Test-Path $tasks) -or (Get-Item $tasks).CreationTimeUtc -ne $before) { throw 'The task file was not kept' }

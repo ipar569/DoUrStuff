@@ -43,10 +43,15 @@ class TaskHome extends StatefulWidget {
     this.notice,
     this.accountAction,
     this.inAccount = false,
+    this.unsent,
   });
 
   /// The tasks shown belong to an account, which syncs.
   final bool inAccount;
+
+  /// How many changes of the account only this device has; null or a null
+  /// value when that is not known.
+  final ValueListenable<int?>? unsent;
   final TaskRepository repository;
 
   /// The account control in the app bar, in a build with development
@@ -1101,12 +1106,22 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
         ),
         Padding(
           padding: const EdgeInsets.all(12),
-          child: Text(
-            widget.inAccount
-                ? 'Saved on this device and synced'
-                : 'Local only · No account needed',
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: context.tokens.muted),
+          child: ValueListenableBuilder(
+            valueListenable:
+                widget.unsent ?? const AlwaysStoppedAnimation(null),
+            builder: (context, unsent, _) => Text(
+              !widget.inAccount
+                  ? 'Local only · No account needed'
+                  : switch (unsent) {
+                      null => 'Saved on this device',
+                      0 => 'Saved on this device · Nothing waiting to sync',
+                      1 => 'Saved on this device · 1 change not synced yet',
+                      final n =>
+                        'Saved on this device · $n changes not synced yet',
+                    },
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: context.tokens.muted),
+            ),
           ),
         ),
       ],

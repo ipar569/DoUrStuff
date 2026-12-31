@@ -21,6 +21,7 @@ import 'package:dourstuff/domain/sign_in.dart';
 import 'package:dourstuff/domain/task.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'account_sync_worker_test.dart' show FakeServer, epoch, id;
 import 'account_task_repository_test.dart' show until;
@@ -427,9 +428,47 @@ void main() {
       await until(() => session.profile == null, 'guest shown');
       await until(() => !session.busy, 'step done');
       expect(profile.worker!.status.phase, SyncPhase.closed);
-      expect(session.guestNotice.value, contains('signed out elsewhere'));
+      expect(session.guestNotice.value, contains('signed out or opened'));
       expect(session.canRetry, isFalse);
     });
+
+    test('opened again by another window: the guest profile is shown and the '
+        'session is kept', () async {
+      await signIn();
+      final profile = session.profile!;
+      final file = File(
+        '${Directory('${directory.path}/profiles').listSync().whereType<Directory>().single.path}/tasks.sqlite',
+      );
+      final other = sqlite3.open(file.path)
+        ..execute('UPDATE account_state SET generation=generation+1');
+      other.close();
+      session.syncNow();
+      await until(() => session.profile == null, 'guest shown');
+      await until(() => !session.busy, 'step done');
+      expect(profile.worker!.status.phase, SyncPhase.closed);
+      expect(session.guestNotice.value, contains('opened in another window'));
+      expect(session.canRetry, isTrue);
+      expect(session.unsent.value, isNull);
+    });
+
+    test(
+      'the number of unsent changes follows what the server confirmed',
+      () async {
+        await signIn();
+        await until(() => session.unsent.value == 0, 'nothing to send');
+        session.shown(false); // Not uploaded.
+        await session.profile!.worker!.settled();
+        await session.profile!.tasks.createTask('First');
+        await until(() => session.unsent.value == 1, 'one waits');
+        await session.profile!.tasks.createTask('Second');
+        await until(() => session.unsent.value == 2, 'two wait');
+        session.shown(true);
+        await until(() => session.unsent.value == 0, 'all sent');
+        expect(server.receipts, hasLength(2));
+        await session.signOut();
+        expect(session.unsent.value, isNull);
+      },
+    );
 
     test('hidden, the account does not sync', () async {
       await signIn();
