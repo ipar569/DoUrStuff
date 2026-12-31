@@ -691,6 +691,33 @@ void main() {
       await close(t);
     });
 
+    testWidgets('the sidebar claims no sync that has not happened', (t) async {
+      t.view.physicalSize = const Size(1100, 1000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final unsent = ValueNotifier<int?>(null);
+      addTearDown(unsent.dispose);
+      Widget home({required bool inAccount}) => MaterialApp(
+        home: TaskHome(repository: repo, inAccount: inAccount, unsent: unsent),
+      );
+      await t.pumpWidget(home(inAccount: true));
+      await t.pumpAndSettle();
+      expect(find.text('Saved on this device'), findsOneWidget);
+      for (final (count, end) in [
+        (1, '1 change not sent yet'),
+        (2, '2 changes not sent yet'),
+        (0, 'All changes sent'),
+      ]) {
+        unsent.value = count;
+        await t.pump();
+        expect(find.text('Saved on this device · $end'), findsOneWidget);
+      }
+      await t.pumpWidget(home(inAccount: false));
+      await t.pumpAndSettle();
+      expect(find.text('Local only · No account needed'), findsOneWidget);
+      await close(t);
+    });
+
     testWidgets('waits while another profile may still open', (t) async {
       final requests = AppRequests()
         ..add(const TaskRequest('00000000-0000-4000-8000-000000000000'));

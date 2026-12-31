@@ -502,6 +502,13 @@ final class AccountProfile {
   /// Changes that exist only in this file so far.
   Future<int> undelivered() => _run(_store.undelivered);
 
+  /// The same count for the task screen. Like [tasks], it does not read the
+  /// sign-in journal or wait for a renewal of the session.
+  Future<int> countUnsent() => _store.undelivered();
+
+  /// Fires when [countUnsent] may have changed.
+  Stream<void> get changes => _store.watchChanges();
+
   /// Builds what keeps this device's notifications in step with the tasks.
   /// The one user of the file besides the store: it may touch only the
   /// device tables for notifications, which never replicate, and must end

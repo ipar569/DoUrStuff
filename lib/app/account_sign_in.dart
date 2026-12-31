@@ -186,6 +186,32 @@ final class AccountSession extends ChangeNotifier {
   /// task content or tokens.
   final accountNotice = ValueNotifier<String>('');
 
+  /// How many changes of the open account only this device has. Null while
+  /// that is not known.
+  final unsent = ValueNotifier<int?>(null);
+  StreamSubscription<void>? _changes;
+  var _counting = false, _countAgain = false;
+
+  Future<void> _countUnsent() async {
+    _countAgain = true;
+    if (_counting) return;
+    _counting = true;
+    // One count at a time: many changes in a row need only the last.
+    while (_countAgain) {
+      _countAgain = false;
+      final current = _profile;
+      if (current == null) break;
+      int? count;
+      try {
+        count = await current.countUnsent();
+      } on Object {
+        // Closed meanwhile.
+      }
+      if (identical(_profile, current)) unsent.value = count;
+    }
+    _counting = false;
+  }
+
   /// One step at a time, in the order asked. A failed step is reported on
   /// the task screen, never with its details, and does not stop the next.
   Future<void> _step(String name, Future<void> Function() action) {
@@ -466,6 +492,8 @@ final class AccountSession extends ChangeNotifier {
     _statuses = opened.worker?.statuses.listen(
       (status) => _onStatus(opened, status),
     );
+    _changes = opened.changes.listen((_) => _countUnsent().ignore());
+    _countUnsent().ignore();
     notifyListeners();
     if (_shown) opened.worker?.resume();
     _checkCopy(opened).ignore();
@@ -490,7 +518,10 @@ final class AccountSession extends ChangeNotifier {
         if (!identical(_profile, from)) return;
         await _detach();
         await _profiles.retire(from);
-        _say('The account was signed out elsewhere on this device.');
+        _say(
+          'The account was closed here: it was signed out or opened in '
+          'another window on this device.',
+        );
       }).ignore();
       return;
     }
@@ -512,7 +543,10 @@ final class AccountSession extends ChangeNotifier {
     if (_profile == null) return;
     await _statuses?.cancel();
     _statuses = null;
+    await _changes?.cancel();
+    _changes = null;
     _profile = null;
+    unsent.value = null;
     _needsSignIn = _offersCopy = false;
     final reminders = _reminders;
     _reminders = null;
@@ -570,12 +604,14 @@ final class AccountSession extends ChangeNotifier {
     _closed = true;
     _expiry?.cancel();
     await _statuses?.cancel();
+    await _changes?.cancel();
     _profile = null;
     // The registered reminders stay: they fire while the app is closed.
     await _reminders?.suspend();
     await _profiles.close();
     guestNotice.dispose();
     accountNotice.dispose();
+    unsent.dispose();
     super.dispose();
   }
 }

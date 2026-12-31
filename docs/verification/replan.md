@@ -5,6 +5,12 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 one window and an honest sidebar — 31 December 2026
+
+A second start on Windows shows the open window, and the sidebar counts the
+changes not sent yet (0.2.0+5, not signed yet). Checked by tests and in an
+unsigned build on the PC. Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 adding offline on the PC — 31 December 2026
 
 With signed 0.2.0+4 a task added offline survived a restart and synced when the

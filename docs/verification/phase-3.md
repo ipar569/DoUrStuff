@@ -6,7 +6,46 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — adding offline on the PC (S5), 31 December 2026
+## Current handoff — one window and an honest sidebar (S5), 31 December 2026
+
+Branch `claude/one-window` from `main` at `54db399`, version 0.2.0+5, which is
+not signed yet. Fixes both flaws of the
+[offline check](#handoff--adding-offline-on-the-pc-s5-31-december-2026).
+
+- On Windows a second start shows the window already open and ends. If that
+  window is closing, the new process waits and takes its place. Sign-in links
+  still go to the open window. Copies in different folders, such as a
+  development build next to the installed app, still count as different apps.
+- The sidebar says how many changes are not sent yet, or "All changes sent".
+- The message after an account is closed by another process no longer says only
+  that it was signed out.
+
+| Check | Result |
+| --- | --- |
+| `dart format …`, `flutter analyze --no-pub` | 0 changed, no issues |
+| `flutter test --no-pub` | 729 passed, 1 skipped |
+| Release build with sync on the owner's PC, unpackaged and unsigned: start again with the window minimized | The window came to the front, the second process ended, the account stayed open |
+| Start again 0 to 200 ms after closing, eight times | One app running each time. In one of them the first app had no window yet, so nothing was closed |
+| Add a task and watch the sidebar | "1 change not sent yet", then "All changes sent" about 0.3 seconds later; the test task was deleted |
+
+Three earlier versions of the second start left no app running when it came
+just after closing; the steps above found that.
+
+`tool/test_windows_package.ps1` now checks both kinds of second start on the
+installed package in CI.
+
+Not run: a second start of the signed package on the PC, and one from a
+notification.
+
+### Next
+
+1. Build and sign 0.2.0+5 with the owner, and install it on the PC.
+2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+3. Set a real Site URL in the hosted project.
+4. Publication, only when the owner authorizes it.
+
+## Handoff — adding offline on the PC (S5), 31 December 2026
 
 Signed 0.2.0+4 on the owner's PC, one window, signed in to the hosted
 project. The Wi-Fi was switched off for about 20 seconds with the owner's
@@ -19,7 +58,7 @@ agreement; a connection to the server failed at the start and end of that time.
 | Connection back | The server acknowledged the change within about 2 seconds, without **Sync now** |
 | Delete the test task, checked by hand after the script | Acknowledged by the server |
 
-Two flaws were found, neither fixed yet:
+Two flaws were found, both fixed in 0.2.0+5 (see above):
 
 - **Starting the app while it is open** opens a second window. From the code,
   it opens the same account file, which closes it in the first window. That
@@ -32,15 +71,6 @@ Two flaws were found, neither fixed yet:
 - The sidebar always says "Saved on this device and synced" in an account, also
   while a change is waiting (`lib/app/task_home.dart`). The status line above
   the tasks is right.
-
-### Next
-
-1. Fix both flaws: a second start should show the open window, and the sidebar
-   should not claim a sync that has not happened.
-2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-3. Set a real Site URL in the hosted project.
-4. Publication, only when the owner authorizes it.
 
 ## Handoff — signed 0.2.0+4 on the PC (R1, S5), 31 December 2026
 
