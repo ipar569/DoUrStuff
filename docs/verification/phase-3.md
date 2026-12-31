@@ -17,16 +17,17 @@ agreement; a connection to the server failed at the start and end of that time.
 | Add a task without a connection | Shown at once; one change waiting on the device; "The backend could not be reached. Changes are kept on this device; retrying." |
 | Close the app and open it, still offline | The account opened with the task; the change still waiting |
 | Connection back | The server acknowledged the change within about 2 seconds, without **Sync now** |
-| Delete the test task | Acknowledged by the server |
+| Delete the test task, checked by hand after the script | Acknowledged by the server |
 
 Two flaws were found, neither fixed yet:
 
-- **Starting the app while it is open** opens a second window, which takes over
-  the sign-in. The first window changes to the guest tasks and says "The account
-  was signed out elsewhere on this device." Seen twice. In an earlier try the
+- **Starting the app while it is open** opens a second window. From the code,
+  it opens the same account file, which closes it in the first window. That
+  window changes to the guest tasks and says "The account was signed out
+  elsewhere on this device", although nobody signed out. Seen twice. In an earlier try the
   test task went to the guest tasks this way; it was deleted there and never
   uploaded. That two launches open two windows was known; the effect on an
-  open account was not recorded.
+  open account had not been seen in the app, and has no test.
 - The sidebar always says "Saved on this device and synced" in an account, also
   while a change is waiting (`lib/app/task_home.dart`). The status line above
   the tasks is right.
