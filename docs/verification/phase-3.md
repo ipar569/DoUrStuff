@@ -6,7 +6,40 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — one window and an honest sidebar (S5), 31 December 2026
+## Current handoff — signed 0.2.0+5 on the PC (R1, S5), 31 December 2026
+
+Built once from `main` at `1ae6a7a` with the owner, signed with the same keys
+as 0.2.0+4, and installed on the owner's PC over it. Nothing was published.
+
+| File | SHA-256 |
+| --- | --- |
+| APK 0.2.0+5 | `164ab3dd521cac903a4dfaa5641e15e20603ac08215f281e1e162a79b65d3b6a` |
+| MSIX 0.2.0.5 | `1720680544d7ae4c695005e2b68e14d4db35759cef6e472be458a9406096287d` |
+
+File checks: hashes and signatures valid, APK for arm64-v8a only with
+versionCode 5, no credential files and no privileged key in either.
+
+| Check on the PC, signed MSIX | Result |
+| --- | --- |
+| Install over 0.2.0.4 with the app closed, data folder copied first | Row counts and the guest tasks' hash unchanged after the install and the starts below; still signed in |
+| Start again with the window minimized | The same process came to the front, one window, the account stayed open |
+| Start again 0 and 100 ms after closing | The first process ended and one new window opened each time |
+| Add a test task and watch the sidebar | "Nothing waiting to sync", "1 change not synced yet", and "Nothing waiting to sync" again about 0.7 seconds later |
+| Delete the test task | Acknowledged by the server |
+
+Not run: the signed APK on any device, **Cancel** on GitHub's page, a second
+start from a notification, as administrator or from another Windows session,
+the missing divider on a task from another device, a screen reader on Windows,
+and TalkBack after the last colour and animation change of **More details**.
+
+### Next
+
+1. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+2. Set a real Site URL in the hosted project.
+3. Publication, only when the owner authorizes it.
+
+## Handoff — one window and an honest sidebar (S5), 31 December 2026
 
 Branch `claude/one-window` from `main` at `54db399`, version 0.2.0+5, which is
 not signed yet. Fixes both flaws of the
@@ -45,14 +78,6 @@ finish then, because Windows blocks the link to that window), and one by the sam
 user in another Windows session, which is not covered. If the first process
 hangs after its window is gone, a second start ends after about ten seconds
 without a message. The CI check of a start during closing may come after it.
-
-### Next
-
-1. Build and sign 0.2.0+5 with the owner, and install it on the PC.
-2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-3. Set a real Site URL in the hosted project.
-4. Publication, only when the owner authorizes it.
 
 ## Handoff — adding offline on the PC (S5), 31 December 2026
 

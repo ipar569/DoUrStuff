@@ -5,10 +5,17 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 signed 0.2.0+5 — 31 December 2026
+
+Built and signed once from `1ae6a7a` and installed on the PC over 0.2.0+4:
+data, sign-in and sync survived, a second start shows the open window, and the
+sidebar counts waiting changes. The APK has not run on a device. Results are in
+the [Phase 3 report](phase-3.md).
+
 ## B5 one window and an honest sidebar — 31 December 2026
 
 A second start on Windows shows the open window, and the sidebar counts the
-changes not synced yet (0.2.0+5, not signed yet). Checked by tests and in an
+changes not synced yet (0.2.0+5, not signed at that time). Checked by tests and in an
 unsigned build on the PC. Results are in the [Phase 3 report](phase-3.md).
 
 ## B5 adding offline on the PC — 31 December 2026
