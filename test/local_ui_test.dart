@@ -706,7 +706,7 @@ void main() {
       for (final (count, end) in [
         (1, '1 change not synced yet'),
         (2, '2 changes not synced yet'),
-        (0, 'All changes synced'),
+        (0, 'Nothing waiting to sync'),
       ]) {
         unsent.value = count;
         await t.pump();

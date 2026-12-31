@@ -1114,7 +1114,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
                   ? 'Local only · No account needed'
                   : switch (unsent) {
                       null => 'Saved on this device',
-                      0 => 'Saved on this device · All changes synced',
+                      0 => 'Saved on this device · Nothing waiting to sync',
                       1 => 'Saved on this device · 1 change not synced yet',
                       final n =>
                         'Saved on this device · $n changes not synced yet',

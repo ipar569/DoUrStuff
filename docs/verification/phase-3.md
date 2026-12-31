@@ -16,7 +16,8 @@ not signed yet. Fixes both flaws of the
   window is closing, the new process waits and takes its place. Sign-in links
   still go to the open window. Copies in different folders, such as a
   development build next to the installed app, still count as different apps.
-- The sidebar says how many changes are not synced yet, or "All changes synced".
+- The sidebar says how many changes are not synced yet, or "Nothing waiting to
+  sync". It does not claim that changes from other devices have arrived.
   A change that waits for a keep mine / keep theirs choice counts too.
 - The message after an account is closed by another process no longer says only
   that it was signed out.
@@ -28,7 +29,7 @@ not signed yet. Fixes both flaws of the
 | Release build with sync on the owner's PC, unpackaged and unsigned: start again with the window minimized | The window came to the front, the second process ended, the account stayed open |
 | Start again through a folder link (junction) | The open window was shown, also when the first start used the link |
 | Start again 0, 10, 20, 30, 60 and 150 ms after closing | The first process ended and one new window opened each time |
-| Add a task and watch the sidebar | One waiting change, then none about 0.3 seconds later; the test task was deleted. Run before the wording changed from "sent" to "synced" |
+| Add a task and watch the sidebar | One waiting change, then none about 0.3 seconds later; the test task was deleted. Run before the wording changed; the numbers come from the same count |
 
 Three earlier versions of the second start left no app running when it came
 just after closing; the steps above found that. The review of `b34ff0b` found
@@ -39,7 +40,8 @@ waits for a choice, and a first start as administrator.
 installed package in CI.
 
 Not run: a second start of the signed package on the PC, one from a
-notification, one while the first runs as administrator, and one by the same
+notification, one while the first runs as administrator (a sign-in cannot
+finish then, because Windows blocks the link to that window), and one by the same
 user in another Windows session, which is not covered. If the first process
 hangs after its window is gone, a second start ends after about ten seconds
 without a message. The CI check of a start during closing may come after it.
