@@ -5,6 +5,13 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## B5 adding offline on the PC — 31 December 2026
+
+With signed 0.2.0+4 a task added offline survived a restart and synced when the
+connection came back. Two flaws were found and are open: a second start takes
+the account away from the open window, and the sidebar always says "synced".
+Results are in the [Phase 3 report](phase-3.md).
+
 ## B5 signed 0.2.0+4 — 31 December 2026
 
 Built and signed once from `95a018d` and installed on the PC over 0.2.0+3:

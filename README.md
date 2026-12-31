@@ -26,8 +26,8 @@ and limits.
 Reminders work locally once turned on for the device: up to five per task,
 minutes or days before the due value, with snooze. Android delivers them
 within a window, so they can be late; see
-[reminders](docs/architecture/reminders-v1.md). They are checked on an
-Android emulator only, not on a physical device.
+[reminders](docs/architecture/reminders-v1.md). Their delivery is
+checked on Windows and an Android emulator, not on a physical phone.
 
 The calendar shows due dates as an agenda, a week or a month, including later
 occurrences of repeating tasks; see

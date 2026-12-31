@@ -6,7 +6,43 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — signed 0.2.0+4 on the PC (R1, S5), 31 December 2026
+## Current handoff — adding offline on the PC (S5), 31 December 2026
+
+Signed 0.2.0+4 on the owner's PC, one window, signed in to the hosted
+project. The Wi-Fi was switched off for about 20 seconds with the owner's
+agreement; a connection to the server failed at the start and end of that time.
+
+| Check | Result |
+| --- | --- |
+| Add a task without a connection | Shown at once; one change waiting on the device; "The backend could not be reached. Changes are kept on this device; retrying." |
+| Close the app and open it, still offline | The account opened with the task; the change still waiting |
+| Connection back | The server acknowledged the change within about 2 seconds, without **Sync now** |
+| Delete the test task, checked by hand after the script | Acknowledged by the server |
+
+Two flaws were found, neither fixed yet:
+
+- **Starting the app while it is open** opens a second window. From the code,
+  it opens the same account file, which closes it in the first window. That
+  window changes to the guest tasks and says "The account was signed out
+  elsewhere on this device", although nobody signed out. Seen twice. In an
+  earlier try the test task went to the guest tasks this way; it was deleted there and never
+  uploaded. That two launches open two windows was known; the effect on an
+  open account had not been seen in the app; only the sync worker's part has
+  a test.
+- The sidebar always says "Saved on this device and synced" in an account, also
+  while a change is waiting (`lib/app/task_home.dart`). The status line above
+  the tasks is right.
+
+### Next
+
+1. Fix both flaws: a second start should show the open window, and the sidebar
+   should not claim a sync that has not happened.
+2. On the emulator: cancelling a sign-in, which needs the owner to revoke the
+   app's GitHub authorization first or use another account.
+3. Set a real Site URL in the hosted project.
+4. Publication, only when the owner authorizes it.
+
+## Handoff — signed 0.2.0+4 on the PC (R1, S5), 31 December 2026
 
 Built once from `main` at `95a018d` with the owner, signed with the same keys
 as 0.2.0+3, and installed on the owner's PC over it. Nothing was published.
@@ -32,14 +68,6 @@ GitHub's page, the refused-permission message on Windows (it gives no
 permission answer), the missing divider on a task from another device, a screen
 reader on Windows, and TalkBack after the header's last colour and animation
 change.
-
-### Next
-
-1. On the emulator: cancelling a sign-in, which needs the owner to revoke the
-   app's GitHub authorization first or use another account.
-2. On the PC: add offline.
-3. Set a real Site URL in the hosted project.
-4. Publication, only when the owner authorizes it.
 
 ## Handoff — two editor flaws fixed (D2, S5), 31 December 2026
 
