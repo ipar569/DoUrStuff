@@ -35,6 +35,8 @@ signed in with it, also run this in PowerShell:
 reg delete HKCU\Software\Classes\app.dourstuff.dourstuff /f
 ```
 
+Then turn reminders on again in the installed app.
+
 **Android.** Open the APK and allow your browser or file manager to install
 apps when asked.
 

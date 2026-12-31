@@ -27,10 +27,13 @@ Future<void> registerSignInLink(
     [key, '/v', 'URL Protocol', '/d', ''],
     ['$key\\shell\\open\\command', '/ve', '/d', '"$program" "%1"'],
   ]) {
-    final result = await run(_reg, ['add', ...entry, '/f']);
-    if (result.exitCode != 0) {
-      throw const SignInLinkRefused();
+    final int code;
+    try {
+      code = (await run(_reg, ['add', ...entry, '/f'])).exitCode;
+    } on ProcessException {
+      throw const SignInLinkRefused(); // Not even allowed to run.
     }
+    if (code != 0) throw const SignInLinkRefused();
   }
 }
 

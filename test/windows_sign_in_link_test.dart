@@ -13,14 +13,19 @@ void main() {
   });
 
   test('a refusal stops the sign-in', () async {
-    await expectLater(
-      registerSignInLink(
-        Uri.parse('app.dourstuff.test://auth/callback'),
-        executable: r'D:\Tools\DoUrStuff\dourstuff.exe',
-        run: (_, _) async => ProcessResult(0, 1, '', ''),
-      ),
-      throwsA(isA<SignInLinkRefused>()),
-    );
+    for (final answer in <Future<ProcessResult> Function()>[
+      () async => ProcessResult(0, 1, '', ''),
+      () async => throw const ProcessException('reg', []),
+    ]) {
+      await expectLater(
+        registerSignInLink(
+          Uri.parse('app.dourstuff.test://auth/callback'),
+          executable: r'D:\Tools\DoUrStuff\dourstuff.exe',
+          run: (_, _) => answer(),
+        ),
+        throwsA(isA<SignInLinkRefused>()),
+      );
+    }
   });
 
   test(
