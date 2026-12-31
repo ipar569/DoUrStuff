@@ -50,7 +50,7 @@ final class OsReminderNotifier implements ReminderNotifier {
 
       await plugin.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings('@drawable/ic_notification'),
           windows: WindowsInitializationSettings(
             appName: 'DoUrStuff',
             appUserModelId: 'App.DoUrStuff.DoUrStuff',

@@ -22,6 +22,7 @@ import 'date_choices.dart';
 import 'diagnostics.dart';
 import 'due_date_button.dart';
 import 'editor_sheet.dart';
+import 'logo.dart';
 import 'query_editor.dart';
 import 'reminder_dialogs.dart';
 import 'task_editor.dart';
@@ -1170,22 +1171,7 @@ class _TaskHomeState extends State<TaskHome> with WidgetsBindingObserver {
             title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ExcludeSemantics(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary,
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 20,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                      ),
-                    ),
-                  ),
-                ),
+                const ExcludeSemantics(child: AppLogo()),
                 const SizedBox(width: 10),
                 const Flexible(
                   child: Text('DoUrStuff', overflow: TextOverflow.ellipsis),

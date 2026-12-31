@@ -10,6 +10,7 @@ Not released yet.
 - Repeating tasks, reminders with snooze, and a calendar.
 - Quick add, a command palette, sharing text into a task (Android), light and
   dark themes, swipes.
+- An icon of its own on Windows and Android.
 - Backup to a file and restore with a preview.
 - Optional account and sync between devices, with sign-in through Google or
   GitHub. Builds can also be made for a backend of your own, or without one.
