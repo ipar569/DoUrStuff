@@ -10,18 +10,26 @@ is in the [Phase 3 archive](phase-3-archive.md).
 
 The owner chose to skip the last open check of the device session: pressing
 **Cancel** on GitHub's page. It was **not run and is not claimed as passed**.
-What covers it instead: a test in which the sign-in is refused, and on
-22 December a simulated refusal sent through the Windows link handler to a
-debug build. Nothing was built, installed or run for this entry.
+Partly covered by: a test in which the sign-in is refused, and on 22 December
+a simulated refusal sent through the Windows link handler to a debug build. On
+Android only the synthetic profile probe covered a cancellation. Nothing was
+built, installed or run for this entry.
 
 No check of the device session is waiting any more. Those that never ran are
-listed under "Not run" in the entries below, the signed APK on a device among
-them; signed 0.2.0+5 runs on the owner's PC.
+marked so in the entries below; signed 0.2.0+5 runs on the owner's PC.
+
+Before publication, the [release runbook](../runbooks/releases.md#publishing)
+asks that the device session passed on the files to be published. That is not
+so for 0.2.0+5: its APK has run on no device, and the 20 changes ran with
+0.2.0+2 on the PC and another build on the emulator. Accepting the emulator
+and skipping **Cancel** did not waive this.
 
 ### Next
 
 1. The owner sets a real Site URL in the hosted project.
-2. Publication (R1), only when the owner authorizes it.
+2. Publication (R1), only when the owner authorizes it. First, the owner
+   decides whether the signed files are run through the session, or published
+   without that; then the runbook's other steps.
 
 ## Handoff — signed 0.2.0+5 on the PC (R1, S5), 31 December 2026
 

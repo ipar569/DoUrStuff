@@ -8,8 +8,9 @@ and what was not verified. Sync tracks keep using the
 ## B5 GitHub Cancel skipped — 1 January 2027
 
 The owner skipped the last open check of the device session, **Cancel** on
-GitHub's page: not run, not claimed as passed. Only publication is left of R1,
-which needs the owner's authorization. See the [Phase 3 report](phase-3.md).
+GitHub's page: not run, not claimed as passed. Left are a real Site URL and
+publication, whose rule of a device session on the published files is not met
+for 0.2.0+5. See the [Phase 3 report](phase-3.md).
 
 ## B5 signed 0.2.0+5 — 31 December 2026
 
