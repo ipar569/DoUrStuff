@@ -25,26 +25,27 @@ key in the certificate file.
 | Check | Result |
 | --- | --- |
 | Google sign-in on the PC, started from an unsigned test copy extracted from a ZIP | The owner signed in. It opened a new, empty account next to the GitHub one, which was unchanged. The owner chose not to move its tasks |
-| Which app got that sign-in | The installed 0.2.0+5, although the test copy had registered itself. With both on one PC the installed app gets the link |
+| Which app got that sign-in | The installed 0.2.0+5, so this older version completed it, although the test copy had registered itself. With both on one PC the installed app gets the link |
 | 0.2.0+5 removed, the final ZIP extracted and started | Data unchanged, still signed in with Google |
 | MSIX 0.2.0.6 installed after that | Data unchanged, still signed in |
 | Add and delete a test task in the installed app | Both synced, the addition in about 0.6 seconds |
 | Second start | The same process and one window |
 | Android 13 emulator, build of the same code for its processor with a debug key, over 0.2.0+4 | The task was kept; a new task survived a restart; **Sign in** offers Google and GitHub and opens the browser |
 
-**Not run:** a new sign-in whose answer returns to a ZIP copy on a PC without
-the installed app (skipped by the owner), a complete Google sign-in on
+**Not run:** any new sign-in completed by 0.2.0+6 itself, in the installed app
+or in a ZIP copy on a PC without it (the owner skipped the latter), a complete Google sign-in on
 Android (the browser's first-run terms were not accepted), a GitHub sign-in
 with this version, the MSIX as an upgrade over 0.2.0+5 (that one was removed
 first), and the signed APK on any device.
 
 ### Next
 
-1. The owner approved the [privacy page](../privacy.md) and the release notes
-   on 1 January 2027. Left to the owner: a real Site URL in the hosted project,
+1. One new Google sign-in in the installed 0.2.0.6.
+2. The owner approved the [privacy page](../privacy.md) and the release notes
+   on 1 January 2027; the notes on sign-in were corrected after that. Left to the owner: a real Site URL in the hosted project,
    and publishing Google's consent screen, which asks for a homepage and a
    privacy policy.
-2. Publication (R1) only when the owner authorizes it, with these files. The
+3. Publication (R1) only when the owner authorizes it, with these files. The
    [runbook](../runbooks/releases.md#publishing) asks for a sign-in from an
    extracted ZIP and a device session on the published files first; the owner
    decides to run them or to publish without.
