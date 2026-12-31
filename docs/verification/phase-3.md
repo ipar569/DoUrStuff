@@ -24,10 +24,11 @@ Two flaws were found, neither fixed yet:
 - **Starting the app while it is open** opens a second window. From the code,
   it opens the same account file, which closes it in the first window. That
   window changes to the guest tasks and says "The account was signed out
-  elsewhere on this device", although nobody signed out. Seen twice. In an earlier try the
-  test task went to the guest tasks this way; it was deleted there and never
+  elsewhere on this device", although nobody signed out. Seen twice. In an
+  earlier try the test task went to the guest tasks this way; it was deleted there and never
   uploaded. That two launches open two windows was known; the effect on an
-  open account had not been seen in the app, and has no test.
+  open account had not been seen in the app; only the sync worker's part has
+  a test.
 - The sidebar always says "Saved on this device and synced" in an account, also
   while a change is waiting (`lib/app/task_home.dart`). The status line above
   the tasks is right.
