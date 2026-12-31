@@ -9,7 +9,7 @@ is in the [Phase 3 archive](phase-3-archive.md).
 ## Current handoff — signed 0.2.0+7 (R1), 1 January 2027
 
 Built once from `main` at `e3d2a7a` (PR 83), signed with the same keys as
-0.2.0+6, which it replaces for publication. Nothing was published.
+0.2.0+6, which it replaces for publication. Not published when built; see Next.
 
 | File | SHA-256 |
 | --- | --- |

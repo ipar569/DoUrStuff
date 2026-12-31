@@ -34,15 +34,15 @@ The calendar shows due dates as an agenda, a week or a month, including later
 occurrences of repeating tasks; see
 [calendar](docs/architecture/calendar-v1.md).
 
-Accounts and sync, including repeating tasks and reminders, exist in builds
-made for a [backend of your own](docs/runbooks/backend.md). They were
-tested with a hosted project on Windows and an Android emulator. Signed files are
+Accounts and sync, including repeating tasks and reminders, are in the released
+files, and in builds made for a [backend of your own](docs/runbooks/backend.md).
+They were tested with a hosted project on Windows and an Android emulator. Signed files are
 on the [releases page](https://github.com/ipar569/DoUrStuff/releases).
 
 Android 11 x86_64 emulator offline/restart acceptance passed on 12 October.
 The user accepted this evidence for local Phase 3 work and, on 30 December 2026,
-an emulator in place of the physical phone. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance and
-release (3.6) remain. Only builds that name a backend have accounts and sync.**
+an emulator in place of the physical phone. **Phase 3 is in progress: 3.1 to 3.5 are done locally, acceptance
+(3.6) is partly open. Only builds that name a backend have accounts and sync.**
 
 - 3.0 and 3.1, delivered locally: [account protocol v2](docs/architecture/account-protocol-v2.md)
   with its [v3 extension](docs/architecture/account-protocol-v3.md)
@@ -112,7 +112,7 @@ Data lives in the platform application-support directory under
 profiles/guest/tasks.sqlite. Do not copy only this file while the app is running:
 committed data can still be in its WAL. See [recovery](docs/runbooks/recovery.md).
 Android OS app-data backup is disabled to avoid restoring transport identity
-without a recovery policy. Portable in-app export is phase 5 work.
+without a recovery policy. **Backup** in the app writes a portable file.
 
 ## Project guide
 
