@@ -79,6 +79,10 @@ final class ReminderReconciler {
   /// Whether this process has checked the OS against the plan yet.
   bool _verified = false;
 
+  /// The OS refused when reminders were last turned on. They stay off, and
+  /// later runs keep saying why until notifications are allowed.
+  bool _refused = false;
+
   bool _suspended = false;
   bool get suspended => _suspended;
 
@@ -125,7 +129,8 @@ final class ReminderReconciler {
   /// Turns reminders on or off for this installation only. Turning on asks
   /// the OS for permission; a refusal leaves reminders off.
   Future<ReminderStatus> setEnabled(bool value) async {
-    if (value && !await notifier.requestPermission()) {
+    _refused = value && !await notifier.requestPermission();
+    if (_refused) {
       status.value = const ReminderStatus(permitted: false);
       return status.value;
     }
@@ -182,7 +187,8 @@ final class ReminderReconciler {
         await database.customStatement('DELETE FROM device_notifications');
       }
       _verified = true;
-      return const ReminderStatus();
+      if (_refused) _refused = !await notifier.permitted();
+      return ReminderStatus(permitted: !_refused);
     }
     final verify = !_verified;
     final permitted = await notifier.permitted();
