@@ -5,6 +5,13 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## Signed 0.2.0+6 — 1 January 2027
+
+Built and signed once from `6b41a35`, with a ZIP, and installed on the PC.
+A Google sign-in completed by 0.2.0+5 was kept and syncs. Not run: a new
+sign-in completed by this version, in the app or a ZIP copy, Google sign-in on Android, and the signed APK on a device. Results are in
+the [Phase 3 report](phase-3.md).
+
 ## Release files prepared — 1 January 2027
 
 A Windows ZIP next to the MSIX, able to receive the sign-in link, the exported
