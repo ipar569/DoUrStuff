@@ -5,6 +5,15 @@ Newest first. One short entry per increment of the
 and what was not verified. Sync tracks keep using the
 [Phase 3 report](phase-3.md). D1 is recorded in [Phase 2 verification](phase-2.md).
 
+## 0.2.0+7 installed checks (B5) — 2 January 2027
+
+The ZIP forwarded a synthetic callback. Windows routed the registered
+link to the MSIX. Android 13 guest restart and backup checks passed on
+a separate x86_64 build of the release commit. The owner reported Google
+is in Testing. The hosted error redirect still uses localhost. Fresh
+sign-in and two-device acceptance remain open. See the
+[Phase 3 report](phase-3.md#current-handoff--0207-acceptance-b5-2-january-2027).
+
 ## 0.2.0 published (R1) — 1 January 2027
 
 The signed 0.2.0+7 files are on the

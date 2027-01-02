@@ -38,9 +38,16 @@ with all installed-device checks.
 the phone's checks. That replaces the physical-device evidence the rows above
 leave to B5 and the physical Android checks listed under Phase 2 below; it was not run and is not claimed as passed.
 
-**Next:** signed 0.2.0+7 (APK, MSIX, ZIP), with an icon of its own, is built and runs on the PC, with a Google sign-in that 0.2.0+5 completed. The owner approved the privacy page and the release notes. Published as 0.2.0 on GitHub (R1) on 1 January 2027, without the device session and ZIP sign-in the release runbook asks for. Left, both the owner's: a real Site URL and publishing Google's consent screen. Not run: a new sign-in completed by 0.2.0+6 or 0.2.0+7, in the app or a ZIP copy, a Google sign-in on Android, and the APK on a phone.
+**Next:** Finish B5 / 3.6 on 0.2.0+7. The hosted fallback still goes to
+localhost and the owner confirmed Google is in Testing on 2 January 2027.
+The owner controls both settings. Check fresh sign-in, including an isolated
+Windows ZIP, and finish the [device session](runbooks/two-device-testing.md).
+See the [current handoff](verification/phase-3.md) for coverage by build.
 
-**State:** B1 (27 December 2026), B2, B3 and B4 (29 December 2026) are done. B5's device session ran on 30 December 2026 on the PC and an emulator. Its two app faults are fixed in 0.2.0+3. The owner accepts the emulator for the phone's checks. The Android 13 and TalkBack checks ran on 31 December. The fault they found is fixed in 0.2.0+4. Adding offline on the PC passed. The two flaws found there are fixed in 0.2.0+5, which was signed and ran on the PC until 0.2.0+6 and then 0.2.0+7 replaced it. On 1 January 2027 the owner skipped the last open check, cancelling a sign-in on GitHub's page (not run, not claimed as passed). 0.2.0 was published on 1 January 2027 without the device session on the published files that the release runbook asks for. What remains: the owner sets a real Site URL in the hosted project and publishes Google's consent screen.
+**State:** B1–B4 are complete. B5 is partly accepted. The 20 changes and
+conflict check ran on earlier builds. 0.2.0 shipped as a GitHub pre-release
+on 1 January 2027. Windows kept the session on upgrade. The signed ARM64
+APK is untested. Emulator evidence remains separate.
 
 ## Phase 1: foundation
 
@@ -87,53 +94,12 @@ workspace performance and real disk-full/power-loss behavior remain unmeasured.
 
 ## Phase 3: accounts and tested two-device sync
 
-**Now:** milestone 3.3 first sync slice: the transport adapter (PR 48),
-the per-profile sync worker (PR 49) and the account read model are in. A
-debug build pointed at the local test backend shows an account profile on
-the task screen, and that was run on the Android emulator with a second
-client on 21 December. The profile manager can now sync from a signed-in
-session, with the access token taken from sign-in and renewed. The
-backend's origin, client key and server epoch are build configuration,
-decided by the user on 21 December; a build without them runs as a
-guest. A debug build with a development flag now signs in, shows the
-account profile on the task screen and signs out; on the emulator it ran
-against the local stack with a magic link in place of the GitHub page, and
-on 22 December with the real GitHub page (S1): sign-in, upload, sign-out and
-an ignored replay, plus the profile probe with Android Keystore. The same
-day it ran on Windows: sign-in, upload, cold restart, an offline add kept
-through sign-out, cancellation, and ignored stale and replayed callbacks.
-On 23 December a person at the keyboard on Windows did not reproduce the
-earlier add and sign-out reports, Android signed out in the app with an
-unsent edit kept, and the emulator and Windows, both signed in through the
-app, converged both ways. The user judged the remaining Android in-app
-checks (cancellation, stale callback, cold restart) not worth running; they
-stay covered by the synthetic probe, and the cold restart by the
-magic-link run. Later on 23 December four of the profile manager's
-activation items were fixed: atomic creation of a new account file, start
-errors, close failures and calls after `close`. The sign-in notice now
-changes when an attempt runs out in the browser. B1 closed 3.2 and 3.3
-locally on 27 December: by the user's decisions that day, a start without
-a connection opens the account and sign-out also ends the session on the
-Auth server when it can, and local Auth's browser errors have a page.
-B2 (S3) delivered full replication locally on 29 December. Next is B3
-(S4 and protocol v3). Milestone 3.2 also has open a
-physical device with OEM Keystore evidence; the dormant profile lifecycle merged in
-PR 38. See the
-[milestone status](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026),
-the [latest handoff](verification/phase-3.md) and the
-[delivery plan](proposals/2026-10-09-phase-3-plan.md). The user accepted the
-emulator entry evidence on 12 October. The app is still guest-only; account
-writes stay disabled. Under the re-plan, local features no longer wait for
-the two-device gate.
-
-Scope and exit gate:
-
-Real Supabase migrations/RPC/RLS tests; secure tokens and GitHub PKCE; explicit
-adoption; resumable bootstrap; field conflicts and recovery UI; cursor/receipts/
-tombstones/high-water; catch-up/realtime/retries; sign-out/switch/deletion.
-Prove p95 <=5 seconds over 100 changes under the documented test conditions.
-Add protected migration deployment only with real tested migrations and recovery.
-This gate precedes recurrence and reminders.
+**Now:** Milestone 3.6 (B5). Milestones 3.1–3.5 are complete locally.
+Use the [milestone table](proposals/2026-10-09-phase-3-plan.md#milestone-status-20-december-2026)
+and [current handoff](verification/phase-3.md). The accepted re-plan uses
+20 changes and a conflict check, with emulator evidence accepted for Android.
+The remaining work is hosted sign-in readiness and installed acceptance
+on the release builds, including the separate ZIP check.
 
 Keep this block current when a milestone changes. Append dated entries to the
 log below (oldest first); put full evidence in the verification report.

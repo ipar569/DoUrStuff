@@ -87,6 +87,32 @@ last gets the link, and the entry stays after the folder is deleted
 **Removing the app leaves the tasks there**; delete that
 folder by hand to remove them.
 
+## Checking sign-in before publication
+
+Use synthetic tasks and a test account. Check the hosted project's
+[provider setup](backend.md#google-sign-in) and record the audience status
+shown for the correct Google Cloud project. A redirect to Google or a
+successful sign-in by a test user does not establish public access.
+Check the Auth Site URL too. An expired attempt should lead to a page
+that tells the user how to start again. For a read-only check, request
+`GET /auth/v1/callback` without a code or state, with redirects disabled.
+Record the status and destination host only. Keep callback parameters,
+credentials and task contents out of the evidence.
+
+Check the two Windows distributions separately:
+
+1. On a Windows user profile without the MSIX registered, extract the
+   release ZIP, start it and sign in. Check that the browser returns to
+   that copy, that the account opens there and that sync finishes. A
+   second launch with a synthetic callback tests forwarding inside the
+   app only. It skips Windows' choice of handler and the code exchange.
+2. On the PC with the MSIX, check a fresh sign-in during the
+   [device session](two-device-testing.md). Record session retention on
+   upgrade separately. If both copies are present, Windows can send the
+   ZIP's sign-in to the installed app. Check which process actually
+   received it. Keep the existing installation and use a separate test
+   profile or PC for the ZIP check.
+
 ## Publishing
 
 Only with the owner's authorization for that release, after the
