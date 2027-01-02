@@ -81,11 +81,38 @@ the same commit twice: test and publish those exact files.
 The Windows package keeps its data in `%APPDATA%\app.dourstuff`, like the
 unpackaged build. The program in the ZIP is
 not signed. It has no manifest to claim the sign-in link, so it registers
-itself for the current user when a sign-in starts; the copy that signed in
-last gets the link, and the entry stays after the folder is deleted
+itself for the current user when a sign-in starts. Each ZIP copy replaces
+the previous unpackaged registration. Windows may still send the link
+to an installed MSIX. The entry stays after the ZIP folder is deleted
 (`HKCU\Software\Classes\app.dourstuff.dourstuff`).
-**Removing the app leaves the tasks there**; delete that
-folder by hand to remove them.
+**Removing the app leaves the tasks in `%APPDATA%\app.dourstuff`.**
+Both distributions use that folder. Deleting it removes their local data.
+
+## Checking sign-in before publication
+
+Use synthetic tasks and a test account. Check the hosted project's
+[provider setup](backend.md#google-sign-in) and record the audience status
+shown for the correct Google Cloud project. A redirect to Google or a
+successful sign-in by a test user does not establish public access.
+Check the Auth Site URL too. An expired attempt should lead to a page
+that tells the user how to start again. For a read-only check, request
+`GET /auth/v1/callback` without a code or state, with redirects disabled.
+Record the status and destination host only. Keep callback parameters,
+credentials and task contents out of the evidence.
+
+Check the two Windows distributions separately:
+
+1. On a Windows user profile without the MSIX registered, extract the
+   release ZIP, start it and sign in. Check that the browser returns to
+   that copy, that the account opens there and that sync finishes. A
+   second launch with a synthetic callback tests forwarding inside the
+   app only. It skips Windows' choice of handler and the code exchange.
+2. On the PC with the MSIX, check a fresh sign-in during the
+   [device session](two-device-testing.md). Record session retention on
+   upgrade separately. If both copies are present, Windows can send the
+   ZIP's sign-in to the installed app. Check which process actually
+   received it. Keep the existing installation and use a separate test
+   profile or PC for the ZIP check.
 
 ## Publishing
 

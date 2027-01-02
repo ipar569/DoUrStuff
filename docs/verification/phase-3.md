@@ -6,7 +6,62 @@ prepend it, rename the previous one to **Handoff** and update links to it.
 Evidence from 9–29 October 2026, including the original acceptance ledger,
 is in the [Phase 3 archive](phase-3-archive.md).
 
-## Current handoff — signed 0.2.0+7 (R1), 1 January 2027
+## Current handoff — 0.2.0+7 acceptance (B5), 2 January 2027
+
+**Partly accepted.** This continues [the published build](#handoff--signed-0207-r1-1-january-2027).
+The Windows tests used the published files. The Android build below is for
+the emulator only. No hosted configuration changes or publication.
+
+| Check | Result |
+| --- | --- |
+| `gh release view v0.2.0 --json isPrerelease,assets`, `Get-FileHash`, `dart run tool/verify_release.dart v0.2.0` | Pre-release. SHA-256 matched for all five assets including the checksum file. Version and changelog check passed. |
+| Hosted Auth, GET without following redirects | `/auth/v1/settings` returned 200. Google and GitHub enabled. The enabled providers differ from the [runbook](../runbooks/backend.md#deploy). Both `/auth/v1/authorize?provider=google` and the GitHub equivalent returned 302 to the provider. A bare `/auth/v1/callback` returned 303 to localhost port 3000. The fallback is still unusable. |
+| Google Auth Platform, Audience | Owner checked in Chrome and reported **Testing**. Public access unverified. Keep the warning in the release notes. |
+| Windows 11, `Get-AppxPackage *dourstuff*`, `Expand-Archive`, `Get-FileHash` | 0.2.0.7 installed. All 28 files extracted from the ZIP matched their installed counterparts. Three local task profile backups passed SQLite `quick_check` before launch. After the Windows checks, all three databases passed `quick_check` and their task counts matched the backups. |
+| ZIP launched from its folder, then the same executable started with a synthetic cancellation URI | Forwarder exited 0. One responsive process remained. Closed it before checking the system handler. |
+| Windows shell opened the release URI with a synthetic cancellation and no pending login | Started the installed MSIX. No unpackaged open command was registered. This tests routing only. Use a [separate Windows profile](../runbooks/releases.md#checking-sign-in-before-publication) to check a real ZIP sign-in. |
+
+Flutter 3.47.6, `git archive e3d2a7a`, `flutter pub get --enforce-lockfile`,
+`flutter build apk --release --no-pub --target-platform android-x64 --dart-define-from-file=config/local.json`
+(absolute path to the original config). Signed separately with the emulator
+test key. `apksigner verify` passed. SHA-256
+`fba46f80faa54b997db34bb773ed5f45cca5cabe52b38a405fbeba8618c52236`.
+
+Android 13, x86_64, Pacific/Auckland. The existing AVD accepted
+`adb install -r` over version code 7 while offline but stayed
+`RUNNING_LOCKED` after boot. The activity could not be resolved there.
+Used a clean guest AVD for these checks.
+
+| Check | Result |
+| --- | --- |
+| `adb install --no-incremental`, `adb shell am start -W -n app.dourstuff.dourstuff/.MainActivity` | Installed. Airplane mode was on but a default network still showed immediately before installation. Three launch waits timed out, including after reboot. The app eventually opened each time. One other offline cold launch reported 8.8 s. |
+| `adb install --no-incremental -r` with no default network, then `adb reboot` | Same-version reinstall succeeded. Guest task still present after the offline reboot. No version upgrade tested. |
+| Offline `ACTION_SEND` via adb with synthetic plain text, Save, `adb shell am force-stop app.dourstuff.dourstuff`, reopen, unsolicited `ACTION_VIEW` on the release callback | New task opened for review. After save and restart the guest task was still there. Android delivered the link to the running activity. The app stayed signed out. |
+| Drag the task in both directions using the emulator window | No visible change. Swipe and Undo unconfirmed on this build. |
+| Back up to Downloads, reopen, overwrite and reopen | Both previews recognized one existing task. With the picker open, `adb shell am kill app.dourstuff.dourstuff` stopped the process. Choosing a new file then showed “The backup was not saved”. Only the old file remained, with the same SHA-256. |
+| Reconnect and choose Google | Both providers offered. No secure lock on this fresh AVD. Sign-in stopped with the screen lock and connection notice. |
+| Notifications | Android asked for permission. No answer given. Denial, allowance, closed delivery, tap, snooze, restart and reboot untested here. Windows open and closed delivery untested this session. |
+
+On the same archived source, `dart run build_runner build` passed and
+generated Dart matched the checkout. `dart format --output=none --set-exit-if-changed lib test tool development/callback_receiver/lib`
+changed no files. `flutter analyze --no-pub` clean. `flutter test --no-pub -r expanded`
+passed 735, skipped the opt-in scale measurement. `flutter build apk --debug --no-pub`
+and `flutter build windows --release --no-pub` passed.
+
+### Next
+
+1. Owner to review the hosted fallback, enabled providers and Google audience.
+2. Complete fresh sign-in with the same test account on the MSIX and a
+   device running Android with a secure lock configured and the screen unlocked. Finish the
+   [device session](../runbooks/two-device-testing.md), including pending
+   edits, sign-out, guest isolation, TalkBack and the notification matrix.
+   The 20 changes and conflict result still belong to
+   [earlier builds](#handoff--b5-device-session-s5-r1-30-december-2026).
+   Emulator evidence is accepted. The signed ARM64 APK remains untested.
+3. Verify a browser return to an extracted ZIP without the MSIX registered.
+   No fresh sign-in was verified on either Windows distribution here.
+
+## Handoff — signed 0.2.0+7 (R1), 1 January 2027
 
 Built once from `main` at `e3d2a7a` (PR 83), signed with the same keys as
 0.2.0+6, and published the same day as 0.2.0.
