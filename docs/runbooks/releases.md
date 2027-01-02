@@ -81,11 +81,12 @@ the same commit twice: test and publish those exact files.
 The Windows package keeps its data in `%APPDATA%\app.dourstuff`, like the
 unpackaged build. The program in the ZIP is
 not signed. It has no manifest to claim the sign-in link, so it registers
-itself for the current user when a sign-in starts; the copy that signed in
-last gets the link, and the entry stays after the folder is deleted
+itself for the current user when a sign-in starts. Each ZIP copy replaces
+the previous unpackaged registration. Windows may still send the link
+to an installed MSIX. The entry stays after the ZIP folder is deleted
 (`HKCU\Software\Classes\app.dourstuff.dourstuff`).
-**Removing the app leaves the tasks there**; delete that
-folder by hand to remove them.
+**Removing the app leaves the tasks in `%APPDATA%\app.dourstuff`.**
+Both distributions use that folder. Deleting it removes their local data.
 
 ## Checking sign-in before publication
 
